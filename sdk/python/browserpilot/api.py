@@ -61,9 +61,9 @@ class Environments(_Api):
         """删环境 = 删目录，登录态一起没。默认环境不能删。"""
         return self._call('env_delete', env=env)
 
-    def export(self, env: str, path: Optional[str] = None) -> Dict[str, Any]:
+    def export(self, env: str) -> Dict[str, Any]:
         """导出 cookie 到文件，用来在别的机器上复现登录态。"""
-        return self._call('env_export', env=env, path=path)
+        return self._call('env_export', env=env)
 
     def import_(self, path: str, env: Optional[str] = None) -> Dict[str, Any]:
         return self._call('env_import', path=path, env=env)
@@ -74,7 +74,11 @@ class Tabs(_Api):
         return list(self._call('tab_list').get('tabs') or [])
 
     def open(self, env: Optional[str] = None, url: Optional[str] = None, group: Optional[str] = None) -> Dict[str, Any]:
-        return self._call('tab_open', env=env, url=url, groupId=group)
+        opened = self._call('tab_open', env=env, url=url or 'about:blank')
+        tab_id = opened.get('tabId')
+        if group and isinstance(tab_id, str):
+            self._call('tab_group', tabId=tab_id, groupId=group)
+        return opened
 
     def close(self, tab: TabLike) -> Dict[str, Any]:
         return self._call('tab_close', tabId=_tab_id(tab))
@@ -102,11 +106,22 @@ class Groups(_Api):
     def create(self, env: str, name: str, color: Optional[str] = None) -> Dict[str, Any]:
         return self._call('group_create', env=env, name=name, color=color)
 
-    def update(self, env: str, id: str, name: Optional[str] = None, color: Optional[str] = None) -> Dict[str, Any]:
-        return self._call('group_update', env=env, id=id, name=name, color=color)
+    def update(
+        self,
+        group_id: str,
+        id_or_name: Optional[str] = None,
+        name: Optional[str] = None,
+        color: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        # 兼容旧签名 update(env, id, name=..., color=...) 与新签名 update(group_id, name=..., color=...)
+        if id_or_name is not None and name is not None:
+            return self._call('group_update', groupId=id_or_name, name=name, color=color)
+        if id_or_name is not None and id_or_name.startswith('grp-'):
+            return self._call('group_update', groupId=id_or_name, name=name, color=color)
+        return self._call('group_update', groupId=group_id, name=name if name is not None else id_or_name, color=color)
 
-    def delete(self, env: str, id: str) -> Dict[str, Any]:
-        return self._call('group_delete', env=env, id=id)
+    def delete(self, group_id: str, legacy_id: Optional[str] = None) -> Dict[str, Any]:
+        return self._call('group_delete', groupId=legacy_id or group_id)
 
     def assign(self, tab: TabLike, group: Optional[str] = None) -> Dict[str, Any]:
         """group 传 None 表示移出分组。"""
@@ -128,11 +143,18 @@ class Workflows(_Api):
     def run(self, name: str, inputs: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         return self._call('workflow_run', name=name, inputs=inputs or {})
 
-    def run_batch(self, name: str, rows: List[Dict[str, Any]], env: Optional[str] = None) -> Dict[str, Any]:
-        return self._call('workflow_batch', name=name, rows=rows, env=env)
+    def run_batch(
+        self,
+        workflow: str,
+        rows: List[Dict[str, Any]],
+        env: Optional[str] = None,
+        tab_id: Optional[str] = None,
+        concurrency: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        return self._call('workflow_batch', workflow=workflow, rows=rows, env=env, tabId=tab_id, concurrency=concurrency)
 
-    def export(self, name: str, path: Optional[str] = None) -> Dict[str, Any]:
-        return self._call('workflow_export', name=name, path=path)
+    def export(self, name: str) -> Dict[str, Any]:
+        return self._call('workflow_export', name=name)
 
     def import_(self, path: str) -> Dict[str, Any]:
         return self._call('workflow_import', path=path)
@@ -146,9 +168,9 @@ class Workflows(_Api):
     def update(self, name: str, patch: Dict[str, Any]) -> Dict[str, Any]:
         return self._call('workflow_update', name=name, **patch)
 
-    def record(self, action: str, name: Optional[str] = None) -> Dict[str, Any]:
-        """action: start / stop / cancel。录制期间的工具调用会变成工作流节点。"""
-        return self._call('workflow_record', action=action, name=name)
+    def record(self, action: str, name: Optional[str] = None, description: Optional[str] = None) -> Dict[str, Any]:
+        """action: start / stop。录制期间的工具调用会变成工作流节点。"""
+        return self._call('workflow_record', action=action, name=name, description=description)
 
 
 class Net(_Api):
@@ -166,8 +188,8 @@ class Net(_Api):
     def get(self, req_id: str) -> Dict[str, Any]:
         return self._call('net_get', reqId=req_id)
 
-    def export(self, tab: TabLike, path: Optional[str] = None) -> Dict[str, Any]:
-        return self._call('net_export', tabId=_tab_id(tab), path=path)
+    def export(self, tab: TabLike) -> Dict[str, Any]:
+        return self._call('net_export', tabId=_tab_id(tab))
 
     def mock(self, tab: TabLike, rules: List[Dict[str, Any]]) -> Dict[str, Any]:
         return self._call('net_mock', tabId=_tab_id(tab), rules=rules)

@@ -1,26 +1,15 @@
-// 对着真实的 BrowserPilot 跑一遍：连端点、开页、导航、截图、收事件。
-// 用法：
-//   node sdk/scripts/smoke.mjs                       # 读默认的 mcp.json
-//   BROWSERPILOT_MCP_FILE=... node sdk/scripts/smoke.mjs
+// 对着真实的 BrowserPilot 跑一遍：默认走本机 Socket（也可设 BROWSERPILOT_API + BROWSERPILOT_TOKEN 连远端）。
 // 先构建 SDK：cd sdk/node && node build.mjs
-import { readFileSync } from 'node:fs'
-import { launch, mcpFile } from '../node/dist/index.js'
-
-const file = process.env.BROWSERPILOT_MCP_FILE || mcpFile()
-const saved = JSON.parse(readFileSync(file, 'utf8'))
-if (!saved.api) {
-  console.error(`✗ ${file} 里没有 api 字段：装的是旧版 App`)
-  process.exit(1)
-}
+import { launch } from '../node/dist/index.js'
 
 const log = (message) => console.log(message)
 const started = Date.now()
 
-const bp = await launch({ endpoint: { url: saved.url ?? '', api: saved.api, token: saved.token } })
+const bp = await launch()
 let page
 try {
   const envs = await bp.environments()
-  log(`✓ 连上端点，环境 ${envs.length} 套：${envs.map((env) => env.id).join(', ')}`)
+  log(`✓ 连上 ${bp.transport.label}，环境 ${envs.length} 套：${envs.map((env) => env.id).join(', ')}`)
 
   page = await bp.newPage()
   log(`✓ 新标签 ${page.id}`)
@@ -35,7 +24,6 @@ try {
   await page.waitForText('Example', { timeout: 10 })
   log('✓ waitForText 找到 Example')
 
-  // example.com 的版式会变（2026 年是 SVG + 段落，没有 h1），这里只验"能数出元素"
   const found = await page.count('p')
   log(`✓ count('p') = ${found}`)
   if (found === 0) console.error('⚠ 一个段落都没数到，页面可能没加载完')

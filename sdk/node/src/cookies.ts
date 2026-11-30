@@ -14,6 +14,14 @@ export async function listCookies(
   return (data.cookies as Array<Record<string, unknown>> | undefined) ?? []
 }
 
+const ALLOWED_SET_FIELDS = ['name', 'value', 'domain', 'path', 'secure', 'httpOnly', 'expirationDate', 'url'] as const
+
+function cookieUrl(cookie: Record<string, unknown>): string {
+  const host = String(cookie.domain ?? '').replace(/^\./, '')
+  const path = typeof cookie.path === 'string' && cookie.path ? cookie.path : '/'
+  return `${cookie.secure ? 'https' : 'http'}://${host}${path}`
+}
+
 export async function addCookies(
   call: CookieCall,
   cookies: Array<Record<string, unknown>> | Record<string, unknown>,
@@ -22,11 +30,11 @@ export async function addCookies(
   const items = Array.isArray(cookies) ? cookies : [cookies]
   let written = 0
   for (const item of items) {
-    const payload: Record<string, unknown> = { ...item }
-    delete payload.session
-    for (const key of ['domain', 'path', 'secure', 'httpOnly', 'expirationDate', 'url']) {
-      if (payload[key] == null) delete payload[key]
+    const payload: Record<string, unknown> = {}
+    for (const key of ALLOWED_SET_FIELDS) {
+      if (item[key] != null && item[key] !== '') payload[key] = item[key]
     }
+    if (item.value === '') payload.value = ''
     if (!payload.name || payload.value == null) throw new Error('cookie 至少要 name 和 value')
     if (options.env) payload.env = options.env
     await call('cookie_set', payload)
@@ -49,17 +57,21 @@ export async function clearCookies(
   if (options.all) args.all = true
   if (options.env) args.env = options.env
 
-  if (options.name && !options.domain && !options.url && !options.all) {
-    // App 要 url+name 或 domain 或 all；只给 name 时先查一下这个 cookie 在哪些域上。
-    const current = await listCookies(call, { env: options.env })
-    const domains = [
+  if (options.name && !options.url && !options.all) {
+    // 按 url + name 精确删除单条 cookie，避免旧版服务端把整个 domain 下的其他登录态一并清掉
+    const current = await listCookies(call, { env: options.env, domain: options.domain })
+    const targets = [
       ...new Set(
         current
           .filter((item) => item.name === options.name && item.domain)
-          .map((item) => String(item.domain))
+          .map((item) => cookieUrl(item))
       )
     ]
-    for (const domain of domains) await call('cookie_remove', { ...args, domain })
+    for (const url of targets) {
+      const scoped: Record<string, unknown> = { name: options.name, url }
+      if (options.env) scoped.env = options.env
+      await call('cookie_remove', scoped)
+    }
     return
   }
   await call('cookie_remove', args)

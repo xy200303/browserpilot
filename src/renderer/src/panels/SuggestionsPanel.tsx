@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { Clock3, Moon, PanelTop, Search, Star } from 'lucide-react'
 import type { AddressSuggestion, SuggestPayload } from '../../../shared/types'
 import i18n from '../i18n'
@@ -25,14 +25,19 @@ function suggestionKindLabel(kind: AddressSuggestion['kind']): string {
 }
 
 export function SuggestionsPanel({ data }: { data: SuggestPayload }) {
+  const listRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    listRef.current?.querySelector<HTMLElement>('[data-highlighted="true"]')?.scrollIntoView({ block: 'nearest' })
+  }, [data.highlight])
   return (
     <div className="absolute top-0 overflow-hidden border-b border-neutral-200 bg-white shadow-lg" style={{ left: data.left, width: data.width }}>
-      <div className="max-h-[70vh] overflow-y-auto">
+      <div ref={listRef} className="max-h-[70vh] overflow-y-auto">
         {data.items.length === 0 && <p className="px-4 py-8 text-center text-sm text-neutral-500">{i18n.t('suggestions.noMatch')}</p>}
         {data.items.map((item, index) => (
           <button
             key={item.key}
             type="button"
+            data-highlighted={index === data.highlight ? 'true' : undefined}
             className={'flex w-full items-center gap-2 px-4 py-2 text-left ' + (index === data.highlight ? 'bg-neutral-100' : 'hover:bg-neutral-50')}
             onClick={() => window.browser.pickSuggestion(item.key)}
           >

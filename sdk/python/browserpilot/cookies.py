@@ -11,7 +11,16 @@ __all__ = ['list_cookies', 'add_cookies', 'clear_cookies']
 
 Call = Callable[[str, Dict[str, Any]], Dict[str, Any]]
 
-_LIST_FIELDS = ('domain', 'path', 'secure', 'httpOnly', 'expirationDate', 'url')
+_ALLOWED_FIELDS = ('name', 'value', 'domain', 'path', 'secure', 'httpOnly', 'expirationDate', 'url')
+
+
+def _cookie_url(cookie: Dict[str, Any]) -> str:
+    host = str(cookie.get('domain') or '').lstrip('.')
+    path = str(cookie.get('path') or '/')
+    if not path.startswith('/'):
+        path = '/' + path
+    scheme = 'https' if cookie.get('secure') else 'http'
+    return f'{scheme}://{host}{path}'
 
 
 def list_cookies(call: Call, env: Optional[str] = None, domain: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -28,11 +37,13 @@ def add_cookies(call: Call, cookies: Any, env: Optional[str] = None) -> int:
     items = list(cookies) if isinstance(cookies, (list, tuple)) else [cookies]
     written = 0
     for item in items:
-        payload = dict(item)
-        payload.pop('session', None)
-        for key in _LIST_FIELDS:
-            if payload.get(key) is None:
-                payload.pop(key, None)
+        payload: Dict[str, Any] = {}
+        for key in _ALLOWED_FIELDS:
+            val = item.get(key)
+            if val is not None and val != '':
+                payload[key] = val
+        if item.get('value') == '':
+            payload['value'] = ''
         if not payload.get('name') or payload.get('value') is None:
             raise ValueError('cookie 至少要 name 和 value')
         if env:
@@ -61,16 +72,19 @@ def clear_cookies(
         scope['all'] = True
     if env:
         scope['env'] = env
-    if name and not (domain or url or all):
-        # App 要 url+name 或 domain 或 all；只给 name 时先查一下这个 cookie 在哪些域上。
-        domains = sorted(
+    if name and not (url or all):
+        # 按 url + name 精确删除单条 cookie，避免旧版服务端把同域所有登录态一并清掉
+        urls = sorted(
             {
-                str(item.get('domain'))
-                for item in list_cookies(call, env=env)
+                _cookie_url(item)
+                for item in list_cookies(call, env=env, domain=domain)
                 if item.get('name') == name and item.get('domain')
             }
         )
-        for item in domains:
-            call('cookie_remove', {**scope, 'domain': item})
+        for target_url in urls:
+            scoped: Dict[str, Any] = {'name': name, 'url': target_url}
+            if env:
+                scoped['env'] = env
+            call('cookie_remove', scoped)
         return
     call('cookie_remove', scope)

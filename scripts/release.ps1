@@ -10,7 +10,11 @@ Set-Location $root
 
 $pkg = Get-Content package.json -Raw | ConvertFrom-Json
 $pkg.version = $Version
-$pkg | ConvertTo-Json -Depth 32 | Set-Content package.json -Encoding utf8
+$json = ($pkg | ConvertTo-Json -Depth 32) + "`n"
+[System.IO.File]::WriteAllText((Join-Path $root 'package.json'), $json, (New-Object System.Text.UTF8Encoding($false)))
+
+node sdk/scripts/sync-version.mjs
+if ($LASTEXITCODE -ne 0) { throw 'SDK 版本同步失败' }
 
 git add -A
 git commit -m "release: $Version"

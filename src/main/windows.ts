@@ -1,6 +1,6 @@
 import { app, BrowserWindow, clipboard, dialog, Menu, WebContentsView } from 'electron'
 import { appendFileSync, existsSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { basename, join } from 'path'
 import { DEFAULT_ENV, type LayerPayload, type SuggestPayload } from '@shared/types'
 import { createId } from './ids'
 import { BOOKMARKS_PAGE, DOWNLOADS_PAGE, HISTORY_PAGE, MARKET_PAGE, RUNS_PAGE, SETTINGS_PAGE, workflowPage } from '@shared/market'
@@ -24,9 +24,10 @@ import {
 import { downloadBegin, downloadDone, downloadFail, downloadProgress, downloadTargetDir, registerSessionDownload } from './services/DownloadService'
 import { scheduleClearEnvCache } from './services/CacheService'
 import { clearCaptures } from './services/NetService'
-import { watchDialogs } from './dialogs'
+import { abortScreenRecording } from './services/screen-waiters'
+import { forgetDialogs, watchDialogs } from './dialogs'
 import { watchConsole, setConsoleSink } from './console-log'
-import { inspectElement, isSendingToPage, saveMedia, saveMediaInfo, sendCdp, startUrl, type ElementInfo } from './page'
+import { forgetTabPageState, inspectElement, isSendingToPage, saveMedia, saveMediaInfo, sendCdp, startUrl, type ElementInfo } from './page'
 import { mt } from './i18n'
 
 const lockHtml = (): string => `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:rgba(32,33,36,.45);font-family:Segoe UI,sans-serif;color:#fff"><div style="text-align:center"><div style="font-size:18px">${mt('main.lock.working')}</div><button id="take" style="margin-top:16px;padding:8px 18px;border:0;border-radius:8px;background:#fff;color:#202124;font-size:14px">${mt('main.lock.takeOver')}</button></div></body></html>`
@@ -69,6 +70,10 @@ function windowIcon(): string | undefined {
 }
 
 const permissionReady = new Set<string>()
+
+export function forgetPermissionReady(envId: string): void {
+  permissionReady.delete(envId)
+}
 
 export function originOf(url: string): string | undefined {
   try {
@@ -196,7 +201,18 @@ export function createBrowserWindow(envId: string, headless: boolean): WindowRun
     if (pending) clearTimeout(pending)
     sessionTimers.delete(envId)
     saveSessionNow(runtime)
-    for (const tab of runtime.tabs) tab.view?.webContents.close()
+    abortScreenRecording(envId)
+    for (const tab of runtime.tabs) {
+      consoleSeen.delete(tab.id)
+      forgetTabPageState(tab.id)
+      forgetDialogs(tab.id)
+      clearCaptures(tab.id)
+      try {
+        tab.view?.webContents.close()
+      } catch {
+        /* 已经关闭 */
+      }
+    }
     windows.delete(envId)
     if (storage.settings.cacheCleanup === 'onClose') scheduleClearEnvCache(envId)
     bridge.broadcast()
@@ -459,6 +475,8 @@ export function hibernateTab(runtime: WindowRuntime, tabId: string, quiet = fals
   tab.hibernated = true
   tab.loading = false
   tab.progress = 0
+  consoleSeen.delete(tab.id)
+  forgetTabPageState(tab.id)
   clearCaptures(tab.id)
   if (view) {
     try {
@@ -758,7 +776,7 @@ async function saveMediaAs(runtime: WindowRuntime, tab: TabRuntime, params: { sr
   })()
   // 视频统一出 mp4（抓轨后合并），图像按源地址扩展名
   const kind = params.mediaType === 'video' ? 'mp4' : params.mediaType === 'audio' ? urlExt || 'm4a' : urlExt || 'png'
-  const labels: Record<string, string> = { mp4: mt('main.label.mp4'), m4a: mt('main.label.m4a'), png: mt('main.label.png'), jpg: mt('main.label.jpg'), jpeg: mt('main.label.jpeg'), webp: mt('main.label.webp'), gif: mt('main.label.gif'), svg: mt('main.label.svg') }
+  const labels: Record<string, string> = { mp4: mt('main.label.mp4'), m4a: mt('main.label.m4a'), mp3: mt('main.label.mp3'), png: mt('main.label.png'), jpg: mt('main.label.jpg'), jpeg: mt('main.label.jpeg'), webp: mt('main.label.webp'), gif: mt('main.label.gif'), svg: mt('main.label.svg') }
   const suggested = (() => {
     try {
       const name = decodeURIComponent(new URL(params.srcURL).pathname.split('/').pop() || '')
@@ -932,8 +950,21 @@ export function closeTab(runtime: WindowRuntime, tabId: string): void {
     runtime.closedStack.unshift({ url: tab.url, title: tab.title, groupId: tab.groupId })
     runtime.closedStack = runtime.closedStack.slice(0, 20)
   }
-  tab.view?.webContents.close()
-  if (tab.view) runtime.win.contentView.removeChildView(tab.view)
+  if (tab.view) {
+    try {
+      tab.view.webContents.close()
+    } catch {
+      /* 已经关闭 */
+    }
+    try {
+      runtime.win.contentView.removeChildView(tab.view)
+    } catch {
+      /* 已经不在树上 */
+    }
+  }
+  consoleSeen.delete(tab.id)
+  forgetTabPageState(tab.id)
+  forgetDialogs(tab.id)
   clearCaptures(tab.id)
   runtime.tabs.splice(index, 1)
   if (runtime.activeTabId === tabId) {
@@ -1094,8 +1125,8 @@ function layoutNow(envId: string): void {
     const show = active?.id === tab.id && active.kind === 'page' && !active.error
     tab.view.setVisible(show)
     if (!tab.view.webContents.isDestroyed()) {
-      // 隐藏的后台页不再保持全速定时器；Agent 控制的标签和有声页面例外
-      tab.view.webContents.setBackgroundThrottling(show || tab.control === 'agent' || Boolean(tab.audible))
+      // 隐藏的后台页启用节流；活跃页、Agent 控制的标签和有声页面关闭节流保持全速
+      tab.view.webContents.setBackgroundThrottling(!(show || tab.control === 'agent' || Boolean(tab.audible)))
     }
     if (show) tab.view.setBounds(runtime.bounds)
   }
@@ -1205,14 +1236,25 @@ export function beginAgentAction(tab: TabRuntime): void {
   showAgentMask(tab)
 }
 
-const watchedSessions = new Set<Electron.Session>()
+const watchedSessions = new WeakSet<Electron.Session>()
+
+function safePopupUrl(url: string): boolean {
+  if (!url || url === 'about:blank') return true
+  try {
+    const protocol = new URL(url).protocol
+    return protocol === 'http:' || protocol === 'https:'
+  } catch {
+    return false
+  }
+}
 
 function watchDownloads(ses: Electron.Session, envId: string): void {
   if (watchedSessions.has(ses)) return
   watchedSessions.add(ses)
   ses.on('will-download', (_event, item) => {
     const dir = downloadTargetDir()
-    const name = item.getFilename() || mt('main.placeholder.unnamedFile')
+    const rawName = basename(item.getFilename() || '').replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
+    const name = rawName || mt('main.placeholder.unnamedFile')
     let target = join(dir, name)
     let n = 1
     while (existsSync(target)) {
@@ -1236,6 +1278,7 @@ function bindPage(runtime: WindowRuntime, tab: TabRuntime): void {
     emitContextMenu(runtime, tab, params.x, params.y)
   })
   wc.setWindowOpenHandler(({ url, features, disposition, frameName }) => {
+    if (!safePopupUrl(url)) return { action: 'deny' }
     // 带尺寸/名称的 window.open（登录授权、支付这类靠 window.opener 回传的）开成真正的小窗
     if (disposition === 'new-window' || disposition === 'other' || frameName || /width|height/i.test(features || '')) {
       return {
@@ -1244,12 +1287,26 @@ function bindPage(runtime: WindowRuntime, tab: TabRuntime): void {
           width: 560,
           height: 720,
           autoHideMenuBar: true,
-          title: mt('main.placeholder.unnamedFile')
+          title: mt('main.placeholder.unnamedFile'),
+          webPreferences: {
+            session: wc.session,
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+            spellcheck: false
+          }
         }
       }
     }
-    if (url) addTab(runtime, url)
+    if (url && url !== 'about:blank') addTab(runtime, url)
     return { action: 'deny' }
+  })
+  wc.on('did-create-window', (child) => {
+    const childWc = child.webContents
+    const ua = userAgentFor(runtime.envId)
+    childWc.setUserAgent(ua.ua)
+    childWc.setWebRTCIPHandlingPolicy(webrtcPolicyFor(runtime.envId))
+    watchDialogs(childWc, createId('popup'))
   })
   const sync = (): void => {
     tab.loading = wc.isLoading()
@@ -1366,15 +1423,24 @@ function recordableUrl(url: string): boolean {
 
 function rememberSite(envId: string, url: string): void {
   try {
-    const host = new URL(url).hostname
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return
+    const host = parsed.hostname
     if (!host) return
     const env = storage.envs.find((item) => item.id === envId)
     if (!env) return
+    const now = Date.now()
     const site = env.sites.find((item) => item.domain === host)
-    if (site) site.lastOpenedAt = Date.now()
-    else env.sites.unshift({ domain: host, lastOpenedAt: Date.now() })
-    env.sites = env.sites.slice(0, 100)
-    storage.saveEnvs()
+    let dirty = false
+    if (site) {
+      if (now - site.lastOpenedAt >= 60_000) dirty = true
+      site.lastOpenedAt = now
+    } else {
+      env.sites.unshift({ domain: host, lastOpenedAt: now })
+      env.sites = env.sites.slice(0, 100)
+      dirty = true
+    }
+    if (dirty) storage.scheduleSaveEnvs()
   } catch {
     /* ignore data urls */
   }

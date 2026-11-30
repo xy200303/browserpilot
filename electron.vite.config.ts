@@ -11,7 +11,9 @@ export default defineConfig({
   },
   preload: {
     plugins: [externalizeDepsPlugin()],
+    resolve: { alias: { '@shared': resolve('src/shared') } },
     build: {
+      minify: true,
       rollupOptions: {
         input: {
           index: 'src/preload/index.ts',
@@ -22,6 +24,7 @@ export default defineConfig({
   },
   renderer: {
     plugins: [react(), tailwindcss()],
-    resolve: { alias: { '@': resolve('src/renderer/src') } }
+    build: { minify: true },
+    resolve: { alias: { '@': resolve('src/renderer/src'), '@shared': resolve('src/shared') } }
   }
 })

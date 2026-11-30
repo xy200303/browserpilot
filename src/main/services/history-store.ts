@@ -70,11 +70,13 @@ export type HistoryQuery = { urlContains?: string; limit?: number }
 export function queryHistory(envId: string, query: HistoryQuery = {}): StoredHistory[] {
   const limit = Math.max(1, Math.min(MAX_HISTORY, query.limit ?? MAX_HISTORY))
   if (!query.urlContains) return listHistory(envId, limit)
+  const escaped = query.urlContains.replace(/[\\%_]/g, '\\$&')
+  const pattern = `%${escaped}%`
   const rows = open(envId)
     .prepare(
-      'SELECT id, url, title, favicon, visited_at FROM history WHERE url LIKE ? OR title LIKE ? ORDER BY visited_at DESC LIMIT ?'
+      "SELECT id, url, title, favicon, visited_at FROM history WHERE url LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\' ORDER BY visited_at DESC LIMIT ?"
     )
-    .all(`%${query.urlContains}%`, `%${query.urlContains}%`, limit) as unknown as HistoryRow[]
+    .all(pattern, pattern, limit) as unknown as HistoryRow[]
   return rows.map((row) => toEntry(envId, row))
 }
 

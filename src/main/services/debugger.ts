@@ -9,6 +9,7 @@ function leaseOf(wc: WebContents): Lease {
   if (!lease) {
     lease = { count: 0, listening: false }
     leases.set(wc.id, lease)
+    wc.once('destroyed', () => leases.delete(wc.id))
   }
   return lease
 }
@@ -27,13 +28,17 @@ export async function acquireDebugger(wc: WebContents): Promise<Debugger> {
 }
 
 export function releaseDebugger(wc: WebContents): void {
-  const lease = leaseOf(wc)
+  const lease = leases.get(wc.id)
+  if (!lease) return
   lease.count = Math.max(0, lease.count - 1)
-  if (lease.count === 0 && wc.debugger.isAttached()) {
-    try {
-      wc.debugger.detach()
-    } catch {
-      /* already detached */
+  if (lease.count === 0) {
+    leases.delete(wc.id)
+    if (!wc.isDestroyed() && wc.debugger.isAttached()) {
+      try {
+        wc.debugger.detach()
+      } catch {
+        /* already detached */
+      }
     }
   }
 }

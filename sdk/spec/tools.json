@@ -1,6 +1,6 @@
 {
-  "appVersion": "0.19.0",
-  "count": 100,
+  "appVersion": "0.23.0",
+  "count": 102,
   "tools": [
     {
       "name": "search_tools",
@@ -114,6 +114,93 @@
         "required": [
           "env"
         ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "network_get",
+      "description": "Read this environment's network config: proxy, user agent, languages, WebRTC policy, and whether it is currently applied.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "network_set",
+      "description": "Change network settings for one environment. Takes effect immediately, no restart. Fields you omit stay as they are. proxy.mode is direct / fixed / pac; fixed needs rules like \"http://127.0.0.1:7890\", pac needs pacScript. Pass null to clear userAgent / acceptLanguages / timezone / locale.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env": {
+            "type": "string"
+          },
+          "proxy": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "direct",
+                  "fixed",
+                  "pac"
+                ]
+              },
+              "rules": {
+                "type": "string"
+              },
+              "bypass": {
+                "type": "string"
+              },
+              "pacScript": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "mode"
+            ],
+            "additionalProperties": false
+          },
+          "userAgent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "acceptLanguages": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timezone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "webrtcPolicy": {
+            "type": "string",
+            "enum": [
+              "default",
+              "default_public_and_private_interfaces",
+              "default_public_interface_only",
+              "disable_non_proxied_udp"
+            ]
+          }
+        },
         "additionalProperties": false,
         "$schema": "http://json-schema.org/draft-07/schema#"
       }

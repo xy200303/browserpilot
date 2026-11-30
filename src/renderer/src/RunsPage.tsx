@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { CheckCircle2, XCircle } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import type { UiState } from '../../shared/types'
 import i18n from './i18n'
 
@@ -17,6 +18,7 @@ type RunLog = {
 }
 
 export function RunsPage({ state: external, tabUrl }: { state?: UiState; tabUrl?: string }) {
+  useTranslation()
   const filterId = tabUrl && tabUrl.includes('workflow=') ? tabUrl.split('workflow=')[1] : undefined
   const [local, setLocal] = useState<UiState | null>(null)
   const [runs, setRuns] = useState<RunLog[]>([])
@@ -25,12 +27,19 @@ export function RunsPage({ state: external, tabUrl }: { state?: UiState; tabUrl?
     void window.browser.getState().then(setLocal)
     return window.browser.onState(setLocal)
   }, [external])
-  useEffect(() => {
-    void window.browser.listRuns(filterId).then((items) => setRuns(items as RunLog[]))
-  }, [external ? external.workflows.length : 0, filterId])
   const state = external ?? local
+  useEffect(() => {
+    let alive = true
+    void window.browser.listRuns(filterId).then((items) => {
+      if (alive) setRuns(items as RunLog[])
+    }).catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [state?.runRevision, state?.workflows.length, filterId])
+  const workflowNames = useMemo(() => new Map((state?.workflows ?? []).map((w) => [w.id, w.name])), [state?.workflows])
   if (!state) return <div className="h-full bg-white" />
-  const nameOf = (id: string): string => state.workflows.find((w) => w.id === id)?.name || id
+  const nameOf = (id: string): string => workflowNames.get(id) || id
   return (
     <div className="h-full overflow-auto bg-neutral-50 p-6">
       <div className="mx-auto grid max-w-2xl gap-3">

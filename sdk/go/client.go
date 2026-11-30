@@ -40,6 +40,9 @@ type launchOptions struct {
 	timeout       time.Duration
 	exe           string
 	version       string
+	sock          string
+	api           string
+	token         string
 	endpoint      *Endpoint
 	offline       bool
 	strictVersion bool
@@ -78,6 +81,19 @@ func WithVersion(version string) Option {
 // WithEndpoint 直接连一个已知端点，跳过发现流程，也不启动任何进程。
 func WithEndpoint(endpoint Endpoint) Option {
 	return func(options *launchOptions) { options.endpoint = &endpoint }
+}
+
+// WithSock 显式覆盖本机 IPC Socket 路径（默认自动按当前系统用户推导）。
+func WithSock(sock string) Option {
+	return func(options *launchOptions) { options.sock = sock }
+}
+
+// WithRemote 使用远程调用模式：连接远端 `/api` 地址并携带 Bearer Token，不探测或拉起本机进程。
+func WithRemote(api, token string) Option {
+	return func(options *launchOptions) {
+		options.api = api
+		options.token = token
+	}
 }
 
 // WithOffline 只找不下载。
@@ -366,6 +382,14 @@ func (bp *BrowserPilot) Subscribe(ctx context.Context, opts EventWaitOptions) *S
 			if err != nil {
 				return
 			}
+			if result.Busy {
+				select {
+				case <-time.After(100 * time.Millisecond):
+				case <-runCtx.Done():
+					return
+				}
+				continue
+			}
 			seq := result.Seq
 			since = &seq
 			for _, event := range result.Events {
@@ -391,44 +415,78 @@ func (bp *BrowserPilot) Close() error {
 	return bp.transport.Close()
 }
 
-// Connect 连上一个已经跑着的 BrowserPilot，不启动任何进程。
-// 没有实例时返回 TransportError，适合「必须用用户当前这扇窗口」的场景。
-func Connect(ctx context.Context, opts ...Option) (*BrowserPilot, error) {
-	options := newLaunchOptions(opts)
-
-	endpoint := Endpoint{}
+func resolveRemoteOrEndpoint(options *launchOptions) (*Endpoint, error) {
 	if options.endpoint != nil {
-		endpoint = *options.endpoint
-	} else {
-		saved, err := ReadEndpoint("")
+		ep := *options.endpoint
+		return &ep, nil
+	}
+	env := OSEnv()
+	api := strings.TrimSpace(options.api)
+	if api == "" {
+		api = strings.TrimSpace(env("BROWSERPILOT_API"))
+	}
+	token := strings.TrimSpace(options.token)
+	if token == "" {
+		token = strings.TrimSpace(env("BROWSERPILOT_TOKEN"))
+	}
+	if api != "" || token != "" {
+		ep, err := RemoteEndpoint(api, token)
 		if err != nil {
 			return nil, err
 		}
-		endpoint = saved
+		return &ep, nil
+	}
+	return nil, nil
+}
+
+// Connect 连上一个已经跑着的 BrowserPilot，不启动任何进程。
+// 默认走本机 Socket；通过 WithRemote / WithEndpoint 或环境变量指定 api+token 时走远程 HTTP。
+func Connect(ctx context.Context, opts ...Option) (*BrowserPilot, error) {
+	options := newLaunchOptions(opts)
+
+	explicit, err := resolveRemoteOrEndpoint(options)
+	if err != nil {
+		return nil, err
+	}
+	var endpoint Endpoint
+	if explicit != nil {
+		endpoint = *explicit
+	} else {
+		endpoint = LocalEndpoint(options.sock)
 	}
 
 	transport := NewTransport(endpoint)
 	if !transport.Ping(ctx) {
-		return nil, newTransportError(endpoint.URL + " 没有响应。BrowserPilot 可能已经关了。")
+		return nil, newTransportError(endpoint.Label() + " 没有响应。BrowserPilot 可能已经关了。")
 	}
 	return &BrowserPilot{transport: transport, envID: options.env}, nil
 }
 
 // Launch 拿到一个可用的 BrowserPilot：
-// 已经在跑就连上去，没跑就找到装好的那份拉起来，一份都找不到才下载。
+// - 传入远端 api+token（或 WithEndpoint / 环境变量）时直接连远端，不启动本机进程；
+// - 默认走本机 Socket：已经在跑就连上去，没跑就找到装好的那份拉起来并等本机通道就绪。
 func Launch(ctx context.Context, opts ...Option) (*BrowserPilot, error) {
 	options := newLaunchOptions(opts)
 	logf := options.logf()
 
-	// 0. 给了端点就直接用，不发现也不启动。
-	if options.endpoint != nil {
-		return connectEndpoint(ctx, *options.endpoint, options)
+	// 0. 显式给了远端 api+token 或 endpoint：直接连，不发现也不启动本机进程。
+	explicit, err := resolveRemoteOrEndpoint(options)
+	if err != nil {
+		return nil, err
+	}
+	if explicit != nil {
+		return connectEndpoint(ctx, *explicit, options)
 	}
 
-	// 1. 已经有一个实例在跑：直接连，绝不拉起第二个（单实例锁会让它自己退出）。
+	targetSock := strings.TrimSpace(options.sock)
+	if targetSock == "" {
+		targetSock = SockFilePath()
+	}
+
+	// 1. 本机已经有一个实例在跑：直接走本地 Socket 连，绝不拉起第二个。
 	if options.exe == "" {
-		if running := runningEndpoint(ctx); running != nil {
-			logf("连上已经在跑的实例 " + running.URL)
+		if running := runningEndpoint(ctx, targetSock); running != nil {
+			logf("连上已经在跑的实例 " + running.Label())
 			return connectEndpoint(ctx, *running, options)
 		}
 	}
@@ -462,11 +520,11 @@ func Launch(ctx context.Context, opts ...Option) (*BrowserPilot, error) {
 		logf("用已有的 " + app.Exe)
 	}
 
-	// 3. 拉起来并等它就绪。
+	// 3. 拉起来并等本机 Socket 就绪。
 	if err := spawnApp(app.Exe); err != nil {
 		return nil, err
 	}
-	endpoint, err := waitForEndpoint(ctx, options.timeout, logf)
+	endpoint, err := waitForEndpoint(ctx, targetSock, options.timeout, logf)
 	if err != nil {
 		return nil, err
 	}
@@ -489,7 +547,7 @@ func Launch(ctx context.Context, opts ...Option) (*BrowserPilot, error) {
 func connectEndpoint(ctx context.Context, endpoint Endpoint, options *launchOptions) (*BrowserPilot, error) {
 	transport := NewTransport(endpoint)
 	if !transport.Ping(ctx) {
-		return nil, newTransportError(endpoint.URL + " 没有响应")
+		return nil, newTransportError(endpoint.Label() + " 没有响应")
 	}
 	if options.headless != nil {
 		if err := applyHeadless(ctx, transport, options.env, *options.headless); err != nil {
@@ -500,7 +558,6 @@ func connectEndpoint(ctx context.Context, endpoint Endpoint, options *launchOpti
 }
 
 func applyHeadless(ctx context.Context, transport *Transport, env string, headless bool) error {
-	// headless=false 时不主动开窗：那会把用户正在用的窗口拉到前台。
 	if !headless {
 		return nil
 	}
@@ -508,19 +565,14 @@ func applyHeadless(ctx context.Context, transport *Transport, env string, headle
 	return err
 }
 
-func runningEndpoint(ctx context.Context) *Endpoint {
-	endpoint, err := ReadEndpoint("")
-	if err != nil {
-		return nil
-	}
+func runningEndpoint(ctx context.Context, targetSock string) *Endpoint {
+	endpoint := LocalEndpoint(targetSock)
 	if !NewTransport(endpoint).Ping(ctx) {
 		return nil
 	}
 	return &endpoint
 }
 
-// spawnApp 把 App 拉起来。进程要独立于脚本：脚本崩了不能把用户日常在用的浏览器带走。
-// Stdio 留空就是接 /dev/null，子进程也不会占住父进程的终端。
 func spawnApp(exe string) error {
 	command := exec.Command(exe)
 	if err := command.Start(); err != nil {
@@ -529,20 +581,17 @@ func spawnApp(exe string) error {
 	return command.Process.Release()
 }
 
-func waitForEndpoint(ctx context.Context, timeout time.Duration, logf func(string)) (Endpoint, error) {
+func waitForEndpoint(ctx context.Context, targetSock string, timeout time.Duration, logf func(string)) (Endpoint, error) {
 	deadline := time.Now().Add(timeout)
-	file := MCPFilePath()
+	endpoint := LocalEndpoint(targetSock)
 	announced := false
 	for {
-		if endpoint, err := ReadEndpoint(file); err == nil {
-			if NewTransport(endpoint).Ping(ctx) {
-				return endpoint, nil
-			}
+		if NewTransport(endpoint).Ping(ctx) {
+			return endpoint, nil
 		}
 		if time.Now().After(deadline) {
 			return Endpoint{}, newInstallError(fmt.Sprintf(
-				"等了 %ds，BrowserPilot 还没把 %s 写好或者端口不通。"+
-					"打开 BrowserPilot 的 设置 → 通用，确认 MCP 是开着的。", int(timeout/time.Second), file))
+				"等了 %ds，BrowserPilot 本地通道 %s 仍未就绪。", int(timeout/time.Second), targetSock))
 		}
 		if !announced {
 			announced = true

@@ -39,41 +39,48 @@ type Patch = {
 }
 type Choice = { key: string; label: string; selector: string[] }
 
-const kindText: Record<string, string> = {
-  start: i18n.t('workflow.node.start'),
-  end: i18n.t('workflow.node.end'),
-  goto: i18n.t('workflow.node.goto'),
-  click: i18n.t('workflow.node.click'),
-  fill: i18n.t('workflow.node.fill'),
-  select: i18n.t('workflow.node.select'),
-  press: i18n.t('workflow.node.press'),
-  scroll: i18n.t('workflow.node.scroll'),
-  swipe: i18n.t('workflow.node.swipe'),
-  stroke: i18n.t('workflow.node.stroke'),
-  upload: i18n.t('workflow.node.upload'),
-  handoff: i18n.t('workflow.node.handoff'),
-  script: i18n.t('workflow.node.script'),
-  code: i18n.t('workflow.node.code'),
-  cdp: i18n.t('workflow.node.cdp'),
-  'http-request': i18n.t('workflow.node.httpRequest'),
-  extract: i18n.t('workflow.node.extract'),
-  export: i18n.t('workflow.node.export'),
-  'if-else': i18n.t('workflow.node.ifElse'),
-  loop: i18n.t('workflow.node.loop'),
-  captcha: i18n.t('workflow.node.captcha'),
-  wait: i18n.t('workflow.node.wait'),
-  download: i18n.t('workflow.node.download')
+const kindKeys: Record<string, string> = {
+  start: 'workflow.node.start',
+  end: 'workflow.node.end',
+  goto: 'workflow.node.goto',
+  click: 'workflow.node.click',
+  fill: 'workflow.node.fill',
+  select: 'workflow.node.select',
+  press: 'workflow.node.press',
+  scroll: 'workflow.node.scroll',
+  swipe: 'workflow.node.swipe',
+  stroke: 'workflow.node.stroke',
+  upload: 'workflow.node.upload',
+  handoff: 'workflow.node.handoff',
+  script: 'workflow.node.script',
+  code: 'workflow.node.code',
+  cdp: 'workflow.node.cdp',
+  'http-request': 'workflow.node.httpRequest',
+  extract: 'workflow.node.extract',
+  export: 'workflow.node.export',
+  'if-else': 'workflow.node.ifElse',
+  loop: 'workflow.node.loop',
+  captcha: 'workflow.node.captcha',
+  wait: 'workflow.node.wait',
+  download: 'workflow.node.download'
+}
+
+function getKindText(kind: string): string {
+  const key = kindKeys[kind]
+  return key ? i18n.t(key) : kind
 }
 
 const addable = ['goto', 'click', 'fill', 'select', 'press', 'scroll', 'swipe', 'stroke', 'upload', 'handoff', 'captcha', 'wait', 'download', 'script', 'code', 'http-request', 'extract', 'export', 'if-else', 'loop', 'end', 'cdp'] as const
 
-const operators = [
-  { id: 'contains', label: i18n.t('workflow.op.contains') },
-  { id: 'is', label: i18n.t('workflow.op.is') },
-  { id: 'empty', label: i18n.t('workflow.op.empty') },
-  { id: 'not empty', label: i18n.t('workflow.op.notEmpty') },
-  { id: 'locator', label: i18n.t('workflow.op.locator') }
-]
+function getOperators(): Array<{ id: string; label: string }> {
+  return [
+    { id: 'contains', label: i18n.t('workflow.op.contains') },
+    { id: 'is', label: i18n.t('workflow.op.is') },
+    { id: 'empty', label: i18n.t('workflow.op.empty') },
+    { id: 'not empty', label: i18n.t('workflow.op.notEmpty') },
+    { id: 'locator', label: i18n.t('workflow.op.locator') }
+  ]
+}
 
 function nodeId(): string {
   return `node-${crypto.randomUUID().slice(0, 8)}`
@@ -142,9 +149,9 @@ function toFlow(nodes: WorkflowNode[], edges: WorkflowEdge[]): { nodes: FlowNode
         type: 'card',
         position: node.position ?? positions.get(node.id) ?? { x: 0, y: 0 },
         data: {
-          title: String(node.data.title || kindText[kind] || kind),
+          title: String(node.data.title || getKindText(kind)),
           kind,
-          kindText: kindText[kind] || kind,
+          kindText: getKindText(kind),
           hasTarget: kind !== 'start',
           sources: sourceHandles(node),
           inputs: portSummary(node).inputs,
@@ -230,9 +237,10 @@ function withPoint(data: WorkflowNode['data'], key: 'x' | 'y', value: string): W
 }
 
 function defaultData(type: string): WorkflowNode['data'] {
-  const title = kindText[type] || type
+  const title = getKindText(type)
   if (type === 'goto') return { type, title, url: 'https://' }
-  if (type === 'click' || type === 'select' || type === 'upload') return { type, title, locator: {} }
+  if (type === 'upload') return { type, title, locator: {}, paths: [] }
+  if (type === 'click' || type === 'select') return { type, title, locator: {} }
   if (type === 'fill') return { type, title, entry: 'type', text: '', locator: {} }
   if (type === 'press') return { type, title, shortcut: 'Enter' }
   if (type === 'scroll') return { type, title, direction: 'down' }
@@ -287,6 +295,7 @@ function outputFields(node: WorkflowNode): string[] {
   if (type === 'export') return ['path']
   if (type === 'loop') return ['output', 'index']
   if (type === 'captcha') return ['solved', 'attempts']
+  if (type === 'download') return ['path', 'kind', 'bytes']
   if (type === 'code' || type === 'script') {
     const outputs = node.data.outputs
     if (outputs && typeof outputs === 'object' && !Array.isArray(outputs)) return Object.keys(outputs)
@@ -626,10 +635,19 @@ function LoopSelectors({ node, choices, until, patch }: { node: WorkflowNode; ch
       </>
     )
   }
+  const untilOp = String(until.comparison_operator || 'not empty')
   return (
     <>
       <SelectorField label={i18n.t('workflow.field.until')} value={until.variable_selector} choices={choices} onChange={(variable_selector) => patch({ ...node.data, until: { ...until, variable_selector } })} />
-      <TextField label={i18n.t('workflow.field.compare')} value={String(until.value || '')} onCommit={(value) => patch({ ...node.data, until: { ...until, value } })} />
+      <Select value={untilOp} onValueChange={(comparison_operator) => patch({ ...node.data, until: { ...until, comparison_operator } })}>
+        <SelectTrigger><SelectValue /></SelectTrigger>
+        <SelectContent>
+          {getOperators().filter((item) => item.id !== 'locator').map((item) => <SelectItem key={item.id} value={item.id}>{item.label}</SelectItem>)}
+        </SelectContent>
+      </Select>
+      {(untilOp === 'contains' || untilOp === 'is') && (
+        <TextField label={i18n.t('workflow.field.compare')} value={String(until.value || '')} onCommit={(value) => patch({ ...node.data, until: { ...until, value } })} />
+      )}
       {keepGoing}
     </>
   )
@@ -693,6 +711,7 @@ function StrokeFields({ node, patch }: { node: WorkflowNode; patch: (data: Workf
 
 function LocatorFields({ node, locator, patch }: { node: WorkflowNode; locator: Record<string, unknown> | null; patch: (data: WorkflowNode['data']) => void }) {
   if (!locator) return null
+  const roleDisplay = [locator.role, locator.name].map((part) => String(part || '').trim()).filter(Boolean).join(' ')
   return (
     <div className="grid gap-2">
       {(['xpath', 'selector', 'text'] as const).map((key) => (
@@ -702,10 +721,9 @@ function LocatorFields({ node, locator, patch }: { node: WorkflowNode; locator: 
           value={String(locator[key] || '')}
           onCommit={(value) => {
             const next = { ...locator, [key]: value }
-            if (key !== 'text') {
-              delete next.role
-              delete next.name
-            } else {
+            delete next.role
+            delete next.name
+            if (key === 'text') {
               delete next.xpath
               delete next.selector
             }
@@ -716,12 +734,20 @@ function LocatorFields({ node, locator, patch }: { node: WorkflowNode; locator: 
       ))}
       <TextField
         label={i18n.t('workflow.field.roleName')}
-        value={String(locator.role || '')}
+        value={roleDisplay}
         onCommit={(value) => {
-          const next: Record<string, unknown> = { ...locator, role: value }
+          const trimmed = value.trim()
+          const spaceAt = trimmed.indexOf(' ')
+          const role = spaceAt > 0 ? trimmed.slice(0, spaceAt).trim() : trimmed
+          const roleName = spaceAt > 0 ? trimmed.slice(spaceAt + 1).trim() : ''
+          const next: Record<string, unknown> = { ...locator }
           delete next.xpath
           delete next.selector
           delete next.text
+          delete next.role
+          delete next.name
+          if (role) next.role = role
+          if (roleName) next.name = roleName
           for (const name of Object.keys(next)) if (!String(next[name] || '').trim()) delete next[name]
           patch({ ...node.data, locator: next })
         }}
@@ -732,13 +758,12 @@ function LocatorFields({ node, locator, patch }: { node: WorkflowNode; locator: 
 
 function ConditionEditor({
   condition,
-  conditionIndex,
   caseId,
   choices,
   onChange
 }: {
   condition: Record<string, unknown>
-  conditionIndex: number
+  conditionIndex?: number
   caseId: string
   choices: Choice[]
   onChange: (condition: Record<string, unknown>) => void
@@ -746,6 +771,7 @@ function ConditionEditor({
   const operator = String(condition.comparison_operator || 'not empty')
   const selected = selectorKey(condition.variable_selector)
   const known = choices.some((choice) => choice.key === selected)
+  const condLoc = (condition.locator && typeof condition.locator === 'object' ? condition.locator : {}) as Record<string, unknown>
   return (
     <div key={`${caseId}-${operator}-${selected}`} className="grid gap-2">
       {operator !== 'locator' && (
@@ -769,9 +795,15 @@ function ConditionEditor({
       <Select value={operator} onValueChange={(comparison_operator) => onChange({ ...condition, comparison_operator })}>
         <SelectTrigger><SelectValue /></SelectTrigger>
         <SelectContent>
-          {operators.map((item) => <SelectItem key={item.id} value={item.id}>{item.label}</SelectItem>)}
+          {getOperators().map((item) => <SelectItem key={item.id} value={item.id}>{item.label}</SelectItem>)}
         </SelectContent>
       </Select>
+      {operator === 'locator' && (
+        <div className="grid gap-1.5">
+          <TextField label="CSS" value={String(condLoc.selector || '')} onCommit={(selector) => onChange({ ...condition, locator: { ...condLoc, selector } })} />
+          <TextField label={i18n.t('workflow.field.text')} value={String(condLoc.text || '')} onCommit={(text) => onChange({ ...condition, locator: { ...condLoc, text } })} />
+        </div>
+      )}
       {(operator === 'contains' || operator === 'is') && (
         <TextField label={i18n.t('workflow.field.compare')} value={String(condition.value || '')} onCommit={(value) => onChange({ ...condition, value })} />
       )}
@@ -905,7 +937,7 @@ function NextLink({
         <Select value={addType} onValueChange={onAddType}>
           <SelectTrigger><SelectValue /></SelectTrigger>
           <SelectContent>
-            {addable.map((type) => <SelectItem key={type} value={type}>{kindText[type]}</SelectItem>)}
+            {addable.map((type) => <SelectItem key={type} value={type}>{getKindText(type)}</SelectItem>)}
           </SelectContent>
         </Select>
       </Label>
@@ -926,7 +958,7 @@ function NodeHeading({ node, patch }: { node: WorkflowNode; patch: NodePatch }) 
   return (
     <>
       <div>
-        <div className="text-[10px] text-muted-foreground">{kindText[node.data.type] || node.data.type}</div>
+        <div className="text-[10px] text-muted-foreground">{getKindText(node.data.type)}</div>
         <div className="truncate text-xs text-muted-foreground">{node.id}</div>
       </div>
       <TextField label={i18n.t('workflow.field.title')} value={String(node.data.title || '')} onCommit={(title) => patch({ ...node.data, title })} />
@@ -955,17 +987,30 @@ function NodePorts({
       {showFor(node, ['extract'], <SelectorField label={i18n.t('workflow.port.input')} value={node.data.variable_selector} choices={choices} onChange={(variable_selector) => patch({ ...node.data, variable_selector })} />)}
       <ExportSelectors node={node} choices={choices} patch={patch} />
       <LoopSelectors node={node} choices={choices} until={until} patch={patch} />
-      {showFor(node, ['http-request', 'extract', 'export', 'loop'], <p className="text-xs text-muted-foreground">{i18n.t('workflow.port.output')} {portSummary(node).outputs.join(', ')}</p>)}
+      {showFor(node, ['http-request', 'extract', 'export', 'loop', 'captcha', 'download'], <p className="text-xs text-muted-foreground">{i18n.t('workflow.port.output')} {portSummary(node).outputs.join(', ')}</p>)}
     </>
   )
 }
 
 function NodePageFields({ node, patch }: { node: WorkflowNode; patch: NodePatch }) {
+  const uploadPaths = Array.isArray(node.data.paths) ? (node.data.paths as unknown[]).map(String).join('\n') : ''
   return (
     <>
       {showFor(node, ['goto'], <TextField label={i18n.t('workflow.field.address')} value={String(node.data.url || '')} onCommit={(url) => patch({ ...node.data, url })} />)}
       <FillFields node={node} patch={patch} />
-      {showFor(node, ['select'], <TextField label={i18n.t('workflow.field.options')} value={String(node.data.option || '')} onCommit={(option) => patch({ ...node.data, option })} />)}
+      {showFor(node, ['select'], <TextField label={i18n.t('workflow.field.option')} value={String(node.data.option || '')} onCommit={(option) => patch({ ...node.data, option })} />)}
+      {showFor(node, ['upload'], (
+        <TextField
+          label={i18n.t('workflow.field.filename')}
+          multiline
+          value={uploadPaths}
+          onCommit={(raw) => {
+            const paths = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+            patch({ ...node.data, paths })
+          }}
+        />
+      ))}
+      {showFor(node, ['download'], <TextField label={i18n.t('workflow.field.filename')} value={String(node.data.savePath || '')} onCommit={(savePath) => patch({ ...node.data, savePath })} />)}
       {showFor(node, ['press'], <TextField label={i18n.t('workflow.field.key')} value={String(node.data.shortcut || '')} onCommit={(shortcut) => patch({ ...node.data, shortcut })} />)}
       <DirectionField node={node} patch={patch} />
       <StrokeFields node={node} patch={patch} />
@@ -1023,6 +1068,24 @@ function NodeCodeFields({ node, patch }: { node: WorkflowNode; patch: NodePatch 
       <HttpFields node={node} patch={patch} />
       {showFor(node, ['script'], <TextField label={i18n.t('workflow.field.pageScript')} multiline value={String(node.data.source || '')} onCommit={(source) => patch({ ...node.data, source })} />)}
       {showFor(node, ['code'], <TextField label={i18n.t('workflow.field.code')} multiline value={String(node.data.code || '')} onCommit={(code) => patch({ ...node.data, code })} />)}
+      {showFor(node, ['cdp'], (
+        <>
+          <TextField label={i18n.t('workflow.field.method')} value={String(node.data.method || '')} onCommit={(method) => patch({ ...node.data, method })} />
+          <TextField
+            label={i18n.t('workflow.field.body')}
+            multiline
+            value={node.data.params && typeof node.data.params === 'object' ? JSON.stringify(node.data.params, null, 2) : '{}'}
+            onCommit={(raw) => {
+              try {
+                const params = raw.trim() ? (JSON.parse(raw) as Record<string, unknown>) : {}
+                patch({ ...node.data, params })
+              } catch {
+                /* 非法 JSON 暂不覆盖 */
+              }
+            }}
+          />
+        </>
+      ))}
       {showFor(node, ['extract'], <TextField label={i18n.t('workflow.field.regex')} value={String(node.data.pattern || '')} onCommit={(pattern) => patch({ ...node.data, pattern })} />)}
       {showFor(node, ['export'], <TextField label={i18n.t('workflow.field.filename')} value={String(node.data.filename || '')} onCommit={(filename) => patch({ ...node.data, filename })} />)}
       {showFor(node, ['click'], (
@@ -1086,55 +1149,19 @@ function NodePanel({
   )
 }
 
-type RunLog = { id: string; at: number; ok: boolean; node?: string; error?: string; screenshot?: string; outputs?: Record<string, unknown>; files?: string[] }
-
-function RunHistory({ workflowId, reloadKey }: { workflowId: string; reloadKey: number }) {
-  const [runs, setRuns] = useState<RunLog[]>([])
-  const [open, setOpen] = useState(false)
-  useEffect(() => {
-    if (!open) return
-    void window.browser.listRuns(workflowId).then((items) => setRuns(items as RunLog[]))
-  }, [open, workflowId, reloadKey])
-  return (
-    <div className="grid gap-2">
-      <Button type="button" variant="outline" size="sm" className="w-fit" onClick={() => setOpen(!open)}>
-        {open ? i18n.t('workflow.run.collapse') : i18n.t('workflow.run.recent')}
-      </Button>
-      {open && (
-        <div className="grid max-h-64 gap-2 overflow-auto rounded-lg border border-neutral-200 bg-white p-2">
-          {runs.length === 0 && <p className="px-1 py-3 text-center text-xs text-neutral-400">{i18n.t('workflow.run.none')}</p>}
-          {runs.map((run) => (
-            <div key={run.id} className="grid gap-1 rounded-md border border-neutral-200 p-2 text-xs">
-              <div className="flex items-center gap-2">
-                <span className={run.ok ? 'text-green-600' : 'text-red-500'}>{run.ok ? i18n.t('workflow.run.ok') : i18n.t('workflow.run.failed')}</span>
-                <span className="text-neutral-500">{new Date(run.at).toLocaleString()}</span>
-                {run.node && <span className="text-neutral-500">{i18n.t('workflow.run.node', { name: run.node })}</span>}
-              </div>
-              {run.error && <p className="text-red-500">{run.error}</p>}
-              {run.outputs && Object.keys(run.outputs).length > 0 && (
-                <pre className="max-h-24 overflow-auto rounded bg-neutral-50 p-1 whitespace-pre-wrap">{JSON.stringify(run.outputs, null, 1)}</pre>
-              )}
-              {run.files && run.files.length > 0 && <p className="truncate text-neutral-500">{run.files.join('、')}</p>}
-              {run.screenshot && <p className="truncate text-neutral-400">{i18n.t('workflow.run.screenshot', { path: run.screenshot })}</p>}
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
 function EditorCanvas({ workflow, onBack }: { workflow: WorkflowInfo; onBack: () => void }) {
   const [stack, setStack] = useState<string[]>([])
   const [selectedId, setSelectedId] = useState('')
   const [error, setError] = useState('')
   const level = useMemo(() => levelAt(workflow.graph, stack), [workflow.graph, stack])
-  if (level.missing && stack.length > 0) setStack([])
-  const flow = useMemo(() => toFlow(level.nodes, level.edges), [level.nodes, level.edges])
+  useEffect(() => {
+    if (level.missing && stack.length > 0) setStack([])
+  }, [level.missing, stack.length])
+  const graphKey = useMemo(() => JSON.stringify([level.nodes, level.edges]), [level.nodes, level.edges])
+  const flow = useMemo(() => toFlow(level.nodes, level.edges), [graphKey])
   const [nodes, setNodes] = useState<FlowNode[]>(flow.nodes)
   const [edges, setEdges] = useState<Edge[]>(flow.edges)
   const { fitView } = useReactFlow()
-  const signature = JSON.stringify(flow)
   const stackKey = stack.join('/')
   const nodeCount = level.nodes.length
   const edgeCount = level.edges.length
@@ -1142,7 +1169,12 @@ function EditorCanvas({ workflow, onBack }: { workflow: WorkflowInfo; onBack: ()
   useEffect(() => {
     setNodes(flow.nodes)
     setEdges(flow.edges)
-  }, [signature, flow.nodes, flow.edges])
+  }, [graphKey, flow])
+
+  const displayNodes = useMemo(
+    () => nodes.map((node) => ({ ...node, selected: node.id === selectedId })),
+    [nodes, selectedId]
+  )
 
   useEffect(() => {
     const timer = window.setTimeout(() => fitView({ padding: 0.2 }), 30)
@@ -1219,7 +1251,7 @@ function EditorCanvas({ workflow, onBack }: { workflow: WorkflowInfo; onBack: ()
       <div className="flex min-h-0 flex-1 overflow-hidden rounded-xl border bg-[#f3f3f3]">
         <ReactFlow
           className="h-full min-w-0 flex-1"
-          nodes={nodes.map((node) => ({ ...node, selected: node.id === selectedId }))}
+          nodes={displayNodes}
           edges={edges}
           nodeTypes={nodeTypes}
           onNodesChange={onNodesChange}

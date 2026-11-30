@@ -1,35 +1,54 @@
 import { app, clipboard, shell, type DownloadItem as ElectronDownloadItem } from 'electron'
 import { mkdirSync } from 'fs'
+import { extname } from 'path'
+import type { DownloadItem } from '@shared/types'
 import { createId } from '../ids'
 import { bridge } from '../runtime'
 import { storage } from './store'
+import { sessionForEnv } from './env-path'
 import { emit as emitEvent } from './events'
 import { mt } from '../i18n'
 
-export type DownloadItem = {
-  id: string
-  name: string
-  url: string
-  path: string
-  envId?: string
-  totalBytes: number
-  receivedBytes: number
-  state: 'progressing' | 'paused' | 'completed' | 'failed' | 'cancelled'
-  error?: string
-  startedAt: number
-  doneAt?: number
-}
+export type { DownloadItem }
 
 type Entry = {
   item: DownloadItem
   native?: ElectronDownloadItem
   retry?: () => void
+  lastEmitAt?: number
 }
 
 const entries = new Map<string, Entry>()
 const order: string[] = []
+let progressTimer: ReturnType<typeof setTimeout> | null = null
+
+const DANGEROUS_OPEN_EXTS = new Set([
+  '.exe', '.msi', '.msp', '.bat', '.cmd', '.com', '.scr', '.pif',
+  '.ps1', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.hta',
+  '.lnk', '.reg', '.cpl', '.jar', '.app', '.command', '.sh'
+])
 
 function emit(): void {
+  if (progressTimer) {
+    clearTimeout(progressTimer)
+    progressTimer = null
+  }
+  bridge.broadcast()
+}
+
+function emitProgressThrottled(entry: Entry): void {
+  const now = Date.now()
+  if (entry.lastEmitAt && now - entry.lastEmitAt < 250) {
+    if (!progressTimer) {
+      progressTimer = setTimeout(() => {
+        progressTimer = null
+        bridge.broadcast()
+      }, 250)
+      progressTimer.unref?.()
+    }
+    return
+  }
+  entry.lastEmitAt = now
   bridge.broadcast()
 }
 
@@ -67,7 +86,19 @@ export function downloadTargetDir(): string {
 export function downloadBegin(name: string, url: string, path = '', totalBytes = 0, retry?: () => void, native?: ElectronDownloadItem, envId?: string): string {
   const id = createId('dl')
   entries.set(id, {
-    item: { id, name, url, path, envId, totalBytes, receivedBytes: 0, state: 'progressing', startedAt: Date.now() },
+    item: {
+      id,
+      name,
+      url,
+      path,
+      envId,
+      totalBytes,
+      receivedBytes: 0,
+      state: 'progressing',
+      canPause: Boolean(native),
+      canRetry: Boolean(retry),
+      startedAt: Date.now()
+    },
     native,
     retry
   })
@@ -86,7 +117,7 @@ export function downloadProgress(id: string, receivedBytes: number, totalBytes?:
   if (!entry || entry.item.state !== 'progressing') return
   entry.item.receivedBytes = receivedBytes
   if (totalBytes) entry.item.totalBytes = totalBytes
-  emit()
+  emitProgressThrottled(entry)
 }
 
 export function downloadDone(id: string, path: string): void {
@@ -135,9 +166,14 @@ export function downloadForget(id: string): boolean {
   return true
 }
 
-export function downloadOpen(id: string): void {
+export function downloadOpen(id: string, fromAgent = false): void {
   const entry = entryOf(id)
-  if (entry?.item.path) void shell.openPath(entry.item.path)
+  if (!entry?.item.path) return
+  if (fromAgent && DANGEROUS_OPEN_EXTS.has(extname(entry.item.path).toLowerCase())) {
+    shell.showItemInFolder(entry.item.path)
+    return
+  }
+  void shell.openPath(entry.item.path)
 }
 
 export function downloadShow(id: string): void {
@@ -193,7 +229,13 @@ export function registerSessionDownload(item: ElectronDownloadItem, savePath: st
     return mt('main.downloads.fileName')
   })()
   const raw = item.getFilename() || ''
-  const id = downloadBegin(raw.includes('?') || !raw ? fallbackName : raw, item.getURL(), savePath, 0, undefined, item, envId)
+  const url = item.getURL()
+  const retry = /^https?:/i.test(url)
+    ? () => {
+        sessionForEnv(envId || 'env-default').downloadURL(url)
+      }
+    : undefined
+  const id = downloadBegin(raw.includes('?') || !raw ? fallbackName : raw, url, savePath, 0, retry, item, envId)
   const entry = entryOf(id)
   item.on('updated', (_event, state) => {
     if (!entry) return

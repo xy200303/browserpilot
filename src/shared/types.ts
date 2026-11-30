@@ -227,6 +227,7 @@ export type UiState = {
   maximized: boolean
   railPinned: boolean
   downloads: DownloadItem[]
+  runRevision?: number
 }
 
 export type DownloadItem = {
@@ -238,6 +239,8 @@ export type DownloadItem = {
   totalBytes: number
   receivedBytes: number
   state: 'progressing' | 'paused' | 'completed' | 'failed' | 'cancelled'
+  canPause?: boolean
+  canRetry?: boolean
   error?: string
   startedAt: number
   doneAt?: number

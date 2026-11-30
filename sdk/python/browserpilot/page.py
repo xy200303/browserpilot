@@ -106,6 +106,8 @@ class Page:
         # 这个 Page 当前有几路订阅要抓包；0 时才真的 net_stop
         self._capture_users = 0
         self._capture_lock = threading.Lock()
+        self._subscriptions: List[threading.Event] = []
+        self._sub_lock = threading.Lock()
 
     def __enter__(self) -> 'Page':
         return self
@@ -387,6 +389,8 @@ class Page:
                 return self._raw('page_type', {**plan.args, 'text': value, 'via': 'inject'}).data
             self._raw('page_type', {**plan.args, 'text': ''})
             self.press(DEFAULT_MODIFIER)
+            if value == '':
+                return self.press('Backspace')
             return self._raw('page_type', {**plan.args, 'text': value, 'entry': 'paste'}).data
         except ToolError as error:
             raise self._hinted('page_type', spec, error) from None
@@ -563,10 +567,15 @@ class Page:
         """
         payload = []
         for command in commands:
-            delay_ms = float(command.get('delay_ms') or 0)
             item: Dict[str, Any] = {'method': command['method'], 'params': command.get('params') or {}}
-            if delay_ms > 0:
-                item['delay'] = min(delay_ms, 5000.0) / 1000.0
+            if command.get('delay') is not None:
+                delay_sec = min(max(float(command['delay']), 0.0), 5.0)
+                if delay_sec > 0:
+                    item['delay'] = delay_sec
+            else:
+                delay_ms = float(command.get('delay_ms') or 0)
+                if delay_ms > 0:
+                    item['delay'] = min(delay_ms, 5000.0) / 1000.0
             payload.append(item)
         data = self.call('page_cdp_batch', {'commands': payload})
         results = data.get('results')
@@ -634,6 +643,8 @@ class Page:
         if capture:
             # 先把抓包挂上再返回，调用方紧接着导航不会漏掉首批请求
             self._acquire_capture()
+        with self._sub_lock:
+            self._subscriptions.append(stop)
         thread = threading.Thread(
             target=self._run_events,
             args=(PAGE_EVENT_TYPES[event], handler, stop, capture),
@@ -643,6 +654,9 @@ class Page:
         try:
             thread.start()
         except RuntimeError:
+            with self._sub_lock:
+                if stop in self._subscriptions:
+                    self._subscriptions.remove(stop)
             if capture:
                 self._release_capture()
             raise
@@ -688,6 +702,9 @@ class Page:
         except Exception:  # noqa: BLE001 - 取消/断线/handler 抛错都只结束这一路订阅
             pass
         finally:
+            with self._sub_lock:
+                if stop in self._subscriptions:
+                    self._subscriptions.remove(stop)
             if capture:
                 self._release_capture()
 
@@ -788,6 +805,11 @@ class Page:
         self._raw('tab_activate', {'tabId': self.id})
 
     def close(self) -> None:
+        with self._sub_lock:
+            subs = list(self._subscriptions)
+            self._subscriptions.clear()
+        for stop in subs:
+            stop.set()
         self._raw('tab_close', {'tabId': self.id})
 
     # ---------- 内部 ----------

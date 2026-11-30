@@ -1,0 +1,226 @@
+---
+title: Python / TypeScript / Go SDK
+description: Drive your signed-in BrowserPilot desktop browser programmatically with Playwright-style Python, TypeScript (Node.js) and Go SDKs.
+---
+
+# Python / TypeScript / Go SDK
+
+The official BrowserPilot SDKs mirror Playwright's ergonomics (`launch` → `newPage` → `locator` / `getByRole`), while driving **the desktop BrowserPilot window you are already signed in to**. Cookies, saved credentials and isolated environments stay intact — your code and you share the exact same live session.
+
+## Installation
+
+::: code-group
+
+```bash [Python]
+pip install browserpilot
+```
+
+```bash [TypeScript / Node.js]
+npm install browserpilot-sdk
+```
+
+```bash [Go]
+go get github.com/xy200303/browserpilot/sdk/go@latest
+```
+
+:::
+
+## 30-Second Quickstart
+
+::: code-group
+
+```python [Python]
+from browserpilot import launch
+
+with launch() as bp:
+    page = bp.new_page(env="env-default")
+    page.goto("https://github.com/topics/browser-automation")
+
+    page.locator("article").wait_for(timeout=15)
+    print("Cards matched:", page.count("article"))
+
+    # PNG bytes with an APCA-adaptive 100px coordinate grid
+    png_bytes = page.screenshot()
+    page.unlock()
+```
+
+```ts [TypeScript]
+import { launch } from 'browserpilot-sdk'
+
+const bp = await launch()
+try {
+  const page = await bp.newPage({ env: 'env-default' })
+  await page.goto('https://github.com/topics/browser-automation')
+
+  await page.locator('article').waitFor({ timeout: 15 })
+  console.log('Cards matched:', await page.count('article'))
+
+  const pngBytes = await page.screenshot()
+  await page.unlock()
+} finally {
+  await bp.close()
+}
+```
+
+```go [Go]
+package main
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/xy200303/browserpilot/sdk/go"
+)
+
+func main() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	bp, err := browserpilot.Launch(ctx)
+	if err != nil {
+		panic(err)
+	}
+	defer bp.Close()
+
+	page, err := bp.NewPage(ctx)
+	if err != nil {
+		panic(err)
+	}
+	_ = page.Goto(ctx, "https://github.com/topics/browser-automation")
+	count, _ := page.Count(ctx, "article")
+	fmt.Println("Cards matched:", count)
+	_ = page.Unlock(ctx)
+}
+```
+
+:::
+
+## Dual-Mode Transport: Local Socket Default + Remote `api/token`
+
+All three SDKs and the CLI share the exact same two-mode architecture (while `/mcp` stays strictly dedicated to MCP protocol clients):
+
+1. **Local Fast Socket Mode (Default)**: With no connection arguments, `launch()` and `connect()` talk directly over the OS-native local IPC socket (`<userData>/browserpilot.sock` on macOS / Linux, Named Pipe `\\.\pipe\browserpilot-<hash>` on Windows). **Zero `mcp.json` dependency, zero TCP ports, immune to system proxies, and works even when the HTTP MCP switch is turned off.**
+2. **Remote HTTP Mode**: Pass `api` and `token` (or set `BROWSERPILOT_API` + `BROWSERPILOT_TOKEN`) to drive a remote BrowserPilot server over HTTP/HTTPS `/api/*` + Bearer Token without ever spawning a local process:
+
+::: code-group
+
+```python [Python Remote]
+from browserpilot import launch
+
+with launch(api="https://bp.example.com/api", token="YOUR_TOKEN") as bp:
+    page = bp.new_page()
+    page.goto("https://example.com")
+```
+
+```ts [TypeScript Remote]
+import { launch } from 'browserpilot-sdk'
+
+const bp = await launch({
+  api: 'https://bp.example.com/api',
+  token: process.env.BROWSERPILOT_TOKEN
+})
+```
+
+```go [Go Remote]
+bp, err := browserpilot.Launch(
+	ctx,
+	browserpilot.WithRemote("https://bp.example.com/api", os.Getenv("BROWSERPILOT_TOKEN")),
+)
+```
+
+:::
+
+## Local Discovery Order
+
+In default local mode, `launch()` prefers your existing desktop installation so your logins stay intact:
+
+1. **`BROWSERPILOT_EXE` environment variable**: explicit executable path (useful in CI or portable setups).
+2. **Running local instance**: probes the local IPC socket (`BROWSERPILOT_SOCK` overrides the path). If BrowserPilot is already open, the SDK attaches directly without spawning a second process.
+3. **Standard desktop install paths**: `%LOCALAPPDATA%\Programs\BrowserPilot\` on Windows, `/Applications/BrowserPilot.app` on macOS, `/opt/BrowserPilot/` on Linux.
+4. **SDK cache & on-demand archive**: on clean machines where none of the above exist, downloads the matching `v<version>` archive into `~/.browserpilot/sdk/<version>/` and verifies its SHA-256 digest (`BROWSERPILOT_OFFLINE=1` disables network downloads).
+
+::: tip Safe Cleanup Semantics
+Desktop processes launched by the SDK run detached so a script crash never kills your browser. Calling `bp.close()` only closes environments opened during that SDK session.
+:::
+
+## Playwright Concept Mapping
+
+All timeout, poll and delay values use **seconds** in Python and TypeScript, and `time.Duration` in Go:
+
+| Playwright | BrowserPilot SDK |
+| --- | --- |
+| `browser.newContext()` | `bp.environment(id)` / `bp.api.envs.create(...)` (isolated partition + window) |
+| `context.newPage()` | `bp.newPage({ env })` / `env.newPage()` (globally unique `tab-...` id) |
+| `page.goto(url)` | `page.goto(url)` (waits for load completion) |
+| `page.getByRole / getByText / getByLabel` | Same methods; enforces **strict single-element match** instead of silently clicking the first |
+| `locator.fill(text)` | Focus → Select All → Paste replacement (passing `""` clears existing input) |
+| `locator.type(text)` | Appends keystrokes at the current cursor |
+| `page.frameLocator(sel)` | `page.frameLocator(sel)` (works across cross-origin OOPIFs) |
+| `page.waitForResponse(url)` | `page.waitForResponse(urlOrRegex)` (arms capture before waiting so early requests are never missed) |
+| `context.cookies() / addCookies()` | `page.cookies()` / `page.addCookies()` / `page.clearCookies()` (isolated per environment) |
+
+## Advanced Patterns
+
+### 1. Event Streams & Network Waiting
+
+Subscribing to `response` or `request` automatically enables reference-counted CDP capture (`net_start`) and tears it down when the last listener unsubscribes or `page.close()` is called:
+
+```python
+off = page.on("response", lambda ev: print(ev.payload["status"], ev.payload["url"]))
+page.get_by_role("button", name="Refresh").click()
+res = page.wait_for_response("/api/items", timeout=10)
+off()
+```
+
+### 2. Cross-Origin iframes
+
+Use `frame_locator` to resolve an `<iframe>`'s URL fragment and interact inside cross-origin frames cleanly:
+
+```python
+frame = page.frame_locator("iframe#checkout-widget")
+frame.get_by_placeholder("Verification code").fill("849201")
+frame.locator("button.submit").click()
+```
+
+### 3. Live Per-Environment Proxy & Fingerprint Settings
+
+Update proxy rules, User-Agent, locale, timezone and WebRTC policy for a specific environment without restarting:
+
+```ts
+await bp.api.network.set({
+  env: 'env-store-us',
+  proxy: { mode: 'fixed', rules: 'http://127.0.0.1:7890' },
+  timezone: 'America/New_York',
+  acceptLanguages: 'en-US,en',
+  webrtcPolicy: 'disable_non_proxied_udp'
+})
+```
+
+### 4. Dialog Policies, Human Handoff & Raw CDP
+
+```python
+# Accept the next confirm dialog instead of the default cancel policy
+page.accept_dialog(once=True)
+page.get_by_role("button", name="Delete").click()
+
+# Lift the overlay and prompt the user to finish 2FA or SMS verification
+page.handoff("Please complete SMS verification to continue")
+
+# Send single or batched Chrome DevTools Protocol commands
+metrics = page.cdp("Page.getLayoutMetrics")
+```
+
+### 5. Calling All 102 Built-in Tools
+
+Reach workflows, Geetest captcha solvers, media extraction and more via `bp.api.*` or `bp.call(tool, args)`:
+
+```python
+result = bp.api.workflow.run("GitHub digest", inputs={"topic": "browser-automation"})
+solved = bp.call("captcha_solve", {"tabId": page.tab_id, "engine": "auto"})
+```
+
+## Next Steps
+
+- Understand environments, tabs, workflows and control states in [Core Concepts](/en/guide/concepts)
+- Try ready-to-run automation examples in [Copyable Recipes](/en/guide/recipes)

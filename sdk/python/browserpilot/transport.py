@@ -1,17 +1,20 @@
-"""程序面 `/api/*` 的 HTTP 通道。
-
-三条必须照做的约定：
-1. 端点文件里的 `api` 字段是程序面地址；没有它说明装的是旧版 App，直接报错，不回退 `/mcp`；
-2. 请求是朴素的 `{tool, args}`，响应就是工具载荷本身，图片在同级 `image` 字段；
-3. 鉴权通过、参数能解析之后一律 200，工具失败看载荷里的 `ok:false`。
+"""程序面 `/api/*` 的双模式传输层：
+1. 本地快速模式（默认）：通过 `browserpilot.sock`（macOS / Linux）或命名管道（Windows）直连，免 Token；
+2. 远程调用模式：传入 `api` + `token`，通过 HTTP(S) `/api/*` + Bearer Token 调用远端实例。
 """
 
 from __future__ import annotations
 
 import base64
+import http.client
+import io
 import json
 import socket
+import sys
+import threading
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,7 +22,17 @@ from typing import Any, Dict, Iterator, List, Mapping, Optional, Union
 
 from .errors import InstallError, ToolError, TransportError
 from .install import APP_VERSION
-from .paths import mcp_file
+from .paths import mcp_file, sock_file
+
+if sys.platform == 'win32':
+    import ctypes
+    import msvcrt
+
+    _KERNEL32 = ctypes.windll.kernel32
+else:
+    _KERNEL32 = None
+
+_LOOPBACK_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 __all__ = [
     'DEFAULT_TIMEOUT',
@@ -27,19 +40,27 @@ __all__ = [
     'ImagePart',
     'CallResult',
     'EventRecord',
+    'local_endpoint',
+    'remote_endpoint',
     'read_endpoint',
     'Transport',
 ]
 
 DEFAULT_TIMEOUT = 120.0
 MAX_WAIT_SECONDS = 25.0
+MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 
 
 @dataclass(frozen=True)
 class Endpoint:
-    api: str
-    token: str
+    api: str = ''
+    token: str = ''
     url: str = ''
+    sock: str = ''
+
+    @property
+    def label(self) -> str:
+        return self.sock or self.api or self.url or 'unknown'
 
 
 @dataclass
@@ -80,19 +101,37 @@ class EventRecord:
 EndpointLike = Union[Endpoint, Mapping[str, Any]]
 
 
+def local_endpoint(sock: Optional[str] = None) -> Endpoint:
+    return Endpoint(sock=(sock or sock_file()).strip())
+
+
+def remote_endpoint(api: str, token: str) -> Endpoint:
+    clean_api = (api or '').strip().rstrip('/')
+    clean_token = (token or '').strip()
+    if not clean_api or not clean_token:
+        raise TransportError('远程调用需要同时提供 api 地址和 token')
+    return Endpoint(api=clean_api, token=clean_token)
+
+
 def _endpoint_of(value: EndpointLike) -> Endpoint:
     if isinstance(value, Endpoint):
-        if not value.api:
+        if value.sock:
+            return Endpoint(sock=value.sock.strip(), api=value.api, token=value.token, url=value.url)
+        if value.token and not value.api:
             raise InstallError(_missing_api())
-        return value
+        if value.api and value.token:
+            return Endpoint(api=value.api.rstrip('/'), token=value.token, url=value.url)
+        raise TransportError('endpoint 需要 sock 或 api + token')
     if isinstance(value, Mapping):
+        if value.get('sock'):
+            return Endpoint(sock=str(value['sock']).strip())
         token = value.get('token')
         api = value.get('api')
         if token and not api:
             raise InstallError(_missing_api())
         if api and token:
             return Endpoint(api=str(api).rstrip('/'), token=str(token), url=str(value.get('url') or ''))
-    raise TransportError('endpoint 需要 api 和 token，例如 {"api": "http://127.0.0.1:39221/api", "token": ...}')
+    raise TransportError('endpoint 需要 sock，或同时提供 api 和 token')
 
 
 def _missing_api() -> str:
@@ -103,7 +142,7 @@ def _missing_api() -> str:
 
 
 def read_endpoint(file=None) -> Endpoint:
-    """读取 App 写下的端点文件。没有 `api` 字段就是旧版，直接报错。"""
+    """读取 App 写下的 mcp.json（保留供显式读取文件或兼容旧测试；默认连接走 sock_file()）。"""
     path = Path(file) if file is not None else Path(mcp_file())
     if not path.is_file():
         raise TransportError(
@@ -118,8 +157,69 @@ def read_endpoint(file=None) -> Endpoint:
     return _endpoint_of(saved)
 
 
+class _UnixHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, path: str, timeout: float):
+        super().__init__('localhost', timeout=timeout)
+        self._path = path
+
+    def connect(self) -> None:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(self.timeout)
+        sock.connect(self._path)
+        self.sock = sock
+
+
+class _WinPipeSocket:
+    def __init__(self, path: str, connect_timeout: float = 2.0):
+        deadline = time.monotonic() + max(0.05, connect_timeout)
+        while True:
+            try:
+                self._raw = open(path, 'r+b', buffering=0)
+                break
+            except OSError as error:
+                # Windows 命名管道高并发瞬时切换实例会返回 ERROR_PIPE_BUSY (winerror=231 / errno=22)
+                is_busy = getattr(error, 'winerror', None) == 231 or error.errno == 22
+                if not is_busy or time.monotonic() >= deadline:
+                    raise
+                if _KERNEL32 is not None:
+                    _KERNEL32.WaitNamedPipeW(ctypes.c_wchar_p(path), 50)
+                time.sleep(0.005)
+        self._handle = msvcrt.get_osfhandle(self._raw.fileno()) if _KERNEL32 is not None else None
+        self._reader = io.BufferedReader(self._raw)
+        self.timed_out = False
+
+    def cancel(self) -> None:
+        self.timed_out = True
+        if _KERNEL32 is not None and self._handle is not None:
+            _KERNEL32.CancelIoEx(ctypes.c_void_p(self._handle), None)
+
+    def sendall(self, data: bytes) -> None:
+        view = memoryview(data)
+        sent = 0
+        while sent < len(view):
+            written = self._raw.write(view[sent:])
+            sent += len(view) if written is None else written
+
+    def makefile(self, mode: str = 'rb', buffering: int = -1):
+        return self._reader
+
+    def close(self) -> None:
+        try:
+            self._raw.close()
+        except OSError:
+            pass
+
+
+def _is_loopback(api_url: str) -> bool:
+    try:
+        host = (urllib.parse.urlparse(api_url).hostname or '').lower()
+        return host in ('127.0.0.1', 'localhost', '::1')
+    except ValueError:
+        return False
+
+
 class Transport:
-    """一个程序面端点的 HTTP 通道。"""
+    """一个程序面端点的传输通道（本地 Socket 或远程 HTTP）。"""
 
     def __init__(self, endpoint: EndpointLike, timeout: float = DEFAULT_TIMEOUT):
         self.endpoint = _endpoint_of(endpoint)
@@ -129,15 +229,13 @@ class Transport:
     # ---------- 探活 / 目录 ----------
 
     def ping(self, timeout: float = 2.0) -> bool:
-        """App 没起来、端口被占、token 不对都算不通。"""
         try:
             self._request('GET', '/tools', timeout)
             return True
-        except Exception:  # noqa: BLE001 - 探活把一切异常都当「不通」
+        except Exception:  # noqa: BLE001
             return False
 
     def tools(self) -> List[Dict[str, Any]]:
-        """全量工具目录（不受 toolMode 影响）。"""
         try:
             payload = self._request('GET', '/tools', 10)
         except TransportError:
@@ -169,7 +267,6 @@ class Transport:
                 mime_type=str(raw_image.get('mimeType') or 'image/png'),
                 data=base64.b64decode(str(raw_image['data'])),
             )
-        # 工具失败是 200 + ok:false，这是唯一判据
         if data.get('ok') is False:
             raise ToolError(name, data)
         return CallResult(data=data, image=image)
@@ -185,7 +282,6 @@ class Transport:
         wait: float = MAX_WAIT_SECONDS,
         limit: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """长轮询取一批事件。返回原始结果（events / seq / reset / timeout）。"""
         body: Dict[str, Any] = {'wait': round(max(0.0, min(MAX_WAIT_SECONDS, float(wait))) * 1000)}
         if since is not None:
             body['since'] = since
@@ -197,7 +293,6 @@ class Transport:
             body['tabId'] = tab_id
         if limit is not None:
             body['limit'] = limit
-        # 客户端要比服务端挂得久一点，否则先超时的会是客户端
         payload = self._request('POST', '/events', body['wait'] / 1000 + 10, body)
         return dict(payload or {})
 
@@ -208,9 +303,11 @@ class Transport:
         tab_id: Optional[str] = None,
         since: Optional[int] = None,
     ) -> Iterator[EventRecord]:
-        """无限迭代事件。用 `break` 退出。"""
         while True:
             result = self.events(since=since, types=types, env=env, tab_id=tab_id)
+            if result.get('busy'):
+                time.sleep(0.1)
+                continue
             since = result.get('seq', since)
             for raw in result.get('events') or []:
                 yield EventRecord.of(raw)
@@ -223,22 +320,94 @@ class Transport:
     def _request(self, method: str, path: str, timeout: float, body: Optional[Mapping[str, Any]] = None):
         if self._closed:
             raise TransportError('连接已经关了')
-        url = f'{self.endpoint.api}{path}'
         data = None if body is None else json.dumps(body, ensure_ascii=False).encode('utf-8')
+        if self.endpoint.sock:
+            status, text = self._request_sock(self.endpoint.sock, method, path, timeout, data)
+        else:
+            status, text = self._request_http(method, path, timeout, data)
+        if status == 401:
+            raise TransportError('token 不对，请检查传入的 token')
+        if status == 403:
+            raise TransportError('被 Origin 校验挡下了')
+        if status < 200 or status >= 300:
+            raise TransportError(f'HTTP {status} {text[:200]}')
+        try:
+            return json.loads(text) if text else {}
+        except ValueError as error:
+            raise TransportError(f'{path} 返回的不是 JSON：{text[:200]}') from error
+
+    def _request_sock(
+        self,
+        sock_path: str,
+        method: str,
+        path: str,
+        timeout: float,
+        data: Optional[bytes],
+    ) -> tuple[int, str]:
+        headers: Dict[str, str] = {'Connection': 'close'}
+        if data is not None:
+            headers['Content-Type'] = 'application/json'
+            headers['Content-Length'] = str(len(data))
+        if sys.platform == 'win32':
+            try:
+                pipe_sock = _WinPipeSocket(sock_path, connect_timeout=min(timeout, 2.0))
+            except OSError as error:
+                raise TransportError(f'连不上本地通道 {sock_path}') from error
+            timer = threading.Timer(timeout, pipe_sock.cancel)
+            timer.daemon = True
+            timer.start()
+            conn = http.client.HTTPConnection('localhost')
+            conn.sock = pipe_sock  # type: ignore[assignment]
+            try:
+                conn.request(method, f'/api{path}', body=data, headers=headers)
+                resp = conn.getresponse()
+                text = resp.read(MAX_RESPONSE_BYTES).decode('utf-8', 'replace')
+                return resp.status, text
+            except OSError as error:
+                if pipe_sock.timed_out:
+                    raise TransportError(f'等了 {int(timeout * 1000)}ms 没回应') from error
+                raise TransportError(f'连不上本地通道 {sock_path}') from error
+            except http.client.HTTPException as error:
+                if pipe_sock.timed_out:
+                    raise TransportError(f'等了 {int(timeout * 1000)}ms 没回应') from error
+                raise TransportError(f'本地通道响应异常 {sock_path}') from error
+            finally:
+                timer.cancel()
+                pipe_sock.close()
+        else:
+            conn = _UnixHTTPConnection(sock_path, timeout=timeout)
+            try:
+                conn.request(method, f'/api{path}', body=data, headers=headers)
+                resp = conn.getresponse()
+                text = resp.read(MAX_RESPONSE_BYTES).decode('utf-8', 'replace')
+                return resp.status, text
+            except (socket.timeout, TimeoutError) as error:
+                raise TransportError(f'等了 {int(timeout * 1000)}ms 没回应') from error
+            except (OSError, http.client.HTTPException) as error:
+                raise TransportError(f'连不上本地通道 {sock_path}') from error
+            finally:
+                conn.close()
+
+    def _request_http(
+        self,
+        method: str,
+        path: str,
+        timeout: float,
+        data: Optional[bytes],
+    ) -> tuple[int, str]:
+        url = f'{self.endpoint.api}{path}'
         headers = {'Authorization': f'Bearer {self.endpoint.token}'}
         if data is not None:
             headers['Content-Type'] = 'application/json'
         request = urllib.request.Request(url, data=data, method=method, headers=headers)
+        opener = _LOOPBACK_OPENER if _is_loopback(self.endpoint.api) else urllib.request.build_opener()
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                text = response.read().decode('utf-8', 'replace')
+            with opener.open(request, timeout=timeout) as response:
+                text = response.read(MAX_RESPONSE_BYTES).decode('utf-8', 'replace')
+                return response.status, text
         except urllib.error.HTTPError as error:
-            if error.code == 401:
-                raise TransportError('token 不对，重新读一遍 mcp.json') from error
-            if error.code == 403:
-                raise TransportError('被 Origin 校验挡下了') from error
             detail = error.read().decode('utf-8', 'replace')[:200]
-            raise TransportError(f'HTTP {error.code} {detail}') from error
+            return error.code, detail
         except (socket.timeout, TimeoutError) as error:
             raise TransportError(f'等了 {int(timeout * 1000)}ms 没回应') from error
         except urllib.error.URLError as error:
@@ -247,7 +416,3 @@ class Transport:
             raise TransportError(f'连不上 {self.endpoint.api}') from error
         except OSError as error:
             raise TransportError(f'连不上 {self.endpoint.api}') from error
-        try:
-            return json.loads(text) if text else {}
-        except ValueError as error:
-            raise TransportError(f'{path} 返回的不是 JSON：{text[:200]}') from error

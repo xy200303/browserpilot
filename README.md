@@ -1,175 +1,176 @@
-<p align="center">
-  <img src="resources/icon.svg" width="80" height="80" alt="BrowserPilot Logo" />
-</p>
+<div align="center">
+  <img src="resources/icon.svg" width="76" height="76" alt="BrowserPilot Logo" />
+  <h1>BrowserPilot</h1>
+  <p><strong>The desktop browser you are already signed in to — driven by your AI agent and code.</strong></p>
+  <p>
+    Logins live in isolated local environments. You sign in or clear 2FA once;<br />
+    your agent, SDK scripts and workflows continue in that exact same window — no second headless browser, no cookie dumps, instant takeover anytime.
+  </p>
 
-<h1 align="center">BrowserPilot</h1>
+  <p>
+    <a href="https://browser.xyun.dev/en/"><img src="https://img.shields.io/badge/Website-browser.xyun.dev-2563eb?style=flat-square" alt="Website" /></a>
+    <a href="https://github.com/xy200303/browserpilot/releases/latest"><img src="https://img.shields.io/github/v/release/xy200303/browserpilot?style=flat-square&color=0f172a" alt="Release" /></a>
+    <a href="https://browser.xyun.dev/en/guide/quickstart.html"><img src="https://img.shields.io/badge/MCP-102_Tools-2563eb?style=flat-square" alt="102 MCP Tools" /></a>
+    <a href="https://browser.xyun.dev/en/guide/sdk.html"><img src="https://img.shields.io/badge/SDK-Python_%7C_TS_%7C_Go-0f172a?style=flat-square" alt="Python | TS | Go SDK" /></a>
+    <img src="https://img.shields.io/badge/Platform-Win_%7C_macOS_%7C_Linux-475569?style=flat-square" alt="Windows | macOS | Linux" />
+  </p>
 
-<p align="center">
-  <strong>The browser you are already signed in to — now driven by your agent.</strong>
-</p>
+  <p>
+    <a href="https://browser.xyun.dev/en/">Website</a> ·
+    <a href="https://browser.xyun.dev/en/guide/quickstart.html">Quickstart</a> ·
+    <a href="https://browser.xyun.dev/en/guide/sdk.html">SDK Docs</a> ·
+    <a href="https://github.com/xy200303/browserpilot/releases/latest">Downloads</a> ·
+    <a href="https://github.com/xy200303/browserpilot-market">Workflow Market</a> ·
+    <a href="skills/browserpilot/SKILL.md">SKILL.md</a>
+  </p>
 
-<p align="center">
-  Logins stay in an isolated environment on your machine. You open the window,<br>
-  the agent keeps working in that same window: no second browser, no second login.
-</p>
-
-<p align="center">
-  <a href="https://browser.xyun.dev/">🌐 Website</a> •
-  <a href="https://browser.xyun.dev/en/guide/quickstart">📖 Docs</a> •
-  <a href="https://github.com/xy200303/browserpilot/releases/latest">📦 Download</a> •
-  <a href="https://github.com/xy200303/browserpilot-market">🛒 Workflow market</a> •
-  <a href="skills/browserpilot/SKILL.md">🤖 Agent setup</a>
-</p>
-
-<p align="center">
-  <a href="https://browser.xyun.dev/"><img src="https://img.shields.io/badge/website-browser.xyun.dev-1d4ed8?style=for-the-badge" alt="Website" /></a>
-  <a href="https://github.com/xy200303/browserpilot/releases/latest"><img src="https://img.shields.io/github/v/release/xy200303/browserpilot?style=for-the-badge" alt="Release" /></a>
-  <img src="https://img.shields.io/badge/Electron-45-47848F?style=for-the-badge&logo=electron&logoColor=white" alt="Electron 45" />
-  <img src="https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=black" alt="React 19" />
-  <img src="https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript 5" />
-</p>
-
-<p align="center">
-  <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a>
-</p>
+  <p>
+    <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
+  </p>
+</div>
 
 ---
 
-## ▶️ Watch it run
+## 13-Second Live Run
 
-[![Taking an online exam in Wenjuanxing: five questions answered, 100 points](website/public/demos/run-poster.jpg)](https://browser.xyun.dev/#demo)
+[![Answering a live online exam in Wenjuanxing: 5/5 correct, 100 points](website/public/demos/run-poster.jpg)](https://browser.xyun.dev/en/#demo)
 
-A real task: open a "general knowledge" exam on Wenjuanxing, read each question, pick answers, submit — five out of five, 100 points. Thirteen seconds, silent loop; play it on the [home page](https://browser.xyun.dev/#demo), the file is [run.mp4](website/public/demos/run.mp4).
-
-## ✨ Features
-
-|     | Feature | What it does |
-| --- | ------- | ------------ |
-| 🪟 | **Human and agent, same window** | You sign in and solve captchas; the agent continues in that window. An overlay says the agent is working, and you can take over at any moment |
-| 🕘 | **Everyday browsing** | History and bookmarks isolated per environment; address bar select-all with history and bookmark completion; last session restored on start; error pages, progress bar; tab search and hibernation |
-| 🔑 | **Passwords** | Credentials are saved on submit and filled next time in the same environment. Encrypted with the system keychain and stored locally; review or delete them in Settings. Without a usable keychain (common on headless Ubuntu) they fall back to local encoding and Settings marks them as unencrypted |
-| 🗂️ | **Data tools** | Bookmarks, history, sessions and cookies all have agent tools: list, add, remove, clear by domain — no UI clicking |
-| 🛡️ | **Privacy** | Clear history, cookies and cache per environment; site permission prompts (camera, microphone, notifications, location) with remember-this-choice |
-| 🔐 | **Isolated environments** | Many environments in one process, each with its own window and its own login state. Closing a window keeps the logins |
-| 🔄 | **Workflow engine** | Node graphs (click, fill, loop, script, captcha) run end to end without asking each time; one-click install from the built-in market |
-| 🎬 | **Streaming media** | Bilibili, Douyin and YouTube DASH tracks merged into mp4; m3u8 for CCTV and AcFun; Sohu segmented mp4 merged; Tencent player streams via CDP sniffing |
-| 🧩 | **Captchas** | Geetest sliders fully automatic (cv, ddddocr and onnx engines with fallback); any other type is screenshotted for a vision model, no type list to maintain |
-| 🖱️ | **Human-like input** | Drag tracks with acceleration, jitter and slight overshoot; piercing through shadow DOM and iframes; scripts inside cross-origin iframes |
-| 📥 | **Downloads** | All page downloads are captured: progress, resume, copy link, agent-saved media included. Agents use `download` (`action: list`, optionally waiting) to find files on disk, pause, resume, cancel, retry, open, remove, or change the folder |
-| 🎨 | **Canvas drawing** | Path points, SVG paths with beziers, turtle commands — whiteboards, signature pads, Canva |
-| 📹 | **Screenshots and recording** | Viewport screenshots returned to the agent; composited app preview including overlays; window recording to mp4; page video via captureStream when tracks cannot be fetched |
-| 🧭 | **Diagnostics** | Console and JS errors, find in page, load waiting; alert and confirm answered by policy so tabs never block; screenshots carry a coordinate grid by default (`grid`, can be turned off) with viewport coordinates for pages and content-area coordinates for the app |
-| 🪟 | **Lifecycle** | Close a window and keep logins, switch headed or headless at runtime, reopen closed tabs, duplicate, mute or close other tabs |
-| 🧰 | **Tools on demand** | MCP exposes core tools by default and the rest through `search_tools` (names, descriptions, groups, pagination, schemas); Settings can switch back to everything |
-| 🕵️ | **Network capture** | Per-tab HTTP recording and HAR export; cookies in headers never leave the machine |
-| 🖱️ | **Context menus by element** | Links open in a new tab, images and media save as, with the system save dialog |
+> Opening a live general-knowledge exam, reading each question, selecting answers and submitting — 5 out of 5, 100 points inside the real desktop window (play on the [website](https://browser.xyun.dev/en/#demo) or open [run.mp4](website/public/demos/run.mp4)).
 
 ---
 
-## 💡 Engineering notes
+## Why BrowserPilot?
 
-### Who is driving
+Raw Playwright scripts struggle with expiring login dumps and mid-run 2FA prompts, while browser-extension MCPs share a single profile and burn LLM tokens re-planning every repeated run. BrowserPilot brings four pieces together inside one desktop browser process:
 
-A tab has three states: user, agent, shared. When the agent takes the wheel an overlay covers the page; the user can take over instantly and the agent locks it again when done. Logins always live in the environment's own session partition, so both sides see the same page and the same cookies.
-
-### One pipeline for every streaming site
-
-A single `page_save_media` call sits on top of layered extraction: site providers (Bilibili `__playinfo__`, YouTube `ytInitialPlayerResponse`, one file per platform under `media/video/`) → performance entries (DASH tracks, progressive mp4, m3u8) → CDP network sniffing for player workers → reload and re-read the manifest when needed. ffmpeg is downloaded into the user directory and merging happens locally.
-
-### Three engines for captchas
-
-Slider captchas degrade through cv (built-in vision, no dependencies) → ddddocr → onnx. The drag uses a human-like track and retries with a fresh image on failure. Anything else (icon picking, board games) is screenshotted with a coordinate mapping and handed to a vision-capable agent.
+1. **Same-Window Human-Agent Co-Driving (`agent` ⇄ `handoff` ⇄ `shared`)**
+   An overlay guards the page while automation runs. Click **Take over** anytime to reclaim control without aborting the run, or let your agent call `page_handoff` to pause for QR codes, SMS verification or checkout review and auto-resume once completed.
+2. **Isolated Multi-Account Environments & Live Proxies**
+   Each environment maps to its own persistent Chromium partition and window — closing a window keeps your logins. Configure per-environment HTTP/SOCKS proxies, PAC scripts, User-Agent, locale, timezone and WebRTC policy on the fly via `network_set`.
+3. **Four Entry Points Against One Live Window**
+   Drive the same browser over local Streamable HTTP **MCP** (exposes 13 core tools upfront + `search_tools` across all 102 tools so LLM context stays lean), Playwright-style **Python / TypeScript / Go SDKs**, or the bundled cross-platform **CLI**.
+4. **Explore Once, Replay as a 22-Node Workflow**
+   Let an LLM figure out a new flow step-by-step, record it into a portable JSON node graph with `workflow_record`, and replay it in the main process via `workflow_run` / `workflow_batch` with **zero LLM token cost**.
 
 ---
 
-## 🚀 Getting started
+## 60-Second Quickstart
 
-### 1. Install
+### 1. Install the Desktop App
 
-Download from [Releases](https://github.com/xy200303/browserpilot/releases/latest) (builds are not code-signed):
+Download the build for your OS from [GitHub Releases](https://github.com/xy200303/browserpilot/releases/latest) and launch it (local MCP listens on `127.0.0.1:39221` by default):
 
-| Platform | Files |
-| -------- | ----- |
-| Windows x64 | `BrowserPilot.Setup.<version>.exe`, `BrowserPilot-<version>-win.zip` |
-| macOS (Apple Silicon) | `BrowserPilot-<version>-arm64.dmg`, `BrowserPilot-<version>-arm64-mac.zip` |
-| Linux x64 | `BrowserPilot-<version>.AppImage`, `browserpilot_<version>_amd64.deb` |
+| Platform | Artifacts | First-Launch Note (Unsigned Builds) |
+| --- | --- | --- |
+| **Windows x64** | `BrowserPilot.Setup.<ver>.exe` / `win.zip` | SmartScreen: click **More info → Run anyway** |
+| **macOS (Apple Silicon)** | `BrowserPilot-<ver>-arm64.dmg` / `arm64-mac.zip` | Drag to Applications, then run `xattr -cr /Applications/BrowserPilot.app` |
+| **Linux x64** | `BrowserPilot-<ver>.AppImage` / `amd64.deb` | `chmod +x` and run (requires desktop display or `Xvfb`) |
 
-> ⚠️ **Windows**: if SmartScreen reports an unknown publisher, choose More info → Run anyway.
-> ⚠️ **macOS**: if macOS says the app is damaged, run `xattr -cr /Applications/BrowserPilot.app`.
+### 2. Connect Your Preferred Stack
 
-### 2. Hand it to your agent
+#### Option A: One-Sentence Prompt for Coding Agents (MCP + Skill)
 
-Open BrowserPilot and check that MCP is enabled in Settings → General. Then send this to Claude Code, Kimi Code, Codex, Cursor, WorkBuddy or CodeBuddy:
+Send this prompt to Claude Code, Cursor, Codex, Kimi Code, WorkBuddy or CodeBuddy (or click **Settings → General → Copy prompt** inside BrowserPilot):
 
 ```text
-Install the BrowserPilot skill: read https://raw.githubusercontent.com/xy200303/browserpilot/main/skills/browserpilot/SKILL.md and install it into your user-level skills directory. Then read the local BrowserPilot mcp.json (on Windows: %APPDATA%\BrowserPilot\mcp.json) and register only the server named browserpilot in your own configuration; leave other servers untouched. Use this skill to operate BrowserPilot afterwards.
+Install the BrowserPilot skill: read https://raw.githubusercontent.com/xy200303/browserpilot/main/skills/browserpilot/SKILL.md and install it into your user-level skills directory. Then read the local BrowserPilot mcp.json (Windows: %APPDATA%\BrowserPilot\mcp.json, macOS: ~/Library/Application Support/BrowserPilot/mcp.json, Linux: ~/.config/BrowserPilot/mcp.json) and register only the server named browserpilot in your configuration; leave other servers untouched.
 ```
 
-The connection token lives in the local `mcp.json`, never in the repository, and should not be pasted into chat. You can also open Settings → General → Connect an agent and press Copy prompt: it contains the MCP address and token, the skill URL and CLI usage, enough for an agent to wire itself up.
+#### Option B: Programmatic Automation (Python / TypeScript / Go SDKs)
 
-### 3. Command line (optional)
-
-The CLI is the fallback when MCP is unavailable. On Windows the installed app puts `browserpilot` on PATH (it starts the app if no window is open):
+By default, `launch()` connects over the fast OS-native local socket (`browserpilot.sock` on macOS / Linux, Named Pipe on Windows — zero `mcp.json` or port dependency). Pass `api` and `token` (or `BROWSERPILOT_API` + `BROWSERPILOT_TOKEN`) to target a remote BrowserPilot server instead (full reference in [sdk/README.md](sdk/README.md)):
 
 ```bash
-browserpilot tools                 # list every tool
-browserpilot search screenshot     # search by keyword (name, description, group)
-browserpilot search page --page 2 --page-size 5   # paginate; --json for raw output
-browserpilot schema page_click     # show parameters
-browserpilot call page_navigate --json-file nav.json   # non-ASCII arguments via JSON file
+pip install browserpilot                                  # Python
+npm install browserpilot-sdk                              # TypeScript / Node.js
+go get github.com/xy200303/browserpilot/sdk/go@latest     # Go
+```
+
+```python
+from browserpilot import launch
+
+with launch() as bp:
+    page = bp.new_page(env="env-default")
+    page.goto("https://github.com/topics/browser-automation")
+    page.locator("article").wait_for(timeout=15)
+    print("Cards matched:", page.count("article"))
+    shot = page.screenshot()  # Includes 100px APCA-adaptive coordinate grid
+    page.unlock()
+```
+
+```ts
+import { launch } from 'browserpilot-sdk'
+
+const bp = await launch()
+const page = await bp.newPage({ env: 'env-default' })
+await page.goto('https://example.com')
+await page.getByRole('link').click()
+await page.unlock()
+await bp.close()
+```
+
+#### Option C: Cross-Platform CLI
+
+The bundled `browserpilot` binary lives inside `resources/cli/` under the install directory (`browserpilot.exe` on Windows). Locally it connects over the native socket by default (auto-starting the app if closed); pass `--api <url> --token <token>` for remote servers:
+
+```bash
+browserpilot tools                                      # list all 102 tools
+browserpilot search screenshot                          # search tools by keyword
+browserpilot schema workflow_run                        # inspect JSON schema
+browserpilot call workflow_run --json-file task.json    # pass UTF-8 JSON arguments
 ```
 
 ---
 
-## 🛒 Workflow market
+## Core Capabilities
 
-The Workflows button on the right of the address bar opens the market: search, install, fill parameters and run, or hand it to an agent that calls `workflow_run`. The catalog is a separate repository, [xy200303/browserpilot-market](https://github.com/xy200303/browserpilot-market), fetched from GitHub on every open.
-
-Current entries include BOSS Zhipin auto-apply (salary filtering in a loop, captcha handling), Bilibili download by BV id, stock forum scraping to CSV, and Geetest sliders. To publish your own: submit the JSON to that repository and register it in `index.json`; the app only downloads, never uploads.
+| Area | Highlights |
+| --- | --- |
+| **Strict Locators & Human-Like Input** | Locate by `text`, `role` + `name`, `label`, CSS, XPath or snapshot `ref`; enforces exact single-element match; pierces open Shadow DOM and cross-origin OOPIFs; drags and canvas strokes include realistic acceleration, jitter and pixel verification. |
+| **APCA Coordinate Grid & Previews** | `page_screenshot` overlays an APCA contrast-tuned 100px coordinate grid — pass `shotId` back to `page_click` to click image coordinates with zero DPR math; `window_preview` composites tab strip, overlays and popups; `screen` records headed windows to MP4. |
+| **Three-Engine Captcha Pipeline** | Geetest v4 sliders degrade automatically through built-in `cv` → `ddddocr` → `onnx` with human-like retry trajectories; OCR via `captcha_read`; arbitrary visual puzzles exported with coordinate mappings via `captcha_panel` or handed to humans. |
+| **Streaming Media Extraction** | `page_save_media` handles direct assets, Bilibili / Douyin / YouTube two-track DASH merges into MP4, and `m3u8` manifests (auto-downloading `ffmpeg` on first use), with `page_record_video` `captureStream` fallback. |
+| **HTTP Capture, Mocking & Events** | Per-tab HTTP recording and HAR export, `net_mock` response interception, and zero-drop sequenced long-poll events (`events_wait`). Cookies and bodies never leave `127.0.0.1`. |
+| **Isolated Local Data** | Per-environment SQLite history, bookmarks, session snapshots, cookie export/import and OS-keychain-encrypted credential autofill. |
 
 ---
 
-## 🛠️ Local development
+## Workflow Market
+
+Click **Workflows** on the right of the address bar to browse and install community workflows from [xy200303/browserpilot-market](https://github.com/xy200303/browserpilot-market) in one click (job auto-apply, Bilibili downloader, Geetest slider solver, topic scrapers to CSV, and more). Workflows are plain JSON; the app only downloads from GitHub and never uploads user data.
+
+---
+
+## Development & Repository Layout
 
 ```bash
 npm install
-npm run dev          # development
-npm run typecheck    # type checking
-npm run build        # build
-npm run dist:win     # package for the current platform (dist:mac, dist:linux)
-npm run deploy:win   # skip the installer: overwrite the install dir and restart
+npm run dev            # Electron + Vite HMR
+npm run typecheck      # Node main + Web renderer type checks
+npm run i18n:check     # Bilingual key parity check
+npm run tools:check    # 102-tool search alias validation
+npm run cli:build      # Build Go CLI
+npm run build          # Production bundle
+npm run dist:win       # Package installer (dist:mac / dist:linux)
 ```
 
-Pushes to `main` run typecheck and build; pushing a tag that matches `package.json` (for example `v0.19.0`) makes CI package on Windows, macOS and Linux and publish a release.
+Preview the VitePress website and docs locally with `cd website && npm install && npm run dev`.
 
-The website lives in `website/`:
-
-```bash
-cd website
-npm install
-npm run dev
-```
-
-`.github/workflows/pages.yml` publishes it to GitHub Pages on pushes touching `website/**`; the live site is [browser.xyun.dev](https://browser.xyun.dev/).
-
-## 📁 Layout
-
-```
-├── src/main/          # main process: windows, tabs, environments, page control, capture
-│   ├── media/         # media saving: video/ image/ audio/ canvas/ by kind
-│   │   └── video/     #   one provider per platform (bilibili.ts, youtube.ts…)
-│   ├── services/      # MCP, workflow engine, downloads, capture, ffmpeg
-│   └── captcha.ts     # captcha detector registry
-├── src/preload/       # page context-menu signals, performance buffer resize
-├── src/renderer/      # React UI (tab strip, settings, downloads, workflow editor)
-├── cli/               # Go CLI over the same tool catalog as MCP
-├── skills/            # agent instructions (SKILL.md)
-├── website/           # site and docs (VitePress, browser.xyun.dev)
-└── .github/           # three-OS packaging and Pages deployment
+```text
+├── src/main/          # Electron main process: environments, locators, CDP, media, captchas
+│   ├── media/         #   video / image / audio / canvas extraction & ffmpeg muxing
+│   └── services/      #   MCP server, workflow runner, 102-tool catalog, proxy config, SQLite history
+├── src/preload/       # Context-isolated bridges & page signals
+├── src/renderer/      # React 19 + Tailwind v4 UI (lazy-split across main, popup, rail, market, settings)
+├── cli/               # Cross-platform Go CLI over the local tool catalog
+├── sdk/               # Official Python, TypeScript and Go SDKs + tool schema snapshot
+├── skills/            # Agent skill instructions (SKILL.md)
+└── website/           # Official website & bilingual docs (https://browser.xyun.dev)
 ```
 
 ---
 
-## 💬 Feedback
+## Notes & Feedback
 
-Issues and suggestions are welcome in [Issues](https://github.com/xy200303/browserpilot/issues).
+- The source code is public for inspection; no open-source redistribution `LICENSE` is attached yet — please contact the author before redistributing.
+- Bug reports and feature requests are welcome in [GitHub Issues](https://github.com/xy200303/browserpilot/issues).

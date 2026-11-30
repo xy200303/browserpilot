@@ -76,8 +76,8 @@ func TestCookiesExportImportAndClear(t *testing.T) {
 	if clearCall.Name != "cookie_remove" {
 		t.Fatalf("工具名不对：%s", clearCall.Name)
 	}
-	// 只给 name 时 App 不认，SDK 要先查 domain 再删。
-	if !equalArgs(clearCall.Args, map[string]any{"name": "sid", "domain": ".example.com", "env": "env-default"}) {
+	// 只给 name 时 SDK 先查所在域拼出 url+name 精确删除，避免清掉同域其他 cookie。
+	if !equalArgs(clearCall.Args, map[string]any{"name": "sid", "url": "https://example.com/", "env": "env-default"}) {
 		t.Fatalf("cookie_remove 参数不对：%#v", clearCall.Args)
 	}
 
@@ -151,7 +151,7 @@ func TestPageCookiesBindEnvWithoutTabID(t *testing.T) {
 		t.Fatalf("Page.ClearCookies 失败：%v", err)
 	}
 	clearCall := lastRecordedCall(t, fake)
-	if clearCall.Name != "cookie_remove" || clearCall.Args["domain"] != ".example.com" || clearCall.Args["env"] != "env-default" {
+	if clearCall.Name != "cookie_remove" || clearCall.Args["url"] != "http://example.com/" || clearCall.Args["env"] != "env-default" {
 		t.Fatalf("Page.ClearCookies 参数不对：%#v", clearCall)
 	}
 	if _, ok := clearCall.Args["tabId"]; ok {

@@ -65,6 +65,7 @@ export class Page {
   private captureUsers = 0
   /** net_start 的进行中 Promise：并发订阅共用一次握手，不各开一遍 */
   private captureReady: Promise<void> | null = null
+  private readonly subscriptions = new Set<AbortController>()
 
   constructor(transport: Transport, id: string, env: string) {
     this.transport = transport
@@ -327,7 +328,11 @@ export class Page {
       }
       await this.raw('page_type', { ...plan.args, text: '' })
       await this.press(DEFAULT_MODIFIER)
-      await this.raw('page_type', { ...plan.args, text: value, entry: 'paste' })
+      if (value === '') {
+        await this.press('Backspace')
+      } else {
+        await this.raw('page_type', { ...plan.args, text: value, entry: 'paste' })
+      }
     } catch (error) {
       if (error instanceof ToolError) throw await this.hinted('page_type', spec, error)
       throw error
@@ -554,7 +559,8 @@ export class Page {
     const controller = new AbortController()
     const needsCapture = event === 'response' || event === 'request'
     if (needsCapture) await this.acquireCapture()
-    void this.run(PAGE_EVENT_TYPES[event], handler, controller.signal, needsCapture)
+    this.subscriptions.add(controller)
+    void this.run(PAGE_EVENT_TYPES[event], handler, controller, needsCapture)
     return () => controller.abort()
   }
 
@@ -620,9 +626,10 @@ export class Page {
   private async run(
     types: string[],
     handler: (event: EventRecord) => void,
-    signal: AbortSignal,
+    controller: AbortController,
     capture: boolean
   ): Promise<void> {
+    const signal = controller.signal
     try {
       for await (const record of this.stream(types, signal)) {
         if (signal.aborted) return
@@ -631,6 +638,7 @@ export class Page {
     } catch {
       /* 取消、App 关了、连接断了：都当作订阅结束，调用方可以重新订阅 */
     } finally {
+      this.subscriptions.delete(controller)
       // on() 已经把抓包挂上了，这里只负责收尾
       if (capture) await this.releaseCapture()
     }
@@ -650,11 +658,13 @@ export class Page {
     this.captureUsers = Math.max(0, this.captureUsers - 1)
     if (this.captureUsers > 0) return
     const ready = this.captureReady
-    this.captureReady = null
     // 抓包还在握手就先等它挂上，否则 net_stop 可能跑在 net_start 前面
     if (ready) await ready
     if (this.captureUsers > 0) return
-    await this.call('net_stop', {}).catch(() => undefined)
+    const stop = this.call('net_stop', {}).then(() => undefined).catch(() => undefined)
+    this.captureReady = stop
+    await stop
+    if (this.captureReady === stop) this.captureReady = null
   }
 
   // ---------- 截图 ----------
@@ -710,6 +720,8 @@ export class Page {
   }
 
   async close(): Promise<void> {
+    for (const sub of [...this.subscriptions]) sub.abort()
+    this.subscriptions.clear()
     await this.raw('tab_close', { tabId: this.id })
   }
 

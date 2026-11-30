@@ -43,21 +43,30 @@ if (!gotLock) {
     storage.load()
     applyMainLanguage(storage.settings.language)
     session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
-      const contents = request.frame ? webContents.fromFrame(request.frame) : undefined
-      const win = contents ? BrowserWindow.fromWebContents(contents) : null
-      if (!win) {
+      try {
+        const contents = request.frame ? webContents.fromFrame(request.frame) : undefined
+        const win = contents ? BrowserWindow.fromWebContents(contents) : null
+        if (!win || win.isDestroyed()) {
+          callback({})
+          return
+        }
+        const sources = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } })
+        if (win.isDestroyed()) {
+          callback({})
+          return
+        }
+        const source = sources.find((item) => item.id === win.getMediaSourceId())
+        callback(source ? { video: { id: source.id, name: source.name } } : {})
+      } catch {
         callback({})
-        return
       }
-      const sources = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } })
-      const source = sources.find((item) => item.id === win.getMediaSourceId())
-      callback(source ? { video: { id: source.id, name: source.name } } : {})
     })
     wireIpc()
     bootDefaultWindow()
     // 一分钟看一次空闲：非活动标签休眠、最小化的窗口关掉
     setInterval(reapIdle, 60_000).unref()
-    storage.pruneStorage('auto')
+    // 避开首屏启动 IO 高峰，延后收敛过期截图和旧运行记录
+    setTimeout(() => storage.pruneStorage('auto'), 8_000).unref()
     // 长会话也要定期收敛截图和运行记录，不能只靠下次启动
     setInterval(() => storage.pruneStorage('auto'), 24 * 60 * 60_000).unref()
     // 启动时先清没开着的环境；开着的那扇等两分钟，避开刚启动的页面加载
@@ -83,11 +92,15 @@ if (!gotLock) {
         .then((mod) => mod.startMcp())
         .catch((error) => console.error('[mcp]', error))
     }
-    // 首屏渲染完成后再起 MCP，别和 React 挂载抢主线程
-    setTimeout(startMcpLater, 1500).unref()
+    // 首屏挂载后再起本地 Socket 与 MCP，别和 React 挂载抢主线程
+    setTimeout(startMcpLater, 500).unref()
   })
 
-  app.on('before-quit', () => storage.flushHistory())
+  app.on('before-quit', () => {
+    storage.flushEnvs()
+    storage.flushHistory()
+    void import('./services/McpService').then((mod) => mod.stopIpc()).catch(() => undefined)
+  })
 
 app.on('window-all-closed', () => {
     if (windows.size !== 0) return

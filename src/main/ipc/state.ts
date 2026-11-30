@@ -13,11 +13,28 @@ import { mt } from '../i18n'
 
 const cookieCache = new Map<string, { at: number; domains: Set<string> }>()
 
+export function forgetEnvStateCache(envId: string): void {
+  cookieCache.delete(envId)
+}
+
 async function cookieDomains(envId: string): Promise<Set<string>> {
   const cached = cookieCache.get(envId)
   if (cached && Date.now() - cached.at < 5_000) return cached.domains
   const cookies = await sessionForEnv(envId).cookies.get({})
-  const domains = new Set(cookies.flatMap((cookie) => (cookie.domain ? [cookie.domain.replace(/^\./, '')] : [])))
+  const domains = new Set<string>()
+  for (const cookie of cookies) {
+    if (!cookie.domain) continue
+    const clean = cookie.domain.replace(/^\./, '').toLowerCase()
+    if (!clean) continue
+    domains.add(clean)
+    let dot = clean.indexOf('.')
+    while (dot > 0 && dot < clean.length - 1) {
+      const suffix = clean.slice(dot + 1)
+      if (!suffix.includes('.')) break
+      domains.add(suffix)
+      dot = clean.indexOf('.', dot + 1)
+    }
+  }
   cookieCache.set(envId, { at: Date.now(), domains })
   return domains
 }
@@ -33,7 +50,7 @@ async function envView(item: StoredEnv): Promise<UiState['envs'][number]> {
     headless: windows.get(item.id)?.headless ?? false,
     sites: item.sites.map((site) => ({
       ...site,
-      cookiePresent: [...domains].some((domain) => domain === site.domain || domain.endsWith(`.${site.domain}`))
+      cookiePresent: domains.has(site.domain.toLowerCase())
     }))
   }
 }
@@ -43,6 +60,8 @@ export async function buildState(runtime: WindowRuntime, full = true): Promise<U
   const nav = active?.view?.webContents.navigationHistory
   // 普通浏览时只发轻状态；工作流图、抓包正文这类重字段等真正打开对应页面再发
   const heavy = full || active?.kind === 'market' || active?.kind === 'settings' || active?.kind === 'workflow'
+  const workflows = listWorkflows()
+  const workflowTitles = new Map(workflows.map((item) => [workflowPage(item.id), item.app.name]))
   return {
     envId: runtime.envId,
     envName: storage.envs.find((item) => item.id === runtime.envId)?.name ?? runtime.envId,
@@ -63,7 +82,7 @@ export async function buildState(runtime: WindowRuntime, full = true): Promise<U
               : tab.kind === 'bookmarks'
                 ? mt('address.kind.bookmarks')
                 : tab.kind === 'workflow'
-                  ? (listWorkflows().find((item) => tab.url === workflowPage(item.id))?.app.name ?? tab.title)
+                  ? (workflowTitles.get(tab.url) ?? tab.title)
                   : tab.title || mt('shell.tabs.untitled'),
       url: tab.url,
       favicon: tab.favicon || '',
@@ -84,7 +103,7 @@ export async function buildState(runtime: WindowRuntime, full = true): Promise<U
         tabIds: runtime.tabs.filter((tab) => tab.groupId === group.id).map((tab) => tab.id)
       })),
     envs: await Promise.all(storage.envs.map((item) => envView(item))),
-    workflows: listWorkflows().map((item) => ({
+    workflows: workflows.map((item) => ({
       id: item.id,
       name: item.app.name,
       remark: item.app.description,
@@ -103,7 +122,8 @@ export async function buildState(runtime: WindowRuntime, full = true): Promise<U
     version: app.getVersion(),
     maximized: runtime.win.isMaximized(),
     railPinned: runtime.railPinned,
-    downloads: listDownloads()
+    downloads: listDownloads(),
+    runRevision: storage.runRevision
   }
 }
 

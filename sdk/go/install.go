@@ -424,39 +424,57 @@ func extractZip(archive, target string) error {
 		if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
 			return newInstallError("解压失败：建不了 "+filepath.Dir(destination), err)
 		}
-		if err := extractEntry(entry, destination); err != nil {
+		if err := extractEntry(entry, destination, root); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func extractEntry(entry *zip.File, destination string) error {
+func extractEntry(entry *zip.File, destination, root string) error {
 	source, err := entry.Open()
 	if err != nil {
 		return newInstallError("解压失败："+entry.Name, err)
 	}
 	defer source.Close()
 
-	data, err := io.ReadAll(source)
-	if err != nil {
-		return newInstallError("解压失败："+entry.Name, err)
-	}
-
-	// macOS 的 .app 里可能有符号链接，压平了应用会起不来。
+	// macOS 的 .app 里可能有符号链接，压平了应用会起不来；但必须校验链接目标不能越出解压根目录。
 	if entry.Mode()&os.ModeSymlink != 0 {
+		data, err := io.ReadAll(io.LimitReader(source, 4096))
+		if err != nil {
+			return newInstallError("解压失败："+entry.Name, err)
+		}
+		linkTarget := string(data)
+		resolved := linkTarget
+		if !filepath.IsAbs(resolved) {
+			resolved = filepath.Clean(filepath.Join(filepath.Dir(destination), resolved))
+		} else {
+			resolved = filepath.Clean(resolved)
+		}
+		if resolved != root && !strings.HasPrefix(resolved, root+string(os.PathSeparator)) {
+			return newInstallError("压缩包里有越界符号链接 " + entry.Name)
+		}
 		os.Remove(destination)
-		if err := os.Symlink(string(data), destination); err == nil {
+		if err := os.Symlink(linkTarget, destination); err == nil {
 			return nil
 		}
 		// Windows 上没权限建符号链接，退回写普通文件。
+		return os.WriteFile(destination, data, 0o644)
 	}
 
 	permissions := entry.Mode().Perm()
 	if permissions == 0 {
 		permissions = 0o644
 	}
-	if err := os.WriteFile(destination, data, permissions); err != nil {
+	out, err := os.OpenFile(destination, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, permissions)
+	if err != nil {
+		return newInstallError("解压失败："+entry.Name, err)
+	}
+	if _, err := io.Copy(out, io.LimitReader(source, 512<<20)); err != nil {
+		_ = out.Close()
+		return newInstallError("解压失败："+entry.Name, err)
+	}
+	if err := out.Close(); err != nil {
 		return newInstallError("解压失败："+entry.Name, err)
 	}
 	return nil

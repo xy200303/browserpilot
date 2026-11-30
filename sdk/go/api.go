@@ -82,12 +82,16 @@ func (e Envs) Delete(ctx context.Context, env string) (map[string]any, error) {
 }
 
 // Export 导出 cookie，用来在别的机器上复现登录态。
-func (e Envs) Export(ctx context.Context, env, path string) (map[string]any, error) {
-	return e.call(ctx, "env_export", map[string]any{"env": env, "path": path})
+func (e Envs) Export(ctx context.Context, env string) (map[string]any, error) {
+	return e.call(ctx, "env_export", map[string]any{"env": env})
 }
 
 func (e Envs) Import(ctx context.Context, path, env string) (map[string]any, error) {
-	return e.call(ctx, "env_import", map[string]any{"path": path, "env": env})
+	args := map[string]any{"path": path}
+	if env != "" {
+		args["env"] = env
+	}
+	return e.call(ctx, "env_import", args)
 }
 
 // Tabs 是所有窗口里的标签。
@@ -104,7 +108,14 @@ func (t Tabs) List(ctx context.Context) ([]map[string]any, error) {
 }
 
 func (t Tabs) Open(ctx context.Context, env, url string) (map[string]any, error) {
-	return t.call(ctx, "tab_open", map[string]any{"env": env, "url": url})
+	if url == "" {
+		url = "about:blank"
+	}
+	args := map[string]any{"url": url}
+	if env != "" {
+		args["env"] = env
+	}
+	return t.call(ctx, "tab_open", args)
 }
 
 func (t Tabs) Close(ctx context.Context, tab any) (map[string]any, error) {
@@ -123,12 +134,83 @@ func (t Tabs) Activate(ctx context.Context, tab any) (map[string]any, error) {
 	return t.call(ctx, "tab_activate", map[string]any{"tabId": id})
 }
 
+func (t Tabs) Mute(ctx context.Context, tab any) (map[string]any, error) {
+	id, err := tabString(tab)
+	if err != nil {
+		return nil, err
+	}
+	return t.call(ctx, "tab_mute", map[string]any{"tabId": id})
+}
+
+func (t Tabs) Restore(ctx context.Context) (map[string]any, error) {
+	return t.call(ctx, "tab_restore", nil)
+}
+
+func (t Tabs) Duplicate(ctx context.Context, tab any) (map[string]any, error) {
+	id, err := tabString(tab)
+	if err != nil {
+		return nil, err
+	}
+	return t.call(ctx, "tab_duplicate", map[string]any{"tabId": id})
+}
+
 func (t Tabs) CloseOthers(ctx context.Context, tab any) (map[string]any, error) {
 	id, err := tabString(tab)
 	if err != nil {
 		return nil, err
 	}
 	return t.call(ctx, "tab_close_others", map[string]any{"tabId": id})
+}
+
+// Groups 是标签分组管理。
+type Groups struct{ api }
+
+func (bp *BrowserPilot) Groups() Groups { return Groups{api{bp: bp}} }
+
+func (g Groups) List(ctx context.Context) ([]map[string]any, error) {
+	data, err := g.call(ctx, "group_list", nil)
+	if err != nil {
+		return nil, err
+	}
+	return mapList(data["groups"]), nil
+}
+
+func (g Groups) Create(ctx context.Context, env, name, color string) (map[string]any, error) {
+	args := map[string]any{"name": name}
+	if env != "" {
+		args["env"] = env
+	}
+	if color != "" {
+		args["color"] = color
+	}
+	return g.call(ctx, "group_create", args)
+}
+
+func (g Groups) Update(ctx context.Context, groupID, name, color string) (map[string]any, error) {
+	args := map[string]any{"groupId": groupID}
+	if name != "" {
+		args["name"] = name
+	}
+	if color != "" {
+		args["color"] = color
+	}
+	return g.call(ctx, "group_update", args)
+}
+
+func (g Groups) Delete(ctx context.Context, groupID string) (map[string]any, error) {
+	return g.call(ctx, "group_delete", map[string]any{"groupId": groupID})
+}
+
+func (g Groups) Assign(ctx context.Context, tab any, groupID string) (map[string]any, error) {
+	id, err := tabString(tab)
+	if err != nil {
+		return nil, err
+	}
+	args := map[string]any{"tabId": id}
+	if groupID != "" {
+		args["groupId"] = groupID
+	}
+	return g.call(ctx, "tab_group", args)
 }
 
 // Settings 是全局设置（语言、标签布局、并发数、休眠时间等）。
@@ -171,12 +253,12 @@ func (w Workflows) Run(ctx context.Context, name string, inputs map[string]any) 
 	return w.call(ctx, "workflow_run", map[string]any{"name": name, "inputs": inputs})
 }
 
-func (w Workflows) RunBatch(ctx context.Context, name string, rows []map[string]any) (map[string]any, error) {
-	return w.call(ctx, "workflow_batch", map[string]any{"name": name, "rows": rows})
+func (w Workflows) RunBatch(ctx context.Context, workflow string, rows []map[string]any) (map[string]any, error) {
+	return w.call(ctx, "workflow_batch", map[string]any{"workflow": workflow, "rows": rows})
 }
 
-func (w Workflows) Export(ctx context.Context, name, path string) (map[string]any, error) {
-	return w.call(ctx, "workflow_export", map[string]any{"name": name, "path": path})
+func (w Workflows) Export(ctx context.Context, name string) (map[string]any, error) {
+	return w.call(ctx, "workflow_export", map[string]any{"name": name})
 }
 
 func (w Workflows) Import(ctx context.Context, path string) (map[string]any, error) {
@@ -191,7 +273,15 @@ func (w Workflows) Write(ctx context.Context, workflow map[string]any) (map[stri
 	return w.call(ctx, "workflow_write", workflow)
 }
 
-// Record 的 action 是 start / stop / cancel；录制期间的工具调用会变成工作流节点。
+func (w Workflows) Update(ctx context.Context, name string, patch map[string]any) (map[string]any, error) {
+	args := map[string]any{"name": name}
+	for key, value := range patch {
+		args[key] = value
+	}
+	return w.call(ctx, "workflow_update", args)
+}
+
+// Record 的 action 是 start / stop；录制期间的工具调用会变成工作流节点。
 func (w Workflows) Record(ctx context.Context, action string, name string) (map[string]any, error) {
 	args := map[string]any{"action": action}
 	if name != "" {
@@ -241,16 +331,12 @@ func (n Net) Get(ctx context.Context, reqID string) (map[string]any, error) {
 	return n.call(ctx, "net_get", map[string]any{"reqId": reqID})
 }
 
-func (n Net) Export(ctx context.Context, tab any, path string) (map[string]any, error) {
+func (n Net) Export(ctx context.Context, tab any) (map[string]any, error) {
 	id, err := tabString(tab)
 	if err != nil {
 		return nil, err
 	}
-	args := map[string]any{"tabId": id}
-	if path != "" {
-		args["path"] = path
-	}
-	return n.call(ctx, "net_export", args)
+	return n.call(ctx, "net_export", map[string]any{"tabId": id})
 }
 
 // Mock 拦截这个标签的请求并返回假数据；rules 的字段和 net_mock 工具一致。

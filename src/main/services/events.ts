@@ -27,6 +27,7 @@ export type WaitRequest = EventFilter & {
   since?: number
   limit?: number
   timeoutMs?: number
+  signal?: AbortSignal
 }
 
 export type WaitResult = {
@@ -155,21 +156,31 @@ export function waitEvents(request: WaitRequest = {}): Promise<WaitResult> {
   }
 
   const timeoutMs = Math.max(0, Math.min(MAX_WAIT_MS, Math.trunc(request.timeoutMs ?? 0)))
-  if (timeoutMs === 0) return Promise.resolve({ epoch, seq: since, events: [] })
+  if (timeoutMs === 0 || request.signal?.aborted) return Promise.resolve({ epoch, seq: since, events: [] })
   if (waiters.size >= MAX_WAITERS) return Promise.resolve({ epoch, seq: since, events: [], busy: true })
 
   return new Promise<WaitResult>((resolve) => {
+    const onAbort = (): void => {
+      clearTimeout(waiter.timer)
+      waiters.delete(waiter)
+      resolve({ epoch, seq: since, events: [], timeout: true })
+    }
     const waiter: Waiter = {
       filter,
       since,
       limit,
-      resolve,
+      resolve: (result) => {
+        request.signal?.removeEventListener('abort', onAbort)
+        resolve(result)
+      },
       timer: setTimeout(() => {
+        request.signal?.removeEventListener('abort', onAbort)
         waiters.delete(waiter)
         resolve({ epoch, seq: since, events: [], timeout: true })
       }, timeoutMs)
     }
     waiter.timer.unref?.()
     waiters.add(waiter)
+    request.signal?.addEventListener('abort', onAbort, { once: true })
   })
 }

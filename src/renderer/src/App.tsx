@@ -1,7 +1,7 @@
-import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent, type RefObject } from 'react'
-import i18n, { applyLanguage } from './i18n'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react'
+import i18n from './i18n'
 import { ChevronLeft, ChevronRight, Minus, Moon, Plus, Square, TriangleAlert, Volume2, VolumeX, X } from 'lucide-react'
-import type { LanguageSetting, TabInfo, UiState } from '../../shared/types'
+import type { TabInfo, UiState } from '../../shared/types'
 import { useTranslation } from 'react-i18next'
 import { workflowPage } from '../../shared/market'
 import { Button } from '@/components/ui/button'
@@ -28,14 +28,25 @@ function pickMime(): string | null {
   return types.find((type) => MediaRecorder.isTypeSupported(type)) ?? null
 }
 
+function cleanupPreview(): void {
+  if (recordPreview) {
+    const media = recordPreview.srcObject as MediaStream | null
+    media?.getTracks().forEach((track) => track.stop())
+    recordPreview.srcObject = null
+    recordPreview.remove()
+    recordPreview = null
+  }
+}
+
 export function App() {
   const [state, setState] = useState<UiState | null>(null)
-  const [language, setLanguage] = useState<LanguageSetting>('auto')
   const [address, setAddress] = useState('')
   const [findOpen, setFindOpen] = useState(false)
   const [findText, setFindText] = useState('')
   const contentRef = useRef<HTMLDivElement>(null)
   const addressRef = useRef<HTMLInputElement>(null)
+  const prevActiveIdRef = useRef<string | undefined>(undefined)
+  const lastBoundsRef = useRef('')
   const [reloads, setReloads] = useState<Record<string, number>>({})
   const active = state?.tabs.find((tab) => tab.active)
   const bumpReload = (tabId: string): void => {
@@ -43,18 +54,12 @@ export function App() {
   }
 
   useEffect(() => {
-    applyLanguage(language)
-  }, [language])
-
-  useEffect(() => {
     void window.browser.getState().then((next) => {
-      setState(next)
-      if (next) setLanguage(next.settings.language ?? 'auto')
+      if (next) setState(next)
     })
     const offState = window.browser.onState((next) => {
       if (!next) return
       setState(next)
-      setLanguage(next.settings.language ?? 'auto')
     })
     const offFocus = window.browser.onFocusAddress(() => {
       addressRef.current?.focus()
@@ -67,6 +72,10 @@ export function App() {
     }) ?? (() => undefined)
     const offStart = window.browser.onScreenStart(async () => {
       try {
+        if (recorder && recorder.state === 'recording') {
+          recorder.stop()
+        }
+        cleanupPreview()
         const mime = pickMime()
         if (!mime) throw new Error(i18n.t('shell.screen.noMp4'))
         recordMime = mime
@@ -83,33 +92,35 @@ export function App() {
         recorder = new MediaRecorder(stream, { mimeType: mime })
         recorder.ondataavailable = (event) => {
           if (!event.data.size) return
-          // 分片直接落盘，不在渲染进程里把整段视频攒成 Blob
-          recordQueue = recordQueue.then(async () => {
-            const data = new Uint8Array(await event.data.arrayBuffer())
-            await window.browser.appendScreen(data)
-          })
+          // 分片直接落盘，单帧失败不污染后续队列以免 onstop 死锁
+          recordQueue = recordQueue
+            .then(async () => {
+              const data = new Uint8Array(await event.data.arrayBuffer())
+              await window.browser.appendScreen(data)
+            })
+            .catch(() => undefined)
         }
         recorder.onstop = async () => {
           stream.getTracks().forEach((track) => track.stop())
-          recordPreview?.remove()
-          recordPreview = null
-          await recordQueue
+          cleanupPreview()
           try {
+            await recordQueue
             await window.browser.finishScreen(recordMime)
           } catch {
             /* 主进程已经把失败传给等待录屏的工具 */
+          } finally {
+            recorder = null
+            recordQueue = Promise.resolve()
           }
-          recorder = null
-          recordQueue = Promise.resolve()
         }
         recorder.start(200)
         await window.browser.screenReady()
       } catch (error) {
         const failed = recorder
         recorder = null
+        recordQueue = Promise.resolve()
         failed?.stream.getTracks().forEach((track) => track.stop())
-        recordPreview?.remove()
-        recordPreview = null
+        cleanupPreview()
         const message = error instanceof Error ? error.message : i18n.t('shell.screen.notStarted')
         await window.browser.screenFailed(message)
       }
@@ -128,10 +139,15 @@ export function App() {
       offReload()
       offStart()
       offStop()
+      if (recorder && recorder.state === 'recording') recorder.stop()
+      cleanupPreview()
     }
   }, [])
 
   useEffect(() => {
+    const tabChanged = prevActiveIdRef.current !== active?.id
+    prevActiveIdRef.current = active?.id
+    if (!tabChanged && document.activeElement === addressRef.current) return
     if (active?.kind === 'page') setAddress(active.url.startsWith('data:') ? '' : active.url)
     if (active?.kind === 'market' || active?.kind === 'settings' || active?.kind === 'workflow' || active?.kind === 'downloads' || active?.kind === 'runs' || active?.kind === 'history' || active?.kind === 'bookmarks') setAddress('')
   }, [active?.id, active?.url, active?.kind])
@@ -141,7 +157,16 @@ export function App() {
     if (!node) return
     const send = (): void => {
       const rect = node.getBoundingClientRect()
-      void window.browser.setBounds({ x: rect.x, y: rect.y, width: rect.width, height: rect.height })
+      const next = {
+        x: Math.round(rect.x),
+        y: Math.round(rect.y),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height)
+      }
+      const key = `${next.x},${next.y},${next.width},${next.height}`
+      if (key === lastBoundsRef.current) return
+      lastBoundsRef.current = key
+      void window.browser.setBounds(next)
     }
     send()
     const observer = new ResizeObserver(send)
@@ -168,14 +193,22 @@ export function App() {
 
 function TabStrip({ state }: { state: UiState }) {
   const { t } = useTranslation()
-  const pinnedTabs = state.tabs.filter((tab) => tab.pinned)
-  const looseTabs = state.tabs.filter((tab) => !tab.pinned && !tab.groupId)
   const stripRef = useRef<HTMLDivElement>(null)
-  const orderedTabs = [
-    ...pinnedTabs,
-    ...state.groups.flatMap((group) => state.tabs.filter((tab) => tab.groupId === group.id && !tab.pinned)),
-    ...looseTabs
-  ]
+  const { pinnedTabs, looseTabs, orderedTabs } = useMemo(() => {
+    const pinned: TabInfo[] = []
+    const loose: TabInfo[] = []
+    const byGroup = new Map<string, TabInfo[]>()
+    for (const tab of state.tabs) {
+      if (tab.pinned) pinned.push(tab)
+      else if (tab.groupId) {
+        const list = byGroup.get(tab.groupId)
+        if (list) list.push(tab)
+        else byGroup.set(tab.groupId, [tab])
+      } else loose.push(tab)
+    }
+    const grouped = state.groups.flatMap((group) => byGroup.get(group.id) ?? [])
+    return { pinnedTabs: pinned, looseTabs: loose, orderedTabs: [...pinned, ...grouped, ...loose] }
+  }, [state.tabs, state.groups])
   const lastTabId = orderedTabs.length ? orderedTabs[orderedTabs.length - 1].id : ''
   const [canLeft, setCanLeft] = useState(false)
   const [canRight, setCanRight] = useState(false)
@@ -189,12 +222,18 @@ function TabStrip({ state }: { state: UiState }) {
     update()
     const observer = new ResizeObserver(update)
     observer.observe(el)
-    el.addEventListener('scroll', update)
+    el.addEventListener('scroll', update, { passive: true })
     return () => {
       observer.disconnect()
       el.removeEventListener('scroll', update)
     }
-  }, [state.tabs, state.groups])
+  }, [])
+  useEffect(() => {
+    const el = stripRef.current
+    if (!el) return
+    setCanLeft(el.scrollLeft > 1)
+    setCanRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 1)
+  }, [state.tabs.length, state.groups.length])
   const scrollStrip = (delta: number): void => {
     stripRef.current?.scrollBy({ left: delta, behavior: 'smooth' })
   }

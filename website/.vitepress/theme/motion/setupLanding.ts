@@ -8,11 +8,11 @@ export type LandingRefs = {
   demoFrame: Ref<HTMLElement | null>
   progressEl: Ref<HTMLElement | null>
   railEl: Ref<HTMLElement | null>
-  tabsEl: Ref<HTMLElement | null>
-  panelEl: Ref<HTMLElement | null>
+  tabsEl?: Ref<HTMLElement | null>
+  panelEl?: Ref<HTMLElement | null>
   finalEl: Ref<HTMLElement | null>
   spotEl: Ref<HTMLElement | null>
-  mode: Ref<string>
+  mode?: Ref<string>
   faqs: Faq[]
 }
 
@@ -202,8 +202,8 @@ export async function setupLanding(refs: LandingRefs): Promise<() => void> {
   }
 
   /* 三种用法：下划线指示器用弹簧滑动 */
-  const tabs = refs.tabsEl.value
-  if (tabs) {
+  const tabs = refs.tabsEl?.value
+  if (tabs && refs.mode) {
     const tabBar = tabs.querySelector<HTMLElement>('.tab-bar')
     if (tabBar) {
       const place = (animated: boolean) => {
@@ -223,7 +223,7 @@ export async function setupLanding(refs: LandingRefs): Promise<() => void> {
         watch(refs.mode, () =>
           nextTick(() => {
             place(true)
-            const panel = refs.panelEl.value
+            const panel = refs.panelEl?.value
             if (panel && !reduced) animate(panel, { opacity: [0, 1], y: [8, 0] }, { duration: 0.34, easing: EASE })
           })
         )

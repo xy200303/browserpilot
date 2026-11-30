@@ -1,20 +1,24 @@
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import {
+  APP_VERSION,
   Page,
   ToolError,
   Transport,
   TransportError,
   NotFoundError,
   assetFor,
+  connect,
   installCandidates,
   launch,
   locateApp,
   mcpFile,
   readEndpoint,
+  sockFile,
   InstallError
 } from '../dist/index.js'
 import { startFakeServer, defaults } from './fake-server.mjs'
@@ -612,7 +616,7 @@ test('cookie 导出与导入', async () => {
       await bp.clearCookies({ name: 'sid', env: 'env-default' })
       assert.deepEqual(server.calls.at(-1), {
         name: 'cookie_remove',
-        args: { name: 'sid', domain: '.example.com', env: 'env-default' }
+        args: { name: 'sid', url: 'http://example.com/', env: 'env-default' }
       })
     }
   )
@@ -803,4 +807,61 @@ test('权限与已保存登录', async () => {
       assert.deepEqual(server.calls.at(-1).args, { env: 'env-default' })
     }
   )
+})
+
+test('双模式：本地 sock 免 token 快速通道 + 远程 api/token 模式', async () => {
+  // 1. sockFile 按平台确定性推导且支持 BROWSERPILOT_SOCK 覆盖
+  assert.equal(sockFile('win32', { BROWSERPILOT_SOCK: '\\\\.\\pipe\\custom-bp' }), '\\\\.\\pipe\\custom-bp')
+  assert.match(sockFile('win32', { APPDATA: 'C:\\Users\\Alice\\AppData\\Roaming' }), /^\\\\\.\\pipe\\browserpilot-[0-9a-f]{12}$/)
+  assert.equal(sockFile('linux', { XDG_CONFIG_HOME: '/home/alice/.config' }), '/home/alice/.config/BrowserPilot/browserpilot.sock')
+
+  // 2. 本地 Socket 模式：无 Authorization 头即可完成 tools 与 call
+  const sockPath =
+    process.platform === 'win32'
+      ? `\\\\.\\pipe\\bp-node-test-${process.pid}-${Date.now()}`
+      : join(tmpdir(), `bp-node-${process.pid}-${Date.now()}.sock`)
+  const seenAuth = []
+  const ipcSrv = createServer((req, res) => {
+    seenAuth.push(req.headers.authorization ?? null)
+    if (req.url === '/api/tools') {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ version: APP_VERSION, tools: [{ name: 'env_list', description: 'list', inputSchema: {} }] }))
+      return
+    }
+    if (req.url === '/api/call') {
+      let body = ''
+      req.on('data', (c) => (body += c))
+      req.on('end', () => {
+        const parsed = JSON.parse(body)
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ ok: true, echoedTool: parsed.tool, args: parsed.args }))
+      })
+      return
+    }
+    res.writeHead(404).end()
+  })
+  await new Promise((resolve) => ipcSrv.listen(sockPath, resolve))
+  try {
+    const bp = await connect({ sock: sockPath })
+    const tools = await bp.transport.tools()
+    assert.equal(tools.length, 1)
+    const out = await bp.call('env_list', {})
+    assert.equal(out.echoedTool, 'env_list')
+    assert.ok(seenAuth.every((item) => item === null))
+    await bp.close()
+  } finally {
+    ipcSrv.close()
+    if (process.platform !== 'win32') rmSync(sockPath, { force: true })
+  }
+
+  // 3. 远程 api + token 模式：直接传 api 与 token，缺 token 报错
+  await withServer({}, async (server) => {
+    const remote = await launch({ api: server.api, token: server.endpoint.token })
+    const page = await remote.newPage()
+    assert.equal(page.id, 'tab-test')
+    await remote.close()
+
+    await assert.rejects(() => launch({ api: server.api }), TransportError)
+    await assert.rejects(() => connect({ api: server.api, token: 'bad-token' }), TransportError)
+  })
 })

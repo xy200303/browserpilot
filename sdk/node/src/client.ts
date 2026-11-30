@@ -4,8 +4,16 @@ import { ensureApp, locateApp, type DownloadProgress } from './install.js'
 import { Locator } from './locator.js'
 import { addCookies, clearCookies, listCookies, type CookieCall } from './cookies.js'
 import { Page } from './page.js'
-import { mcpFile } from './paths.js'
-import { Transport, readEndpoint, type Endpoint, type CallResult, type EventRecord, type EventWaitOptions } from './transport.js'
+import { sockFile } from './paths.js'
+import {
+  Transport,
+  localEndpoint,
+  remoteEndpoint,
+  type Endpoint,
+  type CallResult,
+  type EventRecord,
+  type EventWaitOptions
+} from './transport.js'
 import { Bookmarks, Downloads, Environments, Groups, History, Net, Network, Sessions, Settings, Tabs, Workflows } from './api.js'
 import { APP_VERSION, SDK_VERSION } from './version.js'
 
@@ -22,7 +30,13 @@ export type LaunchOptions = {
   exe?: string
   /** 指定要装的 App 版本，默认跟 SDK 同号。 */
   version?: string
-  /** 直接连一个已知端点，跳过发现流程。 */
+  /** 模式一（默认）：显式覆盖本机 Socket 路径（不传则自动按当前系统用户定位 browserpilot.sock / 命名管道）。 */
+  sock?: string
+  /** 模式二（远程调用）：传入远端 `/api` 地址，配合 `token` 使用。也可由环境变量 `BROWSERPILOT_API` 提供。 */
+  api?: string
+  /** 模式二（远程调用）：传入远端 Bearer Token。也可由环境变量 `BROWSERPILOT_TOKEN` 提供。 */
+  token?: string
+  /** 直接连一个已知端点对象，跳过发现流程。 */
   endpoint?: Endpoint
   /** 只找不下载。 */
   offline?: boolean
@@ -33,6 +47,9 @@ export type LaunchOptions = {
 }
 
 export type ConnectOptions = {
+  sock?: string
+  api?: string
+  token?: string
   endpoint?: Endpoint
   timeout?: number
   log?: (message: string) => void
@@ -226,27 +243,32 @@ export class BrowserPilot {
    *
    * 永远不会自己结束，靠 `break` 退出。
    */
-  async *events(options: EventWaitOptions = {}): AsyncGenerator<EventRecord, never, void> {
+  async *events(options: EventWaitOptions = {}): AsyncGenerator<EventRecord, void, void> {
     let since = options.since
     for (;;) {
+      if (options.signal?.aborted) return
       const result = await this.transport.events({ ...options, since })
+      if (options.signal?.aborted) return
       since = result.seq
-      for (const event of result.events) yield event
+      for (const event of result.events) {
+        if (options.signal?.aborted) return
+        yield event
+      }
       if (result.busy) await new Promise((resolve) => setTimeout(resolve, 100))
     }
   }
 
-  /** 订阅某类事件，返回取消函数。后台跑 `events()`，不需要了记得调。 */
+  /** 订阅某类事件，返回取消函数。取消会立刻掐断在途长轮询。 */
   on(type: string, handler: (event: EventRecord) => void): () => void {
-    let stopped = false
+    const controller = new AbortController()
     void (async () => {
-      for await (const event of this.events({ types: [type] })) {
-        if (stopped) return
+      for await (const event of this.events({ types: [type], signal: controller.signal })) {
+        if (controller.signal.aborted) return
         handler(event)
       }
     })().catch(() => undefined)
     return () => {
-      stopped = true
+      controller.abort()
     }
   }
 
@@ -268,41 +290,58 @@ export class BrowserPilot {
   }
 }
 
+function resolveExplicitEndpoint(options: { sock?: string; api?: string; token?: string; endpoint?: Endpoint }): Endpoint | null {
+  if (options.endpoint) return options.endpoint
+  const api = options.api?.trim() || process.env.BROWSERPILOT_API?.trim()
+  const token = options.token?.trim() || process.env.BROWSERPILOT_TOKEN?.trim()
+  if (api || token) {
+    return remoteEndpoint(api ?? '', token ?? '')
+  }
+  if (options.sock?.trim()) {
+    return localEndpoint(options.sock.trim())
+  }
+  return null
+}
+
 /**
  * 连上一个已经跑着的 BrowserPilot。不启动任何进程。
- * 没有实例时抛错，适合「必须用用户当前这扇窗口」的场景。
+ * 默认走本机 Socket；传了 `api` + `token`（或对应环境变量）则走远程 HTTP。
  */
 export async function connect(options: ConnectOptions = {}): Promise<BrowserPilot> {
-  const endpoint = options.endpoint ?? readEndpoint()
-  const transport = new Transport(endpoint)
+  const endpoint = resolveExplicitEndpoint(options) ?? localEndpoint(sockFile())
+  const transport = new Transport(endpoint, options.timeout ? { timeout: options.timeout } : {})
   if (!(await transport.ping())) {
-    throw new TransportError(`${endpoint.url} 没有响应。BrowserPilot 可能已经关了。`)
+    throw new TransportError(`${transport.label} 没有响应。BrowserPilot 可能已经关了。`)
   }
   return new BrowserPilot(transport, {})
 }
 
 /**
- * 拿到一个可用的 BrowserPilot：已经在跑就连上去，没跑就找到装好的那份拉起来，
- * 一份都找不到才下载。
+ * 拿到一个可用的 BrowserPilot：
+ * - 传了 `api` + `token`（或环境变量）直接连远端，不探测也不启动本机进程；
+ * - 默认走本机 Socket：已经在跑就连上去，没跑就拉起桌面版并等本机 Socket 就绪。
  */
 export async function launch(options: LaunchOptions = {}): Promise<BrowserPilot> {
   const log = options.log ?? (process.env.BROWSERPILOT_DEBUG ? (message: string) => console.error(`[browserpilot] ${message}`) : () => {})
   const env = options.env ?? DEFAULT_ENV
   const timeoutMs = (options.timeout ?? 60) * 1000
 
-  // 0. 给了端点就直接用，不发现也不启动。
-  if (options.endpoint) {
-    const transport = new Transport(options.endpoint)
-    if (!(await transport.ping())) throw new TransportError(`${options.endpoint.url} 没有响应`)
+  // 0. 显式给了远端 api+token 或 endpoint：直接连，不发现也不启动本机进程。
+  const explicit = resolveExplicitEndpoint({ endpoint: options.endpoint, api: options.api, token: options.token })
+  if (explicit) {
+    const transport = new Transport(explicit)
+    if (!(await transport.ping())) throw new TransportError(`${transport.label} 没有响应`)
     if (options.headless !== undefined) await applyHeadless(transport, env, options.headless)
     return new BrowserPilot(transport, { envId: env })
   }
 
-  // 1. 已经有一个实例在跑：直接连，绝不拉起第二个（单实例锁会让它自己退出）。
+  const targetSock = options.sock?.trim() || sockFile()
+
+  // 1. 本机已经有一个实例在跑：直接走本地 Socket 连上，绝不拉起第二个。
   if (!options.exe) {
-    const running = await runningEndpoint()
+    const running = await runningEndpoint(targetSock)
     if (running) {
-      log(`连上已经在跑的实例 ${running.url}`)
+      log(`连上已经在跑的实例 ${running.sock || running.api || running.url}`)
       const transport = new Transport(running)
       if (options.headless !== undefined) await applyHeadless(transport, env, options.headless)
       return new BrowserPilot(transport, { envId: env })
@@ -313,14 +352,15 @@ export async function launch(options: LaunchOptions = {}): Promise<BrowserPilot>
   const located = locateApp({ exe: options.exe, version: options.version })
   const app = located ?? (await ensureApp({ exe: options.exe, version: options.version, offline: options.offline, onDownload: options.onDownload, log }))
 
-  if (options.strictVersion && app.version && app.version !== APP_VERSION) {
+  const strictVersion = options.strictVersion || process.env.BROWSERPILOT_STRICT_VERSION === '1'
+  if (strictVersion && app.version && app.version !== APP_VERSION) {
     throw new InstallError(`SDK 对应 v${APP_VERSION}，本机装的是 v${app.version}（BROWSERPILOT_STRICT_VERSION 生效）`)
   }
   log(app.source === 'downloaded' ? `装了 v${app.version} 到 ${app.exe}` : `用已有的 ${app.exe}`)
 
-  // 3. 拉起来并等它就绪。
+  // 3. 拉起来并等本机 Socket 就绪。
   spawnApp(app.exe)
-  const endpoint = await waitForEndpoint(timeoutMs, log)
+  const endpoint = await waitForEndpoint(targetSock, timeoutMs, log)
   const transport = new Transport(endpoint)
   if (options.headless !== undefined) await applyHeadless(transport, env, options.headless)
 
@@ -334,14 +374,10 @@ async function applyHeadless(transport: Transport, env: string, headless: boolea
   await transport.call('env_open', { env, headless: true })
 }
 
-async function runningEndpoint(): Promise<Endpoint | null> {
-  try {
-    const endpoint = readEndpoint()
-    const transport = new Transport(endpoint, { timeout: 2 })
-    return (await transport.ping()) ? endpoint : null
-  } catch {
-    return null
-  }
+async function runningEndpoint(targetSock = sockFile()): Promise<Endpoint | null> {
+  const endpoint = localEndpoint(targetSock)
+  const transport = new Transport(endpoint, { timeout: 2 })
+  return (await transport.ping()) ? endpoint : null
 }
 
 function spawnApp(exe: string): void {
@@ -350,22 +386,16 @@ function spawnApp(exe: string): void {
   child.unref()
 }
 
-async function waitForEndpoint(timeoutMs: number, log: (message: string) => void): Promise<Endpoint> {
+async function waitForEndpoint(targetSock: string, timeoutMs: number, log: (message: string) => void): Promise<Endpoint> {
   const deadline = Date.now() + timeoutMs
-  const file = mcpFile()
+  const endpoint = localEndpoint(targetSock)
   let announced = false
   for (;;) {
-    try {
-      const endpoint = readEndpoint(file)
-      const transport = new Transport(endpoint, { timeout: 2 })
-      if (await transport.ping()) return endpoint
-    } catch {
-      /* 还没写出来，继续等 */
-    }
+    const transport = new Transport(endpoint, { timeout: 2 })
+    if (await transport.ping()) return endpoint
     if (Date.now() > deadline) {
       throw new InstallError(
-        `等了 ${Math.round(timeoutMs / 1000)}s，BrowserPilot 还没把 ${file} 写好或者端口不通。` +
-          `打开 BrowserPilot 的 设置 → 通用，确认 MCP 是开着的。`
+        `等了 ${Math.round(timeoutMs / 1000)}s，BrowserPilot 本地通道 ${targetSock} 仍未就绪。`
       )
     }
     if (!announced) {

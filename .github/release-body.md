@@ -1,25 +1,19 @@
 Windows、macOS 和 Linux 安装包。命令行 `browserpilot` 打进安装包的 `cli` 目录。
 
-这一版 App 本体没有功能改动，版本号跟 SDK 一起走到 0.22.0；新增能力都在三个 SDK 里。
+## 主要更新
 
-## 新增
-
-- **iframe 支持**：`page.frames()` / `frame_locator()` / `frame(url片段)`，点击、输入、悬停走 App 的
-  `frame` 通道，计数、文本、可见性、等待用 `page_script` 在 frame 里算。跨域 iframe 也能进。
-- **frame 内的等待**：`frame.wait_for(...)` 轮询；`page.wait_for_function(js)` 支持表达式或函数，
-  主文档和 iframe 都能等。
-- **定位失败会解释原因**：是在某个 iframe 里、被遮罩挡住，还是主文档就没有。
-- **cookie 导入导出**：`bp.cookies()` / `add_cookies()` / `clear_cookies()`，按环境隔离，掉登录不用重扫。
-- **标签绑定**：`bp.tab(id).locator(...)` 明确绑到某个标签；`bp.locator()` 标记废弃。
-- **弹窗与交接**：`dialogs()` / `accept_dialog()` / `dismiss_dialog()`、`lock()` / `unlock()` / `handoff()`。
-- **上传与遮罩**：`upload(paths, target)`、`overlays()` / `dismiss_overlays()`。
-- **查找与监听**：`find(text)` / `find_stop()`、`inspect()`、`watch(target, timeout)`。
-- **会话、剪贴板、权限**：`bp.sessions`、`bp.clipboard_read/write()`、`bp.permissions()` / `bp.passwords()`。
-- **截图默认带网格**：SDK 截图默认叠 100px 坐标网格（和 App 一致），要干净图传 `grid: false`。
+- **本地常驻 Socket 通道（与 `/mcp` 解耦）**：桌面端启动即监听系统原生本地通道（macOS / Linux 为 `<userData>/browserpilot.sock` 权限 `0600`，Windows 为命名管道 `\\.\pipe\browserpilot-<hash12>`），仅暴露 `/api/*`。不依赖设置里的 MCP 开关、不占 TCP 端口、免读 `mcp.json` 与 Token。
+- **CLI 与三语言 SDK 支持双模式传输**：
+  - **默认本地模式**：`browserpilot` CLI 与 Python / Node.js / Go SDK 默认直连本地 Socket，桌面端未运行时自动拉起并轮询就绪。
+  - **远程调用模式**：CLI 传 `--api <url> --token <token>`、SDK 传 `api + token` / `WithRemote(api, token)`（或设置 `BROWSERPILOT_API` + `BROWSERPILOT_TOKEN`）即可通过 HTTP + Bearer Token 调用远端实例。
+- **`/mcp` 职责收敛**：HTTP 端口上的 `/mcp` 严格服务标准 Streamable HTTP MCP 客户端；同时保留带 Bearer 鉴权的 `/api/*` 供远程 SDK / CLI 访问，支持通过 `BROWSERPILOT_HOST` 配置监听网卡。
+- **性能、体积与安全加固**：
+  - 修复工作流执行重入并发与变量注入、文件下载穿越校验、本地请求 `Origin` 校验（Token 对比改为恒定时间）、事件长轮询断开槽位释放及 Debugger 监听清理。
+  - 优化历史与工作流写盘防抖、网络抓包环形缓冲、按需延迟加载重面板与工具目录分包，主进程与渲染进程构建产物体积均缩减约一半。
+- **官网与文档重做**：开放亮 / 暗双主题切换，补齐中英文 SDK 与排障文档。
 
 ## 说明
 
-- 安装包没有代码签名。
-- 这一版的数据格式和 0.21.0 一致，不需要迁移。
-- SDK 三个包（npm / PyPI / Go）同时发 0.22.0，和 App 同号。
-- iframe 里的元素截图暂不支持（`page_screenshot` 没有 `frame` 参数），会明确报错。
+- 安装包暂未做商业代码签名（Windows SmartScreen 点「更多信息 → 仍要运行」；macOS 执行 `xattr -cr /Applications/BrowserPilot.app`）。
+- 本机数据目录格式与 0.22.0 完全兼容，覆盖安装即可，无需手动迁移。
+- SDK 三个包（npm `browserpilot-sdk` / PyPI `browserpilot` / Go `sdk/go`）同步发布 0.23.0，与桌面端同号。

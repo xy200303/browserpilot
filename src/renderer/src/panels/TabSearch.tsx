@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Moon, Search } from 'lucide-react'
 import type { UiState } from '../../../shared/types'
 import { Input } from '@/components/ui/input'
@@ -8,6 +8,7 @@ export function TabSearch({ state, close }: { state: UiState; close: () => void 
   const [query, setQuery] = useState('')
   const [highlight, setHighlight] = useState(0)
   const ref = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     ref.current?.focus()
   }, [])
@@ -15,9 +16,13 @@ export function TabSearch({ state, close }: { state: UiState; close: () => void 
     setHighlight(0)
   }, [query])
   const keyword = query.trim().toLowerCase()
-  const tabs = state.tabs.filter(
-    (tab) => !keyword || tab.title.toLowerCase().includes(keyword) || tab.url.toLowerCase().includes(keyword)
+  const tabs = useMemo(
+    () => state.tabs.filter((tab) => !keyword || tab.title.toLowerCase().includes(keyword) || tab.url.toLowerCase().includes(keyword)),
+    [state.tabs, keyword]
   )
+  useEffect(() => {
+    listRef.current?.querySelector<HTMLElement>('[data-highlighted="true"]')?.scrollIntoView({ block: 'nearest' })
+  }, [highlight])
   const open = (tabId: string): void => {
     void window.browser.activateTab(tabId)
     close()
@@ -47,12 +52,13 @@ export function TabSearch({ state, close }: { state: UiState; close: () => void 
             }}
           />
         </div>
-        <div className="max-h-[50vh] overflow-y-auto p-1">
+        <div ref={listRef} className="max-h-[50vh] overflow-y-auto p-1">
           {tabs.length === 0 && <p className="p-4 text-sm text-neutral-500">{i18n.t('panels.tabSearchEmpty')}</p>}
           {tabs.map((tab, index) => (
             <button
               key={tab.id}
               type="button"
+              data-highlighted={index === highlight ? 'true' : undefined}
               className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left ${index === highlight ? 'bg-neutral-100' : 'hover:bg-neutral-50'}`}
               onMouseEnter={() => setHighlight(index)}
               onClick={() => open(tab.id)}

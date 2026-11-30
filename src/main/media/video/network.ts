@@ -1,6 +1,7 @@
 import type { TabRuntime } from '../../runtime'
 import { sleep } from '../../page'
 import { withDebugger } from '../../services/debugger'
+import { isWatching } from '../../services/NetService'
 import { wcOf } from '../common'
 import type { StreamSniff } from '../types'
 
@@ -26,6 +27,9 @@ export async function sniffNetworkStreams(tab: TabRuntime, waitMs = 5000): Promi
       await sleep(waitMs)
     } finally {
       wc.debugger.removeListener('message', onMessage)
+      if (!isWatching(tab.id)) {
+        await dbg.sendCommand('Network.disable').catch(() => undefined)
+      }
     }
     return found
   })

@@ -1,8 +1,10 @@
 import { clipboard, nativeImage, net, type WebContents } from 'electron'
-import { appendFileSync, createWriteStream, existsSync, mkdirSync, statSync, unlinkSync, writeFileSync } from 'fs'
+import { createWriteStream, existsSync, mkdirSync, statSync, unlinkSync, writeFileSync } from 'fs'
+import { appendFile, mkdir, writeFile } from 'fs/promises'
 import { execFile } from 'child_process'
 import { dirname, join } from 'path'
 import { searchEngineOf, type ActVia, type GestureVia, type Locator } from '@shared/types'
+import { createId } from './ids'
 import { storage } from './services/store'
 import { downloadBegin, downloadDone, downloadFail, downloadProgress } from './services/DownloadService'
 import { withDebugger } from './services/debugger'
@@ -396,9 +398,21 @@ export async function clickDeep(tab: TabRuntime, locator: Locator, via: ActVia =
 
 export async function typeDeep(tab: TabRuntime, locator: Locator, text: string, via: ActVia = 'cdp'): Promise<void> {
   await ensureActive(tab)
+  if (via === 'inject') {
+    const wrote = await evalSource(
+      tab,
+      `(() => {
+        const el = (${DEEP_FIND})(${JSON.stringify(locator.selector || '')}, ${JSON.stringify(locator.xpath || '')})
+        if (!el) return false
+        return (${INJECT_TEXT}).call(el, ${JSON.stringify(text)})
+      })()`
+    )
+    if (wrote !== true) throw new Error(mt('main.page.cannotWrite', { label: locatorLabel(locator) }))
+    return
+  }
   const match = await deepOne(tab, locator, true)
   await settlePoint(tab, match.x + match.w / 2, match.y + match.h / 2)
-  await clickPoint(tab, match.x + match.w / 2, match.y + match.h / 2, via === 'inject' ? 'cdp' : via)
+  await clickPoint(tab, match.x + match.w / 2, match.y + match.h / 2, via)
   await typeByCdp(tab, text)
 }
 
@@ -948,6 +962,10 @@ async function ensurePageVisible(tab: TabRuntime, runtime: { win: Electron.Brows
 }
 
 const warmedTabs = new Set<string>()
+
+export function forgetTabPageState(tabId: string): void {
+  warmedTabs.delete(tabId)
+}
 
 async function ensureActive(tab: TabRuntime): Promise<void> {
   const runtime = windows.get(tab.envId)
@@ -1652,6 +1670,10 @@ export async function uploadFiles(tab: TabRuntime, paths: string[], knownBackend
 
 export function waitForLoad(wc: WebContents, timeoutMs = 30_000): Promise<void> {
   return new Promise((resolve, reject) => {
+    if (wc.isDestroyed()) {
+      reject(new Error(mt('main.page.pageDisconnected')))
+      return
+    }
     if (!wc.isLoading()) {
       resolve()
       return
@@ -1664,6 +1686,10 @@ export function waitForLoad(wc: WebContents, timeoutMs = 30_000): Promise<void> 
       cleanup()
       resolve()
     }
+    const gone = (): void => {
+      cleanup()
+      reject(new Error(mt('main.page.pageDisconnected')))
+    }
     const fail = (_event: unknown, code: number, desc: string, _url: string, isMainFrame: boolean): void => {
       if (!isMainFrame || code === -3) return
       cleanup()
@@ -1673,15 +1699,24 @@ export function waitForLoad(wc: WebContents, timeoutMs = 30_000): Promise<void> 
       clearTimeout(timer)
       wc.removeListener('did-stop-loading', done)
       wc.removeListener('did-fail-load', fail)
+      wc.removeListener('destroyed', gone)
+      wc.removeListener('render-process-gone', gone)
     }
     wc.on('did-stop-loading', done)
     wc.on('did-fail-load', fail)
+    wc.once('destroyed', gone)
+    wc.once('render-process-gone', gone)
   })
 }
 
 function waitForNextLoad(wc: WebContents, timeoutMs = 30_000): Promise<void> {
   return new Promise((resolve, reject) => {
+    if (wc.isDestroyed()) {
+      reject(new Error(mt('main.page.pageDisconnected')))
+      return
+    }
     let started = wc.isLoading()
+    let domTimer: ReturnType<typeof setTimeout> | undefined
     const timer = setTimeout(() => {
       cleanup()
       reject(new Error(mt('main.page.loadTimeout')))
@@ -1694,10 +1729,14 @@ function waitForNextLoad(wc: WebContents, timeoutMs = 30_000): Promise<void> {
       cleanup()
       resolve()
     }
+    const onGone = (): void => {
+      cleanup()
+      reject(new Error(mt('main.page.pageDisconnected')))
+    }
     // 重页面（广告、长连接）did-stop-loading 可能一直不来：dom-ready 后静置一下就放行
     const onDomReady = (): void => {
-      if (!started) return
-      setTimeout(() => {
+      if (!started || domTimer) return
+      domTimer = setTimeout(() => {
         cleanup()
         resolve()
       }, 1_200)
@@ -1711,20 +1750,29 @@ function waitForNextLoad(wc: WebContents, timeoutMs = 30_000): Promise<void> {
     }
     const cleanup = (): void => {
       clearTimeout(timer)
+      if (domTimer) clearTimeout(domTimer)
       wc.removeListener('did-start-loading', onStart)
       wc.removeListener('did-stop-loading', onStop)
       wc.removeListener('did-fail-load', onFail)
       wc.removeListener('dom-ready', onDomReady)
+      wc.removeListener('destroyed', onGone)
+      wc.removeListener('render-process-gone', onGone)
     }
     wc.on('did-start-loading', onStart)
     wc.on('did-stop-loading', onStop)
     wc.on('did-fail-load', onFail)
+    wc.once('destroyed', onGone)
+    wc.once('render-process-gone', onGone)
   })
 }
 
 export function settleNavigation(tab: TabRuntime, quietMs = 500, timeoutMs = 15_000): Promise<void> {
   const wc = wcOf(tab)
   return new Promise((resolve) => {
+    if (wc.isDestroyed()) {
+      resolve()
+      return
+    }
     let quiet: ReturnType<typeof setTimeout> | undefined
     const cap = setTimeout(finish, timeoutMs)
     const armQuiet = (): void => {
@@ -1743,10 +1791,14 @@ export function settleNavigation(tab: TabRuntime, quietMs = 500, timeoutMs = 15_
       clearTimeout(cap)
       wc.removeListener('did-start-loading', onStart)
       wc.removeListener('did-stop-loading', onStop)
+      wc.removeListener('destroyed', finish)
+      wc.removeListener('render-process-gone', finish)
       resolve()
     }
     wc.on('did-start-loading', onStart)
     wc.on('did-stop-loading', onStop)
+    wc.once('destroyed', finish)
+    wc.once('render-process-gone', finish)
     if (wc.isLoading()) onStart()
     else armQuiet()
   })
@@ -1768,12 +1820,24 @@ export function atCssSize(image: Electron.NativeImage, width: number, height: nu
   return image.resize({ width, height, quality: 'good' })
 }
 
+export type ShotImagePayload = { mimeType: string; data: string; bytes: number }
+
+export function encodeShotPreview(image: Electron.NativeImage, rawBytes: Buffer, isJpeg = false): ShotImagePayload | undefined {
+  if (!rawBytes.length || rawBytes.length > 8 * 1024 * 1024) return undefined
+  if (isJpeg) return { mimeType: 'image/jpeg', data: rawBytes.toString('base64'), bytes: rawBytes.length }
+  if (rawBytes.length > 800 * 1024 && !image.isEmpty()) {
+    const jpeg = image.toJPEG(88)
+    if (jpeg.length) return { mimeType: 'image/jpeg', data: jpeg.toString('base64'), bytes: jpeg.length }
+  }
+  return { mimeType: 'image/png', data: rawBytes.toString('base64'), bytes: rawBytes.length }
+}
+
 export async function screenshot(
   tab: TabRuntime,
   dir: string,
   grid = 100,
   edgeOnly = false
-): Promise<{ path: string; width: number; height: number; origin: { x: number; y: number }; coordinateSpace: 'viewport'; shot: ShotRef }> {
+): Promise<{ path: string; width: number; height: number; bytes: number; image?: ShotImagePayload; origin: { x: number; y: number }; coordinateSpace: 'viewport'; shot: ShotRef }> {
   await ensureActive(tab)
   return captureFull(tab, dir, grid, edgeOnly)
 }
@@ -1783,7 +1847,7 @@ async function captureFull(
   dir: string,
   grid = 0,
   edgeOnly = false
-): Promise<{ path: string; width: number; height: number; origin: { x: number; y: number }; coordinateSpace: 'viewport'; shot: ShotRef }> {
+): Promise<{ path: string; width: number; height: number; bytes: number; image?: ShotImagePayload; origin: { x: number; y: number }; coordinateSpace: 'viewport'; shot: ShotRef }> {
   const wc = wcOf(tab)
   const reveal = (): void => {
     const runtime = windows.get(tab.envId)
@@ -1837,10 +1901,20 @@ async function captureFull(
     }
   }
   const size = output.getSize()
-  mkdirSync(dir, { recursive: true })
-  const path = join(dir, `shot-${Date.now()}.png`)
-  writeFileSync(path, output.toPNG())
-  return { path, width: size.width, height: size.height, origin: { x: 0, y: 0 }, coordinateSpace: 'viewport', shot: { width: size.width, height: size.height } }
+  await mkdir(dir, { recursive: true })
+  const path = join(dir, `${createId('shot')}.png`)
+  const png = output.toPNG()
+  await writeFile(path, png)
+  return {
+    path,
+    width: size.width,
+    height: size.height,
+    bytes: png.length,
+    image: encodeShotPreview(output, png),
+    origin: { x: 0, y: 0 },
+    coordinateSpace: 'viewport',
+    shot: { width: size.width, height: size.height }
+  }
 }
 
 export async function pageSource(tab: TabRuntime, kind: 'dom' | 'response'): Promise<string> {
@@ -2042,10 +2116,14 @@ export async function downloadToFile(
       const total = Number(res.headers['content-length'] || 0)
       let received = 0
       const out = createWriteStream(path)
+      const pausable = res as unknown as { pause?: () => void; resume?: () => void }
       res.on('data', (chunk) => {
         received += chunk.length
         if (onProgress) onProgress(received, total)
-        out.write(chunk)
+        if (!out.write(chunk) && pausable.pause && pausable.resume) {
+          pausable.pause()
+          out.once('drain', () => pausable.resume?.())
+        }
       })
       res.on('end', () => out.end())
       res.on('error', fail)
@@ -2133,10 +2211,11 @@ async function pullChunks(tab: TabRuntime, key: string, path: string, deadlineMs
       tab,
       `(() => { const r = window.${key} || { chunks: [], done: true }; const chunks = r.chunks; r.chunks = []; return { chunks, done: r.done, error: r.error || '' } })()`
     ).catch(() => ({ chunks: [] as string[], done: true, error: mt('main.page.pageDisconnected') }))) as { chunks: string[]; done: boolean; error: string }
-    for (const chunk of pulled.chunks) {
-      const buf = Buffer.from(chunk, 'base64')
-      appendFileSync(path, buf)
-      bytes += buf.length
+    if (pulled.chunks.length) {
+      const bufs = pulled.chunks.map((chunk) => Buffer.from(chunk, 'base64'))
+      const combined = bufs.length === 1 ? bufs[0] : Buffer.concat(bufs)
+      await appendFile(path, combined)
+      bytes += combined.length
     }
     if (onProgress) onProgress(bytes)
     if (pulled.done) {
@@ -2251,10 +2330,10 @@ function probeSumsSource(points: InkPoint[], radius: number): string {
     const P = ${radius}
     const first = points[0]
     const el = document.elementFromPoint(first.x, first.y)
-    if (!(el instanceof HTMLCanvasElement)) return { supported: false, reason: mt('main.page.probeNotCanvas'), sums: [] }
+    if (!(el instanceof HTMLCanvasElement)) return { supported: false, reason: ${JSON.stringify(mt('main.page.probeNotCanvas'))}, sums: [] }
     let ctx = null
     try { ctx = el.getContext('2d') } catch (e) { ctx = null }
-    if (!ctx) return { supported: false, reason: mt('main.page.probeNoContext'), sums: [] }
+    if (!ctx) return { supported: false, reason: ${JSON.stringify(mt('main.page.probeNoContext'))}, sums: [] }
     const rect = el.getBoundingClientRect()
     const sx = el.width / Math.max(1, rect.width)
     const sy = el.height / Math.max(1, rect.height)
@@ -2268,7 +2347,7 @@ function probeSumsSource(points: InkPoint[], radius: number): string {
       const w = Math.min(el.width - x0, P * 2 + 1)
       const h = Math.min(el.height - y0, P * 2 + 1)
       let data
-      try { data = ctx.getImageData(x0, y0, w, h).data } catch (e) { return { supported: false, reason: mt('main.page.probeTainted'), sums: [] } }
+      try { data = ctx.getImageData(x0, y0, w, h).data } catch (e) { return { supported: false, reason: ${JSON.stringify(mt('main.page.probeTainted'))}, sums: [] } }
       let sum = 0
       for (let i = 0; i < data.length; i += 4) sum += data[i] + data[i + 1] + data[i + 2] + data[i + 3]
       sums.push(sum)
@@ -2696,6 +2775,8 @@ export async function screenshotRegion(
   path: string
   width: number
   height: number
+  bytes: number
+  image?: ShotImagePayload
   x: number
   y: number
   full: boolean
@@ -2742,6 +2823,8 @@ export async function screenshotRegion(
     path: string
     width: number
     height: number
+    bytes: number
+    image?: ShotImagePayload
     x: number
     y: number
     full: boolean
@@ -2779,13 +2862,16 @@ export async function screenshotRegion(
         })
       }
     }
-    mkdirSync(dir, { recursive: true })
-    const path = join(dir, `shot-${Date.now()}.png`)
-    writeFileSync(path, output.toPNG())
+    await mkdir(dir, { recursive: true })
+    const path = join(dir, `${createId('shot')}.png`)
+    const png = output.toPNG()
+    await writeFile(path, png)
     return {
       path,
       width: output.getSize().width,
       height: output.getSize().height,
+      bytes: png.length,
+      image: encodeShotPreview(output, png),
       x,
       y,
       full: false,
@@ -3000,8 +3086,27 @@ export async function clickLocatorInFrame(tab: TabRuntime, frame: string, locato
   return hit
 }
 
-export async function typeLocatorInFrame(tab: TabRuntime, frame: string, locator: Locator, text: string): Promise<void> {
+export async function typeLocatorInFrame(tab: TabRuntime, frame: string, locator: Locator, text: string, via: ActVia = 'cdp'): Promise<void> {
   await ensureActive(tab)
+  if (via === 'inject') {
+    const wrote = await evalInFrame(
+      tab,
+      `(() => {
+        const el = ${locator.pierce ? `(${DEEP_FIND})(${JSON.stringify(locator.selector || '')}, ${JSON.stringify(locator.xpath || '')})` : `(() => {
+          const selector = ${JSON.stringify(locator.selector || '')}
+          const xpath = ${JSON.stringify(locator.xpath || '')}
+          if (selector) { try { return document.querySelector(selector) } catch (e) { return null } }
+          if (xpath) { try { return document.evaluate(xpath, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue } catch (e) { return null } }
+          return null
+        })()`}
+        if (!el) return false
+        return (${INJECT_TEXT}).call(el, ${JSON.stringify(text)})
+      })()`,
+      frame
+    )
+    if (wrote !== true) throw new Error(mt('main.page.frameNoLabel', { label: locatorLabel(locator) }))
+    return
+  }
   const focused = await evalInFrame(tab, `(${FRAME_FOCUS_SOURCE})(${JSON.stringify(locator.selector || '')}, ${JSON.stringify(locator.xpath || '')})`, frame)
   if (focused !== true) throw new Error(mt('main.page.frameNoLabel', { label: locatorLabel(locator) }))
   await typeByCdp(tab, text)

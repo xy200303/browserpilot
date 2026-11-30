@@ -35,7 +35,7 @@ function findPython(): Promise<string | null> {
   const candidates = process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python']
   const probe = (bin: string, args: string[]): Promise<boolean> =>
     new Promise((resolve) => {
-      execFile(bin, args, (error, stdout) => resolve(!error && String(stdout).trim() === 'ok'))
+      execFile(bin, args, { timeout: 5_000, windowsHide: true }, (error, stdout) => resolve(!error && String(stdout).trim() === 'ok'))
     })
   return (async () => {
     for (const bin of candidates) {
@@ -64,7 +64,7 @@ function runBridge<T>(args: string[]): Promise<T | null> {
     if (!existsSync(script)) return null
     const fullArgs = bin === 'py' ? ['-3', script, ...args] : [script, ...args]
     return new Promise<T | null>((resolve) => {
-      execFile(bin, fullArgs, { timeout: 30_000 }, (error, stdout) => {
+      execFile(bin, fullArgs, { timeout: 30_000, windowsHide: true }, (error, stdout) => {
         if (error) {
           resolve(null)
           return
@@ -87,7 +87,14 @@ function ddddocrGapX(bgBuf: Buffer, sliceBuf: Buffer): Promise<number | null> {
   const slicePath = join(dir, `slice-${stamp}.png`)
   writeFileSync(bgPath, bgBuf)
   writeFileSync(slicePath, sliceBuf)
-  return runBridge<{ x?: number }>(['slide', bgPath, slicePath]).then((r) => (r && typeof r.x === 'number' ? r.x : null))
+  return runBridge<{ x?: number }>(['slide', bgPath, slicePath])
+    .then((r) => (r && typeof r.x === 'number' ? r.x : null))
+    .finally(() => {
+      void import('fs/promises').then(({ unlink }) => {
+        void unlink(bgPath).catch(() => undefined)
+        void unlink(slicePath).catch(() => undefined)
+      })
+    })
 }
 
 export async function captchaRead(tab: TabRuntime): Promise<{ text: string; path: string }> {
@@ -338,13 +345,23 @@ function cvGapX(bg: Pixels, slice: Pixels, expectedY: number): { x: number; edge
   return { x: best!.x, edge: best!.edge, s: best!.s, mse: best!.mse }
 }
 
+type OnnxSession = {
+  inputNames: string[]
+  outputNames: string[]
+  run(feeds: Record<string, unknown>): Promise<Record<string, { dims: readonly number[]; data: Float32Array }>>
+}
+
+let cachedOnnx: { key: string; session: Promise<OnnxSession> } | null = null
+
 async function onnxGapX(bgBuf: Buffer, bgWidth: number): Promise<number | null> {
   const modelPath = join(storage.userData(), 'models', 'geetest-slide.onnx')
   if (!existsSync(modelPath)) return null
   try {
+    const { statSync } = await import('fs')
+    const key = `${modelPath}:${statSync(modelPath).mtimeMs}`
     const req = createRequire(join(storage.userData(), 'models', 'index.js'))
     const ort = req('onnxruntime-node') as {
-      InferenceSession: { create(path: string): Promise<{ inputNames: string[]; outputNames: string[]; run(feeds: Record<string, unknown>): Promise<Record<string, { dims: readonly number[]; data: Float32Array }>> }> }
+      InferenceSession: { create(path: string): Promise<OnnxSession> }
       Tensor: new (type: string, data: Float32Array, dims: number[]) => unknown
     }
     const size = 640
@@ -371,7 +388,14 @@ async function onnxGapX(bgBuf: Buffer, bgWidth: number): Promise<number | null> 
         input[2 * size * size + y * size + x] = b / 255
       }
     }
-    const session = await ort.InferenceSession.create(modelPath)
+    if (!cachedOnnx || cachedOnnx.key !== key) {
+      const created = ort.InferenceSession.create(modelPath)
+      created.catch(() => {
+        if (cachedOnnx?.key === key) cachedOnnx = null
+      })
+      cachedOnnx = { key, session: created }
+    }
+    const session = await cachedOnnx.session
     const tensor = new ort.Tensor('float32', input, [1, 3, size, size])
     const output = await session.run({ [session.inputNames[0]]: tensor })
     const raw = output[session.outputNames[0]]

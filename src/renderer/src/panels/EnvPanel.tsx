@@ -26,9 +26,12 @@ export function EnvPanel({ x, y, envId, state, close }: { x: number; y: number; 
     const next = name.trim()
     if (!next) return
     setSaving(true)
-    await window.browser.updateEnv({ env: envId, name: next, remark: remark.trim() })
-    setSaving(false)
-    close()
+    try {
+      await window.browser.updateEnv({ env: envId, name: next, remark: remark.trim() })
+      close()
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (

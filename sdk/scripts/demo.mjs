@@ -83,13 +83,16 @@ try {
   })
 
   await step('等待超时会抛错', async () => {
+    let timedOut = false
+    let errObj = null
     try {
       await page.waitForText('这段文字永远不会出现', { timeout: 1 })
-      throw new Error('应该超时但没超时')
     } catch (error) {
-      return `按预期失败（${error.constructor.name}）：${error.message.slice(0, 24)}…`
-      throw error
+      timedOut = true
+      errObj = error
     }
+    if (!timedOut) throw new Error('应该超时但没超时')
+    return `按预期失败（${errObj.constructor.name}）：${errObj.message.slice(0, 24)}…`
   })
 
   await step('底层 CDP', async () => {

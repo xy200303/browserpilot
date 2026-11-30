@@ -20,8 +20,15 @@ from .api import Bookmarks, Downloads, Environments, Groups, History, Net, Netwo
 from .install import APP_VERSION, SDK_VERSION, AppLocation, ensure_app, locate_app
 from .locator import Locator
 from .page import Page
-from .paths import mcp_file
-from .transport import DEFAULT_TIMEOUT, Endpoint, EndpointLike, Transport, read_endpoint
+from .paths import sock_file
+from .transport import (
+    DEFAULT_TIMEOUT,
+    Endpoint,
+    EndpointLike,
+    Transport,
+    local_endpoint,
+    remote_endpoint,
+)
 
 __all__ = [
     'DEFAULT_ENV',
@@ -114,7 +121,7 @@ class BrowserPilot:
         return False
 
     def __str__(self) -> str:
-        return f'BrowserPilot({self.transport.endpoint.url})'
+        return f'BrowserPilot({self.transport.endpoint.label})'
 
     # ---------- 调用 ----------
 
@@ -249,20 +256,43 @@ class BrowserPilot:
             self.transport.close()
 
 
+def _resolve_explicit_endpoint(
+    endpoint: Optional[EndpointLike],
+    sock: Optional[str],
+    api: Optional[str],
+    token: Optional[str],
+) -> Optional[EndpointLike]:
+    if endpoint is not None:
+        return endpoint
+    env_api = (api or os.environ.get('BROWSERPILOT_API') or '').strip()
+    env_token = (token or os.environ.get('BROWSERPILOT_TOKEN') or '').strip()
+    if env_api or env_token:
+        return remote_endpoint(env_api, env_token)
+    if sock and sock.strip():
+        return local_endpoint(sock.strip())
+    return None
+
+
 def connect(
     endpoint: Optional[EndpointLike] = None,
     timeout: float = DEFAULT_TIMEOUT,
     log: Optional[Callable[[str], None]] = None,
+    *,
+    sock: Optional[str] = None,
+    api: Optional[str] = None,
+    token: Optional[str] = None,
 ) -> BrowserPilot:
     """连上一个已经跑着的 BrowserPilot，不启动任何进程。
 
-    没有实例时抛错，适合「必须用用户当前这扇窗口」的场景。
+    默认走本机 Socket；传入 `api` + `token`（或环境变量）走远程 HTTP。
     """
-    target = endpoint if endpoint is not None else read_endpoint()
+    target = _resolve_explicit_endpoint(endpoint, sock, api, token)
+    if target is None:
+        target = local_endpoint(sock_file())
     transport = Transport(target, timeout=timeout)
     if not transport.ping():
-        url = transport.endpoint.url
-        raise TransportError(f'{url} 没有响应。BrowserPilot 可能已经关了。')
+        label = transport.endpoint.label
+        raise TransportError(f'{label} 没有响应。BrowserPilot 可能已经关了。')
     return BrowserPilot(transport)
 
 
@@ -277,30 +307,37 @@ def launch(
     strict_version: bool = False,
     on_download: Optional[Callable[[Dict[str, Any]], None]] = None,
     log: Optional[Callable[[str], None]] = None,
+    *,
+    sock: Optional[str] = None,
+    api: Optional[str] = None,
+    token: Optional[str] = None,
 ) -> BrowserPilot:
     """拿到一个可用的 BrowserPilot。
 
-    发现顺序：已经在跑的实例 → 桌面版安装位置 → SDK 缓存 → 下载。
-    已经有一个实例在跑时只连上去，绝不拉起第二个（单实例锁会让它自己退出）。
+    - 给了 `api` + `token`（或 `endpoint` / 环境变量）：直接走远程连接，不探测也不启动本机进程。
+    - 默认走本机 Socket：已经在跑就连上去，没跑就拉起桌面版并等本地通道就绪。
     """
     log = log or _default_log()
     env_id = env or DEFAULT_ENV
 
-    # 0. 给了端点就直接用，不发现也不启动。
-    if endpoint is not None:
-        transport = Transport(endpoint)
+    # 0. 显式给了远端 api+token 或 endpoint：直接连，不发现也不启动本机进程。
+    explicit = _resolve_explicit_endpoint(endpoint, None, api, token)
+    if explicit is not None:
+        transport = Transport(explicit)
         if not transport.ping():
-            raise TransportError(f'{transport.endpoint.url} 没有响应')
+            raise TransportError(f'{transport.endpoint.label} 没有响应')
         if headless is not None:
             _apply_headless(transport, env_id, headless)
         return BrowserPilot(transport, env_id=env_id)
 
-    # 1. 已经有一个实例在跑：直接连，绝不拉起第二个。
+    target_sock = (sock or '').strip() or sock_file()
+
+    # 1. 本机已经有一个实例在跑：直接走本地 Socket 连上，绝不拉起第二个。
     if not exe:
-        running = _running_endpoint()
+        running = _running_endpoint(target_sock)
         if running is not None:
             transport = Transport(running)
-            log(f'连上已经在跑的实例 {transport.endpoint.url}')
+            log(f'连上已经在跑的实例 {transport.endpoint.label}')
             if headless is not None:
                 _apply_headless(transport, env_id, headless)
             return BrowserPilot(transport, env_id=env_id)
@@ -323,10 +360,10 @@ def launch(
         )
     log(f'装了 v{app.version} 到 {app.exe}' if app.source == 'downloaded' else f'用已有的 {app.exe}')
 
-    # 3. 拉起来并等它就绪。
+    # 3. 拉起来并等本机 Socket 就绪。
     _spawn(app.exe)
-    endpoint = _wait_for_endpoint(timeout * 1000, log)
-    transport = Transport(endpoint)
+    ready_ep = _wait_for_endpoint(target_sock, timeout * 1000, log)
+    transport = Transport(ready_ep)
     if headless is not None:
         _apply_headless(transport, env_id, headless)
 
@@ -341,18 +378,14 @@ def _default_log() -> Callable[[str], None]:
 
 
 def _apply_headless(transport: Transport, env: str, headless: bool) -> None:
-    # headless=False 时不主动开窗：那会把用户正在用的窗口拉到前台。
     if not headless:
         return
     transport.call('env_open', {'env': env, 'headless': True})
 
 
-def _running_endpoint() -> Optional[Endpoint]:
-    try:
-        endpoint = read_endpoint()
-        return endpoint if Transport(endpoint, timeout=2).ping() else None
-    except TransportError:
-        return None
+def _running_endpoint(target_sock: Optional[str] = None) -> Optional[Endpoint]:
+    ep = local_endpoint(target_sock or sock_file())
+    return ep if Transport(ep, timeout=2).ping() else None
 
 
 def _spawn(exe: str) -> None:
@@ -370,21 +403,16 @@ def _spawn(exe: str) -> None:
     subprocess.Popen([exe], **options)
 
 
-def _wait_for_endpoint(timeout_ms: float, log: Callable[[str], None]) -> Endpoint:
+def _wait_for_endpoint(target_sock: str, timeout_ms: float, log: Callable[[str], None]) -> Endpoint:
     deadline = time.monotonic() + timeout_ms / 1000.0
-    file = mcp_file()
+    ep = local_endpoint(target_sock)
     announced = False
     while True:
-        try:
-            endpoint = read_endpoint(file)
-            if Transport(endpoint, timeout=2).ping():
-                return endpoint
-        except TransportError:
-            pass  # 还没写出来，继续等
+        if Transport(ep, timeout=2).ping():
+            return ep
         if time.monotonic() > deadline:
             raise InstallError(
-                f'等了 {round(timeout_ms / 1000)}s，BrowserPilot 还没把 {file} 写好或者端口不通。'
-                '打开 BrowserPilot 的 设置 → 通用，确认 MCP 是开着的。'
+                f'等了 {round(timeout_ms / 1000)}s，BrowserPilot 本地通道 {target_sock} 仍未就绪。'
             )
         if not announced:
             announced = True

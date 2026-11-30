@@ -69,9 +69,10 @@ export function PopupApp() {
     <div className={`relative flex h-full w-full items-center justify-center ${dim ? 'bg-black/10' : ''}`}>
       <button type="button" aria-label={i18n.t('shell.common.close')} className="absolute inset-0 cursor-default" onClick={close} />
       {layer.kind === 'menu' && state && <WindowMenu x={layer.x} y={layer.y} state={state} close={close} />}
-      {layer.kind === 'context' && state && !groupFor && (
-        <TabMenu x={layer.x} y={layer.y} state={state} tab={layer.tab} close={close} onGroup={() => setGroupFor(layer.tab)} />
-      )}
+      {layer.kind === 'context' && state && !groupFor && (() => {
+        const liveTab = state.tabs.find((t) => t.id === layer.tab.id) ?? layer.tab
+        return <TabMenu x={layer.x} y={layer.y} state={state} tab={liveTab} close={close} onGroup={() => setGroupFor(liveTab)} />
+      })()}
       {layer.kind === 'context' && state && groupFor && (
         <GroupForm state={state} tab={groupFor} name={groupName} setName={setGroupName} close={close} />
       )}
@@ -159,7 +160,7 @@ function GroupForm({
 }
 
 function after(task: Promise<unknown>, close: () => void): void {
-  void task.then(() => close())
+  void task.catch(() => undefined).finally(() => close())
 }
 
 function WindowMenu({ x, y, state, close }: { x: number; y: number; state: UiState; close: () => void }) {

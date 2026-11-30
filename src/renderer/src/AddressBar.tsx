@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { ArrowLeft, ArrowRight, Bookmark, Clock3, Download, Moon, MoreVertical, PanelTop, RotateCw, Search, Star, Workflow, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Bookmark, Download, MoreVertical, RotateCw, Star, Workflow, X } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import i18n from './i18n'
 import { searchEngineOf, type AddressSuggestion, type HistoryEntry, type SuggestionFilters, type TabInfo, type UiState } from '../../shared/types'
 import { SearchEngineIcon } from '@/components/SearchEngineIcon'
@@ -23,7 +24,7 @@ function LoadProgress({ tab }: { tab: TabInfo | undefined }) {
   const loading = Boolean(tab?.loading)
   useEffect(() => {
     if (!loading) {
-      setWidth(100)
+      setWidth((current) => (current > 0 ? 100 : 0))
       const timer = setTimeout(() => setWidth(0), 260)
       return () => clearTimeout(timer)
     }
@@ -32,7 +33,13 @@ function LoadProgress({ tab }: { tab: TabInfo | undefined }) {
       setWidth((current) => (current >= 90 ? current : Math.min(90, current + Math.max(1.5, (90 - current) * 0.12))))
     }, 200)
     return () => clearInterval(timer)
-  }, [loading, tab?.id, tab?.progress])
+  }, [loading, tab?.id])
+
+  useEffect(() => {
+    if (!loading || !tab?.progress) return
+    setWidth((current) => Math.max(current, tab.progress))
+  }, [loading, tab?.progress])
+
   return (
     <div className={`nav-progress ${loading ? 'active' : ''}`} aria-hidden="true">
       <span style={{ width: `${width}%` }} />
@@ -95,6 +102,7 @@ export function AddressBar({
   addressRef: RefObject<HTMLInputElement | null>
   onReloadBuiltin: (tabId: string) => void
 }) {
+  const { t, i18n: i18nInst } = useTranslation()
   const builtin = active?.kind === 'market' || active?.kind === 'settings' || active?.kind === 'workflow' || active?.kind === 'downloads' || active?.kind === 'runs' || active?.kind === 'history' || active?.kind === 'bookmarks'
   const bookmarked = active?.kind === 'page' && state.bookmarks.some((item) => item.url === active.url)
   const [history, setHistory] = useState<HistoryEntry[]>([])
@@ -103,8 +111,10 @@ export function AddressBar({
   const [filters, setFilters] = useState<SuggestionFilters>({ history: true, bookmarks: true, tabs: true })
   const formRef = useRef<HTMLFormElement>(null)
   const suggestOpenRef = useRef(false)
+  const historySeqRef = useRef(0)
 
   const suggestions = useMemo(() => {
+    if (!suggestOpen || builtin) return []
     const query = address.trim()
     const now = Date.now()
     const engine = searchEngineOf(state.settings.searchEngine)
@@ -113,7 +123,7 @@ export function AddressBar({
       list.push({
         key: 'search',
         kind: 'search',
-        title: i18n.t('address.searchTitle', { query, engine: i18n.t(`searchEngine.${engine.id}`) }),
+        title: t('address.searchTitle', { query, engine: t(`searchEngine.${engine.id}`) }),
         url: engine.search + encodeURIComponent(query),
         titleIndices: [],
         urlIndices: [],
@@ -125,31 +135,38 @@ export function AddressBar({
       if (!match) return
       list.push({ key: kind + ':' + (tabId ?? url), kind, title, url, favicon, titleIndices: match.titleIndices, urlIndices: match.urlIndices, score: match.score, tabId, hibernated })
     }
-    if (filters.bookmarks) {
-      for (const item of state.bookmarks) add('bookmark', item.title || item.url, item.url, item.createdAt, item.favicon)
-    }
-    if (filters.history) {
-      for (const item of history) add('history', item.title || item.url, item.url, item.visitedAt, item.favicon)
-    }
     if (filters.tabs) {
       state.tabs.filter((tab) => tab.kind === 'page').forEach((tab, index) => {
-        add('tab', tab.title || i18n.t('shell.tabs.untitled'), tab.url, now - index * 1000, tab.favicon, tab.id, tab.hibernated)
+        add('tab', tab.title || t('shell.tabs.untitled'), tab.url, now - index * 1000, tab.favicon, tab.id, tab.hibernated)
       })
     }
+    if (filters.bookmarks) {
+      const bmList = query ? state.bookmarks : state.bookmarks.slice(0, 24)
+      for (const item of bmList) add('bookmark', item.title || item.url, item.url, item.createdAt, item.favicon)
+    }
+    if (filters.history) {
+      const histList = query ? history : history.slice(0, 24)
+      for (const item of histList) add('history', item.title || item.url, item.url, item.visitedAt, item.favicon)
+    }
+    list.sort((a, b) => b.score - a.score)
     const seen = new Set<string>()
-    return list
-      .filter((item) => {
-        if (item.kind === 'search') return true
-        if (seen.has(item.url)) return false
+    const out: AddressSuggestion[] = []
+    for (const item of list) {
+      if (item.kind !== 'search') {
+        if (seen.has(item.url)) continue
         seen.add(item.url)
-        return true
-      })
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 8)
-  }, [address, filters, history, state.bookmarks, state.settings.searchEngine, state.tabs])
+      }
+      out.push(item)
+      if (out.length >= 8) break
+    }
+    return out
+  }, [suggestOpen, builtin, address, filters, history, state.bookmarks, state.settings.searchEngine, state.tabs, i18nInst.language, t])
 
   const loadHistory = (): void => {
-    void window.browser.listHistory().then(setHistory).catch(() => undefined)
+    const seq = ++historySeqRef.current
+    void window.browser.listHistory().then((items) => {
+      if (seq === historySeqRef.current) setHistory(items)
+    }).catch(() => undefined)
   }
   const choose = (url: string): void => {
     setAddress(url)
@@ -169,7 +186,7 @@ export function AddressBar({
   useEffect(() => {
     setSuggestOpen(false)
     setHighlight(-1)
-  }, [active?.id, active?.url])
+  }, [active?.id])
 
   useEffect(() => {
     const onDown = (event: globalThis.MouseEvent): void => {
@@ -275,6 +292,7 @@ export function AddressBar({
               if (event.key === 'Escape') {
                 setSuggestOpen(false)
                 setHighlight(-1)
+                if (active?.kind === 'page') setAddress(active.url.startsWith('data:') ? '' : active.url)
                 return
               }
               if (event.key === 'Enter' && highlight >= 0 && suggestions[highlight]) {
@@ -282,12 +300,12 @@ export function AddressBar({
                 select(suggestions[highlight])
               }
             }}
-            placeholder={addressPlaceholder(active, searchEngineOf(state.settings.searchEngine).name)}
+            placeholder={addressPlaceholder(active, t(`searchEngine.${state.settings.searchEngine}`))}
             readOnly={builtin}
           />
         </form>
         <LoadProgress tab={active} />
-        <TipButton label={bookmarked ? i18n.t('address.bookmark.remove') : i18n.t('address.bookmark.add')} variant="ghost" size="icon" className="no-drag" onClick={() => void window.browser.toggleBookmark()}><Star fill={bookmarked ? 'currentColor' : 'none'} className={bookmarked ? 'text-amber-500' : ''} /></TipButton>
+        <TipButton label={bookmarked ? t('address.bookmark.remove') : t('address.bookmark.add')} variant="ghost" size="icon" className="no-drag" disabled={builtin} onClick={() => void window.browser.toggleBookmark()}><Star fill={bookmarked ? 'currentColor' : 'none'} className={bookmarked ? 'text-amber-500' : ''} /></TipButton>
         <TipButton
           variant="ghost"
           size="icon"

@@ -1,209 +1,73 @@
 ---
 title: 常见失败与数据位置
-description: BrowserPilot 常见失败怎么定位：选择器匹配多个、等待超时、MCP 401、端口冲突、登录失效、页面崩溃、验证码、下载与 ffmpeg；附运行记录、截图、HAR 的具体路径。
+description: 选择器匹配多个、等待超时、跨域 iframe、MCP 401、工具找不全、单环境代理、流媒体下载排错，以及全平台本机数据路径总表。
 ---
 
 # 常见失败与数据位置
 
-先看运行记录，再看现场截图；大多数问题到这一步就能定位。日志文件放在最后看。
+大多数失败直接看工具返回的错误信息与自动附带的现场截图（`errorShot`）就能定位；工作流失败则打开「**运行记录**」查看停止节点、错误详情与 HAR 抓包。
 
-## 选择器问题
+## 1. 元素定位与脚本执行
 
 ### 「匹配到 N 个元素」
 
-点击、输入、选择、粘贴必须恰好匹配一个。匹配多个时 BrowserPilot 直接失败，不取第一条。
+点击、输入、下拉选择必须**恰好命中 1 个元素**；命中多个时直接报错，不盲点第一条。
 
-定位：
+- 先用 `page_query` 查看每个候选节点的 `index`、可见文字与坐标矩形。
+- 用 `within` 限定父容器（支持 `:has-text("...")`）、传 `index` 取第几项（从 0 开始），或改用 `role` + `name` / `label` 精确锁定。
 
-```text
-page_query { "selector": "button.submit" }
-```
+### 「超时未出现」或元素在 iframe / Shadow DOM 内
 
-返回每一项的 `index`、文字、`hittable` 和 `rect`。把选择器收窄到唯一，例如加 `[name=...]`、父级作用域或 `:nth-of-type()`。
+- 给定位器加 `pierce: true` 可穿透开放 Shadow DOM 与同源 iframe，顶层未命中时还会自动检索跨域 iframe（OOPIF）。
+- 若要显式在指定跨域 iframe 内点击、输入或跑脚本，传 `frame` 参数（填子框架 URL 的一段，如 `"checkout"`），或在 SDK 中使用 `page.frameLocator(...)`。
+- 若元素被固定顶栏或广告遮罩挡住，先调 `page_overlay { "action": "dismiss" }` 或 `page_scroll` 把元素滚到视口中央。
 
-### 「超时还没出现」
+### `page_script` 执行报错
 
-`page_wait` 默认 10 秒、最长 60 秒。先确认页面真的加载了：
+`page_script` 的 `source` 接收的是 **JavaScript 表达式**，不是裸函数体：
 
-```text
-page_snapshot {}
-page_source   { "kind": "dom" }
-```
+- 错误写法：`return { title: document.title }`
+- 正确写法：`(() => ({ title: document.title }))()`
 
-如果目标在 iframe 或 Shadow DOM 里，加 `pierce: true`；跨域 iframe 顶层查不到时会自动走 OOPIF。
+（注：可视化工作流里的「页面脚本」节点已自动包裹异步函数，可以直接写 `return`。）
 
-### 「Script failed to execute」
+## 2. MCP、SDK 与 CLI 连接问题
 
-`page_script` 的 `source` 是**表达式**，不是函数体。不要写：
+### 客户端只看到 13 个工具？
 
-```text
-return { title: document.title }
-```
+这是正常的默认行为：BrowserPilot 默认开启**按需检索（`search`）**模式以节省模型上下文。让 Agent 调用 `search_tools`（例如 `{"query": "cookie"}` 或 `{"query": "captcha"}`）即可查到对应工具与完整参数定义；也可在 **设置 → 通用 → 工具列表** 切为「全部」一次暴露全部 102 个工具。
 
-要写：
+### `401 Unauthorized` 或连接拒绝
 
-```text
-(() => ({ title: document.title }))()
-```
+1. 确认 BrowserPilot 桌面端正开着，且 **设置 → 通用 → MCP** 已开启。
+2. 从本机 `mcp.json` 读取最新 `url` 与 `token`（修改端口会重写该文件）：
+   - Windows：`%APPDATA%\BrowserPilot\mcp.json`
+   - macOS：`~/Library/Application Support/BrowserPilot/mcp.json`
+   - Linux：`~/.config/BrowserPilot/mcp.json`
+3. 若机器开启了全局系统代理导致回环地址被拦截，请为 `127.0.0.1` 配置直连（官方 CLI 与三语言 SDK 已默认绕过系统代理直连回环端口）。
 
-多条语句用 IIFE：
+### CLI 中文参数解析失败
 
-```text
-(() => { const cards = document.querySelectorAll('article'); return { count: cards.length }; })()
-```
+Windows 命令行转义容易破坏引号与非 ASCII 字符。请始终把参数保存为 UTF-8（无 BOM）JSON 文件，使用 `browserpilot call <工具名> --json-file args.json`。
 
-工作流里的「页面脚本」节点不同：它会被包进 async 函数，可以直接写 `return`。
+## 3. 流媒体保存与验证码
 
-## MCP 连不上
+- **视频保存（`page_save_media`）**：B 站、抖音、YouTube 等 DASH 双轨流与 m3u8 清单首次合并时会自动下载 `ffmpeg` 到用户数据目录下的 `tools/`；若遇到加密 Worker 流无法抓轨，可改用 `page_record_video` 实时录制视频元素。
+- **验证码**：极验 v4 滑块直接调 `captcha_solve`（按 `cv → ddddocr → onnx` 自动降级并拟人拖拽重试）；英文数字图用 `captcha_read`（需本机 Python 安装 `ddddocr`）；点选或棋牌类用 `captcha_panel` 截图交由视觉模型换算点击，或调 `page_handoff` 交给人完成。
 
-### 端点不存在
+## 4. 本机数据目录总表
 
-先确认应用开着，且 **设置 → 通用 → MCP** 是开的。端点文件：
+所有数据均保存在本机用户配置目录（Windows 为 `%APPDATA%\BrowserPilot`，macOS 为 `~/Library/Application Support/BrowserPilot`，Linux 为 `~/.config/BrowserPilot`）：
 
-```text
-Windows: %APPDATA%\BrowserPilot\mcp.json
-macOS:   ~/Library/Application Support/BrowserPilot/mcp.json
-Linux:   ~/.config/BrowserPilot/mcp.json
-```
+| 内容 | 相对路径 |
+| --- | --- |
+| MCP / API 端点与令牌 | `mcp.json` |
+| 环境列表、标签分组、全局设置 | `envs.json`、`groups.json`、`settings.json` |
+| 已安装工作流与运行记录 | `workflows/`、`runs.json`、`runs/`（失败截图与 HAR） |
+| 单环境独立数据（历史库、网络代理等） | `profiles/<env-id>/browserpilot/`（含 `history.db`、`network.json`） |
+| 单环境 Chromium 登录态分区 | `Partitions/<env-id>/`（或环境对应 profile 分区） |
+| 现场截图与导出 CSV | `screenshots/`、`exports/` |
+| 自动下载的 ffmpeg | `tools/` |
+| 网页下载、保存媒体与窗口录屏 | 系统默认下载目录（可在设置或通过 `download` 工具修改） |
 
-文件里是 `url` 和 `token`。应用关掉后端点就没了。
-
-### 401 unauthorized
-
-请求头必须是 `Authorization: Bearer <token>`，token 来自 `mcp.json`。不要自己改 token；需要换就重启应用让服务重写。
-
-### 端口被占用
-
-默认 `39221`。改 **设置 → 通用 → 端口**，应用会重开服务并重写 `mcp.json`。客户端里同步改 URL。
-
-### 只能本机访问
-
-MCP 只监听 `127.0.0.1`，没有对外网开放的开关。远程机器请用远程桌面，不要把端口映射出去。
-
-## 标签与环境
-
-### 「没有这个标签」
-
-`tabId` 已经关了，或编号不属于任何窗口。先：
-
-```text
-tab_list {}
-```
-
-不要复用旧编号，也不要在没找到时另开一个同名标签。
-
-### 登录失效
-
-打开对应环境的窗口，人重新登录。登录态在：
-
-```text
-%APPDATA%\BrowserPilot\Partitions\<env-id>\
-```
-
-关窗口不清；只有 `env_delete` 会清 Cookie 并删除分区。默认环境不能删。
-
-### 换机器
-
-```text
-env_export { "env": "env-..." }
-env_import { "path": "C:\path\env-....json" }
-```
-
-导出文件是**明文 Cookie**，只在本机传递。
-
-### 「无头窗口已到上限」
-
-**设置 → 通用 → 无头窗口上限** 默认 3。超出时这次打开失败，已经在跑的不打断。有头窗口不占这个数量。
-
-## 工作流
-
-### 失败停在哪
-
-打开工作流详情 →「运行记录」，或在 `runs.json` 里看：
-
-- `node`：停在哪个节点
-- `error`：错误文本
-- `screenshot`：现场截图路径
-- `files`：已经产出的文件
-
-存储上限 200 条；界面列表最多 50 条。Agent 逐步调用工具不写运行记录，只有工作流运行会写。
-
-### 开了抓包但失败没 HAR
-
-只有**失败当时**抓包还开着，才会把 HAR 写进 `runs\`。先 `net_start`，再跑工作流；跑完再 `net_stop`。
-
-### 页面崩溃
-
-v0.13.12 起，`webContents.isDestroyed()` 时会自动重建视图并恢复页面。仍然失败就重开标签，或重启应用；不要在原标签上继续调用。
-
-## 下载与媒体
-
-### 下载在哪
-
-```text
-%USERPROFILE%\Downloads
-```
-
-Windows 的「下载」目录（macOS / Linux 是 `~/Downloads`）。网页触发的下载、`page_save_media`、`page_record_video`、窗口录屏都默认落在这里；可以在设置里改，或用 `download` 的 `action: dir` 改到别的目录。下载管理器支持暂停、继续、取消、重试、复制链接。
-
-### 视频保存失败
-
-- 直链 / DASH / m3u8 走 `page_save_media`；需要 ffmpeg。首次会从镜像下载到：
-
-```text
-%APPDATA%\BrowserPilot\tools
-```
-
-- 抓不到轨的流媒体（Worker 拉流、加密流）用 `page_record_video` 录渲染画面，代价是要实时播完。
-- m3u8 清单和抓不到轨的情况，工具会在返回里说明。
-
-## 验证码
-
-- 自动支持：极验 v4 滑块（`captcha_solve`，cv → ddddocr → onnx）。
-- 文字验证码：`captcha_read`，需要本机 Python 与 `pip install ddddocr`。
-- 其它类型：`captcha_panel` 截图交给会看图的 Agent；成功率取决于题型与模型。
-- 图标点选、五子棋、交换消除：没有内置识别器，建议 `page_handoff` 交给人。
-
-## CLI
-
-### 找不到命令
-
-CLI 默认不在 PATH：
-
-```text
-%LOCALAPPDATA%\Programs\BrowserPilot\resources\cli\browserpilot.exe
-```
-
-要么写全路径，要么把这个目录加进 PATH。
-
-### 应用没起来
-
-CLI 会尝试启动应用。安装版需要告诉它 exe 在哪：
-
-```bat
-set BROWSERPILOT_EXE=%LOCALAPPDATA%\Programs\BrowserPilot\BrowserPilot.exe
-```
-
-然后 CLI 最多等 45 秒读 `mcp.json`。
-
-### 中文参数
-
-不要把中文直接写进 `--json`。写进 UTF-8 的 JSON 文件，用 `--json-file`。
-
-## 数据位置总表
-
-| 内容 | 路径（Windows） |
-| ---- | ---- |
-| 环境 / 分组 / 工作流 / 设置 | `%APPDATA%\BrowserPilot\envs.json`、`groups.json`、`workflows.json`、`settings.json` |
-| 运行记录 | `%APPDATA%\BrowserPilot\runs.json` |
-| 现场截图 | `%APPDATA%\BrowserPilot\screenshots\` |
-| 失败截图与 HAR | `%APPDATA%\BrowserPilot\runs\` |
-| 导出的 CSV | `%APPDATA%\BrowserPilot\exports\` |
-| 网页下载 / 媒体保存 / 窗口录屏 | 系统下载目录（Windows `%USERPROFILE%\Downloads\`，macOS / Linux `~/Downloads/`）；可在设置里改 |
-| ffmpeg | `%APPDATA%\BrowserPilot\tools\` |
-| 环境登录分区 | `%APPDATA%\BrowserPilot\Partitions\<env-id>\` |
-| MCP 端点 | `%APPDATA%\BrowserPilot\mcp.json` |
-
-macOS 把 `%APPDATA%` 换成 `~/Library/Application Support`；Linux 换成 `~/.config`。
-
-备份就是整个目录拷走。卸载程序不会删这个目录。
+整目录拷贝即可完成完整备份（卸载程序默认保留该目录不删除）。注意 `env_export` 导出的 Cookie JSON 为明文凭据，仅限本机迁移使用。

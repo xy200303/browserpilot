@@ -1,10 +1,11 @@
 import { nativeImage, type NativeImage, type WebContents, type WebContentsView } from 'electron'
-import { writeFileSync } from 'fs'
+import { mkdir, writeFile } from 'fs/promises'
 import { join } from 'path'
 import type { Bounds, WindowRuntime } from '../runtime'
 import { windows } from '../runtime'
-import { layoutWindow } from '../windows'
-import { atCssSize, sleep } from '../page'
+import { flushLayout } from '../windows'
+import { atCssSize, encodeShotPreview, sleep, type ShotImagePayload } from '../page'
+import { createId } from '../ids'
 import { renderGrid } from '../grid'
 import { withDebugger } from './debugger'
 import { storage } from './store'
@@ -115,7 +116,7 @@ async function collectLayers(runtime: WindowRuntime): Promise<Layer[]> {
   }
 
   const rail = runtime.railView
-  if (rail && storage.settings.tabLayout === 'left' && !runtime.headless) {
+  if (rail && !rail.webContents.isDestroyed() && storage.settings.tabLayout === 'left' && !runtime.headless) {
     const rect = viewRect(rail)
     if (rect.width > 0 && rect.height > 0) {
       layers.push({ name: 'rail', image: atCssSize(await captureWebContents(rail.webContents, false), rect.width, rect.height), rect })
@@ -123,13 +124,13 @@ async function collectLayers(runtime: WindowRuntime): Promise<Layer[]> {
   }
 
   const lock = runtime.lockView
-  if (lock && active?.kind === 'page' && active.control === 'agent') {
+  if (lock && !lock.webContents.isDestroyed() && active?.kind === 'page' && active.control === 'agent') {
     const rect = viewRect(lock)
     layers.push({ name: 'mask', image: atCssSize(await captureWebContents(lock.webContents, true), rect.width, rect.height), rect })
   }
 
   const popup = runtime.popupView
-  if (popup && runtime.popupOpen) {
+  if (popup && !popup.webContents.isDestroyed() && runtime.popupOpen) {
     const rect = viewRect(popup)
     layers.push({ name: 'popup', image: atCssSize(await captureWebContents(popup.webContents, true), rect.width, rect.height), rect })
   }
@@ -147,17 +148,18 @@ export async function windowPreview(
   width: number
   height: number
   bytes: number
+  image?: ShotImagePayload
   origin: { x: number; y: number }
   coordinateSpace: 'window-content'
 }> {
   const runtime = windows.get(envId)
-  if (!runtime) throw new Error(mt('main.preview.windowClosed'))
+  if (!runtime || runtime.win.isDestroyed()) throw new Error(mt('main.preview.windowClosed'))
   if (runtime.headless) throw new Error(mt('main.preview.headless'))
 
   if (runtime.win.isMinimized()) runtime.win.restore()
   runtime.win.show()
-  layoutWindow(envId)
-  await sleep(80)
+  flushLayout(envId)
+  await sleep(30)
 
   const [contentWidth, contentHeight] = runtime.win.getContentSize()
   const base = atCssSize(await captureWebContents(runtime.win.webContents, false), contentWidth, contentHeight)
@@ -212,15 +214,17 @@ export async function windowPreview(
     })
   }
   const dir = storage.dir('screenshots')
+  await mkdir(dir, { recursive: true })
   const jpeg = grid > 0
-  const path = join(dir, `preview-${Date.now()}.${jpeg ? 'jpg' : 'png'}`)
+  const path = join(dir, `${createId('preview')}.${jpeg ? 'jpg' : 'png'}`)
   const data = jpeg ? image.toJPEG(90) : image.toPNG()
-  writeFileSync(path, data)
+  await writeFile(path, data)
   return {
     path,
     width: image.getSize().width,
     height: image.getSize().height,
     bytes: data.length,
+    image: encodeShotPreview(image, data, jpeg),
     origin,
     coordinateSpace: 'window-content'
   }

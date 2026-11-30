@@ -56,19 +56,27 @@ replace(sdk('python', 'browserpilot', 'install.py'), /^SDK_VERSION = '[^']+'/m, 
 replace(sdk('go', 'version.go'), /APPVersion = "[^"]+"/, `APPVersion = "${version}"`)
 replace(sdk('go', 'version.go'), /SDKVersion = "[^"]+"/, `SDKVersion = "${version}"`)
 
+// spec/tools.json 的 appVersion 同步跟进
+replace(sdk('spec', 'tools.json'), /"appVersion": "[^"]+"/, `"appVersion": "${version}"`)
+
+// spec/versions.json 同样纳入 --check 漂移校验
+const versionsPath = sdk('spec', 'versions.json')
+const expectedVersions = JSON.stringify({ sdk: version, app: version, note: 'SDK 与 App 同号；连上别人实例时不猜版本' }, null, 2) + '\n'
 if (checkOnly) {
+  const actualVersions = existsSync(versionsPath) ? readFileSync(versionsPath, 'utf8') : ''
+  if (actualVersions !== expectedVersions) {
+    drifted.push(`${versionsPath}：需要同步到 v${version}`)
+    console.log(`漂移 ${versionsPath}`)
+  }
   if (drifted.length) {
     console.error(`\n版本不一致（根 package.json 是 ${version}）：`)
     for (const line of drifted) console.error(`  ${line}`)
     process.exit(1)
   }
-  console.log(`\n三个 SDK 都是 v${version}`)
+  console.log(`\n三个 SDK 与 versions.json 都是 v${version}`)
   process.exit(0)
 }
 
 mkdirSync(sdk('spec'), { recursive: true })
-writeFileSync(
-  sdk('spec', 'versions.json'),
-  JSON.stringify({ sdk: version, app: version, note: 'SDK 与 App 同号；连上别人实例时不猜版本' }, null, 2) + '\n'
-)
+writeFileSync(versionsPath, expectedVersions)
 console.log(touched.length ? `\n改了 ${touched.length} 个文件，全部对齐到 v${version}` : `\n无需改动，已经是 v${version}`)

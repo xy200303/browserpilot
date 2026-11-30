@@ -11,7 +11,7 @@ on:
         default: true
 
 permissions:
-  contents: write
+  contents: read
 
 # 三个包分开发：任何一个失败不影响另外两个，重跑也只补失败的那个。
 # 每个发布步骤都做成可重入的——版本已经存在就跳过，而不是报错。
@@ -138,6 +138,8 @@ jobs:
   gotag:
     needs: verify
     if: inputs.dry_run != true && (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch')
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -145,7 +147,11 @@ jobs:
           fetch-depth: 0
       - name: 打 Go 子模块 tag
         run: |
-          version="${GITHUB_REF_NAME#sdk/}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            version="${GITHUB_REF_NAME#sdk/}"
+          else
+            version="v$(node -p "require('./package.json').version")"
+          fi
           if git ls-remote --tags origin "refs/tags/sdk/go/${version}" | grep -q .; then
             echo "sdk/go/${version} 已存在，跳过"
             exit 0

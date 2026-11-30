@@ -1,6 +1,7 @@
 import type { WebContents } from 'electron'
 import { closeSync, mkdirSync, openSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { dirname, join } from 'path'
+import { createId } from '../ids'
 import type { TabRuntime } from '../runtime'
 import { downloadToFile, fetchToFile } from '../page'
 import type { MediaProgress, MediaSaved } from './types'
@@ -45,8 +46,9 @@ export function extOf(url: string, contentType: string): string {
  * 跨域被拒再退回页面内 fetch 流式落盘。流媒体清单不是单文件，直接说明。
  */
 export async function downloadDirect(tab: TabRuntime, src: string, kind: string, dir: string, savePath: string | undefined, onProgress: MediaProgress): Promise<MediaSaved> {
-  mkdirSync(dir, { recursive: true })
-  const temp = join(dir, `dl-${Date.now()}.part`)
+  const targetDir = savePath ? dirname(savePath) : dir
+  mkdirSync(targetDir, { recursive: true })
+  const temp = join(targetDir, `${createId('dl')}.part`)
   let contentType = ''
   try {
     if (src.startsWith('blob:') || /^https?:/.test(src)) {

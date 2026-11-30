@@ -1,6 +1,8 @@
 package browserpilot
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -73,6 +75,39 @@ func MCPFile(platform string, env LookupEnv) string {
 func MCPFilePath() string {
 	platform, _ := CurrentPlatform()
 	return MCPFile(platform, OSEnv())
+}
+
+// SockFile 返回本机 IPC Socket 确定性地址（与 Electron 主进程及 CLI 完全一致）：
+// Windows 为 `\\.\pipe\browserpilot-<hash12>`，macOS / Linux 为 `<userData>/browserpilot.sock`。
+// 可用 BROWSERPILOT_SOCK 显式覆盖。
+func SockFile(platform string, env LookupEnv) string {
+	if override := strings.TrimSpace(env("BROWSERPILOT_SOCK")); override != "" {
+		return override
+	}
+	root := AppDataRoot(platform, env)
+	var dir string
+	if platform == "win32" {
+		dir = strings.TrimRight(root, `\/`) + `\BrowserPilot`
+	} else {
+		dir = strings.TrimRight(filepath.ToSlash(root), "/") + "/BrowserPilot"
+	}
+	norm := strings.ToLower(strings.TrimRight(strings.ReplaceAll(dir, `\`, "/"), "/"))
+	sum := sha256.Sum256([]byte(norm))
+	hash := hex.EncodeToString(sum[:])[:12]
+	if platform == "win32" {
+		return `\\.\pipe\browserpilot-` + hash
+	}
+	candidate := dir + "/browserpilot.sock"
+	if len(candidate) >= 100 {
+		return "/tmp/browserpilot-" + hash + ".sock"
+	}
+	return candidate
+}
+
+// SockFilePath 是当前机器上的默认本地 IPC Socket 地址。
+func SockFilePath() string {
+	platform, _ := CurrentPlatform()
+	return SockFile(platform, OSEnv())
 }
 
 // DataHome 是 SDK 自己的目录：下载缓存和便携副本都放这儿。

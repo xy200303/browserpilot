@@ -917,13 +917,31 @@ async function runScript(tab: TabRuntime, data: Data, pool: Pool): Promise<Recor
 async function runCode(data: Data, pool: Pool): Promise<Record<string, unknown>> {
   const source = typeof data.code === 'string' ? data.code : ''
   if (!source.trim()) throw new Error(mt('main.wf.codeNoCode'))
-  const context = vm.createContext({ inputs: nodeInputs(data, pool) })
-  const script = new vm.Script(`(async () => {\n${source}\n})()`)
-  const result = await Promise.race([
-    Promise.resolve(script.runInContext(context) as Promise<unknown>),
-    new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error(mt('main.wf.codeTimeout'))), 120_000))
-  ])
-  return checkOutput(result, data, mt('main.wf.labelCode'))
+  const rawInputs = JSON.stringify(nodeInputs(data, pool) ?? {})
+  const context = vm.createContext(Object.create(null), {
+    codeGeneration: { strings: false, wasm: false }
+  })
+  const script = new vm.Script(
+    `(async () => {
+      const inputs = JSON.parse(${JSON.stringify(rawInputs)});
+      const out = await (async () => {\n${source}\n})();
+      return out === undefined ? undefined : JSON.stringify(out);
+    })()`
+  )
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const rawOut = await Promise.race([
+      Promise.resolve(script.runInContext(context, { timeout: 15_000 }) as Promise<string | undefined>),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(mt('main.wf.codeTimeout'))), 120_000)
+        timer.unref?.()
+      })
+    ])
+    const result = typeof rawOut === 'string' ? (JSON.parse(rawOut) as unknown) : undefined
+    return checkOutput(result, data, mt('main.wf.labelCode'))
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
 }
 
 async function runLoop(

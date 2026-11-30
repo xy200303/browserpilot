@@ -45,6 +45,8 @@ function savedDescription(workflow: SavedWorkflow, listed?: MarketItem): string 
   return listed?.description || workflow.remark || workflow.params.map((param) => param.name).join(', ') || i18n.t('marketPage.noDescription')
 }
 
+const ALL_CATEGORY = '__all__'
+
 export function MarketPage({ state: external }: { state?: UiState }) {
   const pageRef = useRef<HTMLDivElement>(null)
   const [local, setLocal] = useState<UiState | null>(null)
@@ -53,19 +55,23 @@ export function MarketPage({ state: external }: { state?: UiState }) {
   const [notice, setNotice] = useState('')
   const [listError, setListError] = useState('')
   const [importError, setImportError] = useState('')
-  const [category, setCategory] = useState(i18n.t('marketPage.all'))
+  const [category, setCategory] = useState(ALL_CATEGORY)
   const [query, setQuery] = useState('')
   const [installedOnly, setInstalledOnly] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<SavedWorkflow | null>(null)
   const [deleteError, setDeleteError] = useState('')
   const [picked, setPicked] = useState<{ kind: 'saved' | 'catalog'; id: string } | null>(null)
+  const loadSeqRef = useRef(0)
 
   const load = (): void => {
+    const seq = ++loadSeqRef.current
     void window.browser.listMarket().then((result) => {
+      if (seq !== loadSeqRef.current) return
       setItems(result.items)
       setListError('')
     }).catch((reason: unknown) => {
+      if (seq !== loadSeqRef.current) return
       setListError(explain(reason, i18n.t('marketPage.catalogError')))
     })
   }
@@ -78,14 +84,17 @@ export function MarketPage({ state: external }: { state?: UiState }) {
 
   useEffect(() => {
     load()
+    return () => {
+      loadSeqRef.current += 1
+    }
   }, [])
 
   const state = external ?? local
   const saved = state?.workflows ?? []
   const savedNames = new Set(saved.map((item) => item.name))
-  const categories = [i18n.t('marketPage.all'), ...items.map((item) => item.category).filter((name, index, list) => list.indexOf(name) === index)]
-  const inCategory = category === i18n.t('marketPage.all') ? items : items.filter((item) => item.category === category)
-  const savedVisible = (category === i18n.t('marketPage.all')
+  const categories = [ALL_CATEGORY, ...items.map((item) => item.category).filter((name, index, list) => list.indexOf(name) === index)]
+  const inCategory = category === ALL_CATEGORY ? items : items.filter((item) => item.category === category)
+  const savedVisible = (category === ALL_CATEGORY
     ? saved
     : saved.filter((workflow) => items.some((item) => item.name === workflow.name && item.category === category))
   ).filter((workflow) => {
@@ -99,6 +108,7 @@ export function MarketPage({ state: external }: { state?: UiState }) {
   const visible = installedOnly ? savedVisible : catalog
 
   const install = (input: { file?: string; url?: string; slug?: string }, key: string) => {
+    if (busy) return
     setBusy(key)
     setImportError('')
     setNotice('')
@@ -113,6 +123,8 @@ export function MarketPage({ state: external }: { state?: UiState }) {
   }
 
   const bringIn = (): void => {
+    if (busy) return
+    setBusy('local')
     setImportError('')
     setNotice('')
     void window.browser.importWorkflow().then((result) => {
@@ -123,7 +135,7 @@ export function MarketPage({ state: external }: { state?: UiState }) {
       setQuery('')
     }).catch((reason: unknown) => {
       setImportError(explain(reason, i18n.t('marketPage.importFailed')))
-    })
+    }).finally(() => setBusy(''))
   }
 
   if (savedItem) {
@@ -170,7 +182,7 @@ export function MarketPage({ state: external }: { state?: UiState }) {
         <div className="flex flex-wrap gap-2 py-3">
           {categories.map((name) => (
             <Button key={name} type="button" size="sm" variant={category === name ? 'secondary' : 'ghost'} className="rounded-lg" onClick={() => setCategory(name)}>
-              {name}
+              {name === ALL_CATEGORY ? i18n.t('marketPage.all') : name}
             </Button>
           ))}
         </div>

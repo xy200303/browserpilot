@@ -40,6 +40,7 @@ from browserpilot import (
     locate_app,
     mcp_file,
     read_endpoint,
+    sock_file,
 )
 from browserpilot.install import AppLocation
 
@@ -1062,7 +1063,7 @@ class CookieTest(SdkTest):
         bp.clear_cookies(name='sid', env='env-default')
         self.assertEqual(
             server.calls[-1],
-            {'name': 'cookie_remove', 'args': {'name': 'sid', 'domain': '.example.com', 'env': 'env-default'}},
+            {'name': 'cookie_remove', 'args': {'name': 'sid', 'url': 'https://example.com/', 'env': 'env-default'}},
         )
 
     def test_clear_cookies_by_name_when_absent_does_nothing(self):
@@ -1211,6 +1212,158 @@ class ClientExtrasTest(SdkTest):
         self.assertEqual(server.calls[-1]['args'], {'env': 'env-default'})
         self.assertEqual(bp.passwords('env-default'), [{'site': 'example.com'}])
         self.assertEqual(server.calls[-1]['args'], {'env': 'env-default'})
+
+    def test_dual_mode_sock_and_remote_api(self):
+        # 1. sock_file 跨平台推导与环境变量覆盖
+        self.assertEqual(
+            sock_file('win32', {'BROWSERPILOT_SOCK': r'\\.\pipe\custom-bp'}),
+            r'\\.\pipe\custom-bp',
+        )
+        self.assertRegex(
+            sock_file('win32', {'APPDATA': r'C:\Users\Alice\AppData\Roaming'}),
+            r'^\\\\\.\\pipe\\browserpilot-[0-9a-f]{12}$',
+        )
+        self.assertEqual(
+            sock_file('linux', {'XDG_CONFIG_HOME': '/home/alice/.config'}),
+            '/home/alice/.config/BrowserPilot/browserpilot.sock',
+        )
+
+        # 2. 远程 api + token 模式
+        server = self.serve()
+        remote_bp = launch(api=server.api, token=server.endpoint['token'])
+        self.addCleanup(remote_bp.close)
+        self.assertEqual(remote_bp.new_page().id, 'tab-test')
+
+        with self.assertRaises(TransportError):
+            launch(api=server.api)
+        with self.assertRaises(TransportError):
+            connect(api=server.api, token='wrong-token')
+
+        # 3. 本地 Socket 模式（Unix Domain Socket / Windows Named Pipe 免 Token）
+        if sys.platform == 'win32':
+            import ctypes
+
+            pipe_name = f'\\\\.\\pipe\\bp-py-unit-{os.getpid()}-{int(time.time() * 1000)}'
+            k32 = ctypes.windll.kernel32
+            k32.CreateNamedPipeW.restype = ctypes.c_void_p
+            stop_evt = threading.Event()
+
+            def handle_pipe(h):
+                buf = ctypes.create_string_buffer(8192)
+                read_n = ctypes.c_ulong(0)
+                k32.ReadFile(ctypes.c_void_p(h), buf, 8192, ctypes.byref(read_n), None)
+                req_raw = buf.raw[: read_n.value].decode('utf-8', 'replace')
+                if 'GET /api/tools' in req_raw:
+                    payload = f'{{"version":"{install_mod.APP_VERSION}","tools":[{{"name":"env_list","description":"d","inputSchema":{{}}}}]}}'.encode()
+                else:
+                    payload = b'{"ok":true,"via":"sock"}'
+                resp = (
+                    b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: '
+                    + str(len(payload)).encode()
+                    + b'\r\nConnection: close\r\n\r\n'
+                    + payload
+                )
+                written = ctypes.c_ulong(0)
+                k32.WriteFile(ctypes.c_void_p(h), resp, len(resp), ctypes.byref(written), None)
+                k32.FlushFileBuffers(ctypes.c_void_p(h))
+                k32.DisconnectNamedPipe(ctypes.c_void_p(h))
+                k32.CloseHandle(ctypes.c_void_p(h))
+
+            ready_evt = threading.Event()
+
+            def serve_pipe():
+                next_h = None
+                while not stop_evt.is_set():
+                    h = next_h or k32.CreateNamedPipeW(
+                        ctypes.c_wchar_p(pipe_name),
+                        0x00000003,
+                        0x00000000,
+                        16,
+                        65536,
+                        65536,
+                        0,
+                        None,
+                    )
+                    next_h = None
+                    invalid = ctypes.c_void_p(-1).value
+                    if not h or h == invalid:
+                        ready_evt.set()
+                        break
+                    ready_evt.set()
+                    connected = k32.ConnectNamedPipe(ctypes.c_void_p(h), None)
+                    if not connected and k32.GetLastError() != 535:
+                        k32.CloseHandle(ctypes.c_void_p(h))
+                        continue
+                    if stop_evt.is_set():
+                        k32.CloseHandle(ctypes.c_void_p(h))
+                        break
+                    # 先创建下一个管道实例再处理当前请求，避免客户端连续调用时管道实例数短暂归零
+                    next_h = k32.CreateNamedPipeW(
+                        ctypes.c_wchar_p(pipe_name),
+                        0x00000003,
+                        0x00000000,
+                        16,
+                        65536,
+                        65536,
+                        0,
+                        None,
+                    )
+                    threading.Thread(target=handle_pipe, args=(h,), daemon=True).start()
+                if next_h:
+                    k32.CloseHandle(ctypes.c_void_p(next_h))
+
+            t = threading.Thread(target=serve_pipe, daemon=True)
+            t.start()
+            ready_evt.wait(timeout=2)
+            try:
+                local_bp = connect(sock=pipe_name)
+                self.assertEqual(len(local_bp.transport.tools()), 1)
+                self.assertEqual(local_bp.call('env_list', {})['via'], 'sock')
+                local_bp.close()
+            finally:
+                stop_evt.set()
+                try:
+                    with open(pipe_name, 'r+b', buffering=0):
+                        pass
+                except OSError:
+                    pass
+        else:
+            sock_path = os.path.join(tempfile.mkdtemp(), 'bp.sock')
+            srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            srv.bind(sock_path)
+            srv.listen(4)
+            stop_evt = threading.Event()
+
+            def serve_unix():
+                while not stop_evt.is_set():
+                    try:
+                        conn, _ = srv.accept()
+                    except OSError:
+                        break
+                    with conn:
+                        req_raw = conn.recv(8192).decode('utf-8', 'replace')
+                        if 'GET /api/tools' in req_raw:
+                            payload = f'{{"version":"{install_mod.APP_VERSION}","tools":[{{"name":"env_list","description":"d","inputSchema":{{}}}}]}}'.encode()
+                        else:
+                            payload = b'{"ok":true,"via":"sock"}'
+                        resp = (
+                            b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: '
+                            + str(len(payload)).encode()
+                            + b'\r\nConnection: close\r\n\r\n'
+                            + payload
+                        )
+                        conn.sendall(resp)
+
+            t = threading.Thread(target=serve_unix, daemon=True)
+            t.start()
+            try:
+                local_bp = connect(sock=sock_path)
+                self.assertEqual(len(local_bp.transport.tools()), 1)
+                self.assertEqual(local_bp.call('env_list', {})['via'], 'sock')
+                local_bp.close()
+            finally:
+                stop_evt.set()
+                srv.close()
 
 
 if __name__ == '__main__':

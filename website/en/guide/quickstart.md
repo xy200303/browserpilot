@@ -1,66 +1,106 @@
-# Getting started
+---
+title: Quickstart
+description: Go from a fresh BrowserPilot install to your first completed task over local MCP, CLI or the official SDKs.
+---
 
-BrowserPilot is a local browser for agents. You sign in once in an isolated environment; your agent then drives that same window over a local MCP endpoint, and you can take over whenever you want.
+# Quickstart
 
-This page takes you from a fresh install to a finished first task.
+BrowserPilot is a local desktop browser built for AI agents and scripts. You sign in once inside an isolated environment; your agent then drives that exact same window over local MCP (or via the [Python / TypeScript / Go SDK](/en/guide/sdk)), and you can take over at any moment.
 
-## 1. Install
+## 1. Install and Open
 
-Download from [Releases](https://github.com/xy200303/browserpilot/releases/latest). Builds are not code-signed yet.
+Download the package for your platform on the [Download page](/en/download). Builds are not code-signed yet:
 
-| Platform | Files |
-| -------- | ----- |
-| Windows x64 | `BrowserPilot.Setup.<version>.exe`, `BrowserPilot-<version>-win.zip` |
-| macOS (Apple Silicon) | `BrowserPilot-<version>-arm64.dmg`, `BrowserPilot-<version>-arm64-mac.zip` |
-| Linux x64 | `BrowserPilot-<version>.AppImage`, `browserpilot_<version>_amd64.deb` |
+- **Windows**: if SmartScreen warns about an unknown publisher, click **More info → Run anyway**.
+- **macOS**: if macOS reports the app is damaged, run `xattr -cr /Applications/BrowserPilot.app` once.
 
-> **Windows**: if SmartScreen reports an unknown publisher, choose More info → Run anyway.
-> **macOS**: if macOS says the app is damaged, run `xattr -cr /Applications/BrowserPilot.app`.
+First launch opens a window for the default environment (`env-default`). Closing a window never wipes your logins.
 
-On first launch you get a default environment: one window, one isolated login store.
+## 2. Verify Local MCP Is Enabled
 
-## 2. Check that MCP is running
+Open **Settings → General** and check:
 
-Open Settings → General. The MCP switch should be on; the port and address are shown next to it. The connection token is written to `mcp.json` in the app data directory (on Windows: `%APPDATA%\BrowserPilot\mcp.json`). It never leaves your machine.
-
-## 3. Hand the browser to your agent
-
-The shortest path: Settings → General → **Connect an agent** → **Copy prompt**. Paste it into Claude Code, Kimi Code, Codex, Cursor, WorkBuddy or CodeBuddy. The prompt contains the MCP address, the token, the skill URL and CLI usage, so the agent can register the server and install the skill itself.
-
-If you prefer doing it by hand, the essential parts are:
+- The **MCP** toggle is enabled
+- Host is `127.0.0.1` and default port is `39221`
+- The endpoint file has been written locally:
 
 ```text
-MCP server:      http://127.0.0.1:<port>/mcp   (Streamable HTTP)
-Authorization:   Bearer <token from mcp.json>
-Skill:           https://raw.githubusercontent.com/xy200303/browserpilot/main/skills/browserpilot/SKILL.md
+Windows: %APPDATA%\BrowserPilot\mcp.json
+macOS:   ~/Library/Application Support/BrowserPilot/mcp.json
+Linux:   ~/.config/BrowserPilot/mcp.json
 ```
 
-## 4. Run a first task
+`mcp.json` stores `url` (MCP Streamable HTTP), `api` (SDK / CLI JSON endpoint) and a random Bearer `token`. Keep this token local.
 
-Keep the BrowserPilot window open and ask your agent something concrete:
+## 3. Connect Your Coding Agent in One Prompt
+
+The fastest route: open **Settings → General → Connect an agent → Copy prompt**, or paste the prompt below into Claude Code, Cursor, Codex, Kimi Code, WorkBuddy or CodeBuddy:
 
 ```text
-Open https://example.com, tell me the heading, and take a screenshot.
+Install the BrowserPilot skill: read https://raw.githubusercontent.com/xy200303/browserpilot/main/skills/browserpilot/SKILL.md and install it into your user-level skills directory. Then read the local BrowserPilot mcp.json (Windows: %APPDATA%\BrowserPilot\mcp.json, macOS: ~/Library/Application Support/BrowserPilot/mcp.json, Linux: ~/.config/BrowserPilot/mcp.json) and register only the server named browserpilot in your configuration; leave other servers untouched.
 ```
 
-The agent calls `env_list` to confirm the connection, then `page_navigate`, `page_screenshot` and `page_script`. While it works an overlay covers the page; press **Take over** at any time and the agent stops receiving input until you hand it back.
+Manual Streamable HTTP configuration:
 
-## 5. What you should see
+```json
+{
+  "mcpServers": {
+    "browserpilot": {
+      "type": "http",
+      "url": "http://127.0.0.1:39221/mcp",
+      "headers": {
+        "Authorization": "Bearer <token from mcp.json>"
+      }
+    }
+  }
+}
+```
 
-- Tabs open inside the BrowserPilot window, not a second browser
-- The overlay says the agent is operating, with a take-over button
-- Screenshots come back with a coordinate grid, so click coordinates come from the image itself
+::: tip On-Demand Tool Mode Saves Context
+BrowserPilot ships **102 built-in tools**, but defaults to `search` mode: only 13 core tools are advertised upfront while the agent discovers any other tool and its schema on demand via `search_tools`. You can switch back to all tools anytime in **Settings → General → Tool list**.
+:::
 
-## Command line, if you need it
+## 4. Run Your First Task
+
+Keep BrowserPilot open and ask your agent:
+
+```text
+Open https://github.com/topics/browser-automation, wait for the repository cards, and list the top 5 repositories with their star counts.
+```
+
+Behind the scenes, your agent calls `tab_open`, `page_wait`, `page_script` and finally `page_unlock`:
+
+- While the agent operates, an overlay covers the page. Click **Take over** anytime to switch control to `shared` without aborting the task.
+- Screenshots returned to the agent carry a 100px APCA-adaptive coordinate grid so vision models can click viewport coordinates directly.
+
+## 5. Command Line CLI (Optional)
+
+A cross-platform `browserpilot` binary ships inside `resources/cli/` under the application directory. Add that folder to `PATH` (or invoke its full path):
 
 ```bash
-browserpilot tools                 # list every tool
-browserpilot search screenshot     # search by keyword
-browserpilot schema page_click     # show parameters
-browserpilot call page_navigate --json-file nav.json
+browserpilot tools                         # list all 102 tools
+browserpilot search screenshot             # search tools by keyword
+browserpilot schema workflow_run           # inspect JSON schema
+browserpilot call workflow_list            # invoke a tool with no args
 ```
 
-## Next
+Pass arguments (especially non-ASCII text) via a UTF-8 JSON file using `--json-file`. If BrowserPilot is closed, the CLI launches it automatically and waits until ready:
 
-- [Core concepts](/en/guide/concepts) — environments, tabs, runs and steps
-- [Downloads](/en/download) — packages, what to do about unsigned builds, where data lives
+```json
+{
+  "name": "GitHub digest",
+  "inputs": {
+    "topic": "browser-automation"
+  }
+}
+```
+
+```bash
+browserpilot call workflow_run --json-file task.json
+```
+
+## Next Steps
+
+- Automate in Python, TypeScript or Go: [Official SDK Guide](/en/guide/sdk)
+- Learn how environments, workflows and control states fit together: [Core Concepts](/en/guide/concepts)
+- Copy ready-made workflows and scripts: [Copyable Recipes](/en/guide/recipes)

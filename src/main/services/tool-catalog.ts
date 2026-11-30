@@ -16,7 +16,8 @@ import { latestSeq, waitEvents } from './events'
 import { closeHistory, queryHistory } from './history-store'
 import { rememberOrphan } from './env-path'
 import { applySessionNetwork, describeNetwork, forgetNetwork, writeNetwork, type NetworkPatch } from './network-config'
-import { screenStartWaiters, screenWaiters } from './screen-waiters'
+import { abortScreenRecording, screenStartWaiters, screenTimers, screenWaiters } from './screen-waiters'
+import { forgetEnvStateCache } from '../ipc/state'
 import { downloadCancel, downloadCopyLink, downloadForget, downloadOpen, downloadPause, downloadResume, downloadShow, downloadTargetDir, downloadsClear, listDownloads } from './DownloadService'
 import { clearPasswords } from './PasswordService'
 import { listPasswords, passwordStorageStatus } from './PasswordService'
@@ -35,6 +36,7 @@ import {
   closeOtherTabs,
   duplicateTab,
   enforceLiveTabLimits,
+  forgetPermissionReady,
   muteTab,
   restoreTab,
   openEnvironment,
@@ -647,7 +649,7 @@ tool('env_front', 'Raise and focus an environment window, optionally activating 
   runtime.win.moveTop()
   runtime.win.focus()
   setTimeout(() => {
-    if (!runtime.win.isDestroyed()) {
+    if (!runtime.win.isDestroyed() && !runtime.screenRecording) {
       runtime.win.setAlwaysOnTop(false)
       runtime.win.moveTop()
     }
@@ -708,6 +710,8 @@ tool('env_delete', 'Close the window and clear its logins. The default environme
   storage.clearHistory(id)
   closeHistory(id)
   forgetNetwork(id)
+  forgetEnvStateCache(id)
+  forgetPermissionReady(id)
   // 不碰 session：Chromium 的 clearStorageData() 在窗口刚关掉时会把主进程 CPU 转满，
   // 而且不返回——它只是清数据，而目录马上就要删，没必要付这个代价。
   // Windows 上目录通常此刻删不掉（文件还被攥着），记成孤儿，下次启动在开窗口之前删。
@@ -1113,10 +1117,6 @@ tool('page_click', 'Click an element. Prefer text (visible label, textMatch exac
     const target = await clickRef(tabRef, String(args.ref), viaOf(args.via))
     return { tabId: tabRef.id, ref: String(args.ref), role: target.role, name: target.name }
   }
-  if (typeof args.ref === 'string' && args.ref) {
-    const target = await hoverRef(tabRef, String(args.ref), viaOf(args.via))
-    return { tabId: tabRef.id, ref: String(args.ref), role: target.role, name: target.name }
-  }
   const offsetX = args.offsetX === undefined ? 0 : Number(args.offsetX)
   const offsetY = args.offsetY === undefined ? 0 : Number(args.offsetY)
   const needsHit = Boolean(args.role || args.name || args.within || args.index !== undefined || offsetX !== 0 || offsetY !== 0)
@@ -1233,7 +1233,7 @@ tool('page_type', 'Type text. Focus first, then type; non-Latin input uses Input
   if (frame) {
     const located = locatorFrom(args)
     if (!located) throw new Error(mt('main.tc.frameType'))
-    await typeLocatorInFrame(tabRef, frame, located, String(args.text))
+    await typeLocatorInFrame(tabRef, frame, located, String(args.text), viaOf(args.via))
     return { tabId: tabRef.id }
   }
   const point = pointArgs(args)
@@ -1463,7 +1463,7 @@ tool('download', 'Local download records and the download directory. action list
   if (!id) throw new Error(mt('main.tc.downloadId'))
   const item = listDownloads().find((entry) => entry.id === id)
   if (!item) throw new Error(mt('main.tc.noDownload', { id }))
-  if (action === 'open') downloadOpen(id)
+  if (action === 'open') downloadOpen(id, true)
   else if (action === 'show') downloadShow(id)
   else if (action === 'copy') downloadCopyLink(id)
   else if (action === 'pause') downloadPause(id)
@@ -1651,6 +1651,10 @@ tool('page_hover', 'Move the pointer over an element or point to trigger hover m
   via: z.enum(['inject', 'native', 'cdp', 'pointer']).optional()
 }), async (args) => {
   const tabRef = await pageTab(args)
+  if (typeof args.ref === 'string' && args.ref) {
+    const target = await hoverRef(tabRef, String(args.ref), viaOf(args.via))
+    return { tabId: tabRef.id, ref: String(args.ref), role: target.role, name: target.name }
+  }
   const frame = typeof args.frame === 'string' && args.frame ? String(args.frame) : ''
   const text = typeof args.text === 'string' && args.text.trim() ? String(args.text) : ''
   const textMatch = args.textMatch === 'exact' ? 'exact' as const : 'contains' as const
@@ -1733,8 +1737,8 @@ tool('page_screenshot', 'Look at the page: viewport, one element, or a region, w
       coordinateSpace: shot.coordinateSpace,
       full: shot.full,
       shotId: rememberShot(shot.shot),
-      bytes: statSync(shot.path).size,
-      image: imageOf(shot.path)
+      bytes: shot.bytes,
+      image: shot.image ?? imageOf(shot.path)
     }
   }
   const shot = await screenshot(tabRef, storage.dir('screenshots'), step, edgeOnly)
@@ -1746,8 +1750,8 @@ tool('page_screenshot', 'Look at the page: viewport, one element, or a region, w
     origin: shot.origin,
     coordinateSpace: shot.coordinateSpace,
     shotId: rememberShot(shot.shot),
-    bytes: statSync(shot.path).size,
-    image: imageOf(shot.path)
+    bytes: shot.bytes,
+    image: shot.image ?? imageOf(shot.path)
   }
 })
 
@@ -1829,6 +1833,8 @@ tool('screen', 'Window recording. action start records this headed window (it co
   const runtime = openEnvironment(envId, false)
   if (runtime.headless) throw new Error(mt('main.tc.recordHeadless'))
   if (runtime.screenRecording) throw new Error(mt('main.tc.recordBusy'))
+  // 防御上次异常残留的分段状态
+  abortScreenRecording(envId)
   // 录屏必须让页面持续绘制，窗口被遮挡时子视图可能不刷新；这是少数需要主动前置的场景
   if (runtime.win.isMinimized()) runtime.win.restore()
   runtime.win.setAlwaysOnTop(true, 'screen-saver')
@@ -1898,11 +1904,9 @@ tool('window_preview', 'Composite screenshot of the app shell, page, overlays an
     origin: shot.origin,
     coordinateSpace: shot.coordinateSpace,
     bytes: shot.bytes,
-    image: imageOf(shot.path)
+    image: shot.image ?? imageOf(shot.path)
   }
 })
-
-const screenTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
 async function stopScreen(envId: string): Promise<{ env: string; path: string; seconds: number; bytes: number }> {
   const runtime = windows.get(envId)
@@ -2185,21 +2189,34 @@ tool('workflow_batch', 'Run a workflow once per input row in one environment, on
   tabId: tab
 }), async (args) => {
   const app = findWorkflow(String(args.workflow))
-  const cap = storage.settings.batchConcurrency
-  const concurrency = Math.max(1, Math.min(cap, Number(args.concurrency ?? 1)))
-  const resolved = resolveTab({ tabId: args.tabId ? String(args.tabId) : undefined, env: args.env ? String(args.env) : undefined }, true)
   const rows = args.rows as Record<string, string>[]
+  if (!rows.length) return { results: [] }
+  // 同一环境窗口同一时刻只有一个活跃视图可收坐标交互，窗口内串行复用标签，跑完清理新建的工作标签
+  const cap = storage.settings.batchConcurrency
+  const requested = Math.max(1, Math.min(cap, Number(args.concurrency ?? 1)))
+  const concurrency = Math.min(requested, 1, rows.length)
+  const resolved = resolveTab({ tabId: args.tabId ? String(args.tabId) : undefined, env: args.env ? String(args.env) : undefined }, true)
   const results: Record<string, unknown>[] = []
   let cursor = 0
-  const worker = async (): Promise<void> => {
-    while (cursor < rows.length) {
-      const index = cursor
-      cursor += 1
-      const rowTab = index === 0 ? resolved.tab : addTab(resolved.win, resolved.tab.url || 'about:blank')
-      results[index] = await runWorkflow(rowTab, app, rows[index])
+  const worker = async (workerIndex: number): Promise<void> => {
+    const workerTab = workerIndex === 0 ? resolved.tab : addTab(resolved.win, resolved.tab.url || 'about:blank')
+    try {
+      while (cursor < rows.length) {
+        const index = cursor
+        cursor += 1
+        results[index] = await runWorkflow(workerTab, app, rows[index])
+      }
+    } finally {
+      if (workerIndex > 0) {
+        try {
+          closeTab(resolved.win, workerTab.id)
+        } catch {
+          /* 标签已关闭 */
+        }
+      }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(concurrency, rows.length) }, () => worker()))
+  await Promise.all(Array.from({ length: concurrency }, (_item, i) => worker(i)))
   return { results }
 })
 
@@ -2601,8 +2618,10 @@ tool('cookie_remove', 'Delete cookies: url plus name for one, domain for all of 
   }
   if (typeof args.domain === 'string' && args.domain) {
     const domain = args.domain.replace(/^\./, '').toLowerCase()
+    const filterName = typeof args.name === 'string' && args.name ? args.name : ''
     const all = await ses.cookies.get({})
     const matched = all.filter((cookie) => {
+      if (filterName && cookie.name !== filterName) return false
       const host = String(cookie.domain || '').replace(/^\./, '').toLowerCase()
       return host === domain || host.endsWith(`.${domain}`)
     })
@@ -2614,6 +2633,12 @@ tool('cookie_remove', 'Delete cookies: url plus name for one, domain for all of 
     await ses.cookies.remove(args.url, args.name)
     bridge.broadcast(envId)
     return { env: envId, removed: 1 }
+  }
+  if (typeof args.name === 'string' && args.name) {
+    const all = await ses.cookies.get({ name: args.name })
+    for (const cookie of all) await ses.cookies.remove(cookieAddress(cookie), cookie.name)
+    bridge.broadcast(envId)
+    return { env: envId, removed: all.length }
   }
   throw new Error(mt('main.tc.needUrlNameAll'))
 })
@@ -2662,6 +2687,13 @@ const longToolTimeouts: Array<[string, number]> = [
 ]
 for (const [name, ms] of longToolTimeouts) toolTimeouts.set(name, ms)
 
+export function toolTimeoutFor(name: string): number {
+  return toolTimeouts.get(name) ?? DEFAULT_TOOL_TIMEOUT
+}
+
+const MAX_RECORDED_CALLS = 500
+const MAX_RECORDING_AGE_MS = 30 * 60_000
+
 export async function callTool(name: string, raw: unknown): Promise<ToolResult> {
   const item = tools.find((toolItem) => toolItem.name === name)
   if (!item) return { ok: false, control: 'shared', error: mt('main.tc.noToolName', { name }) }
@@ -2700,7 +2732,10 @@ export async function callTool(name: string, raw: unknown): Promise<ToolResult> 
   try {
     const timeoutMs = toolTimeouts.get(name) ?? DEFAULT_TOOL_TIMEOUT
     const data = await withTimeout(item.run(args), timeoutMs, mt('main.tc.toolTimeout', { name, seconds: Math.round(timeoutMs / 1000) }))
-    if (recording && name !== 'workflow_record' && RECORDABLE.has(name)) recording.calls.push({ tool: name, args })
+    if (recording && Date.now() - recording.startedAt > MAX_RECORDING_AGE_MS) recording = null
+    if (recording && name !== 'workflow_record' && RECORDABLE.has(name) && recording.calls.length < MAX_RECORDED_CALLS) {
+      recording.calls.push({ tool: name, args })
+    }
     const tabId = typeof data.tabId === 'string' ? data.tabId : typeof args.tabId === 'string' ? args.tabId : undefined
     const envId = typeof args.env === 'string' ? args.env : undefined
     return finish({ tabId, env: envId }, data)

@@ -1,4 +1,4 @@
-import { writeFileSync } from 'fs'
+import { statSync, unlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type { TabRuntime } from '../../runtime'
 import { downloadMedia } from '../../page'
@@ -6,6 +6,15 @@ import { runFfmpeg } from '../../services/ffmpeg'
 import { wcOf } from '../common'
 import type { MediaPlan, MediaProgress, MediaSaved } from '../types'
 import { mt } from '../../i18n'
+
+function safeUnlink(file: string): void {
+  if (!file) return
+  try {
+    unlinkSync(file)
+  } catch {
+    /* 文件不存在或已清理 */
+  }
+}
 
 function mergeTracks(videoPath: string, audioPath: string, outPath: string): Promise<void> {
   const args = ['-y', '-i', videoPath]
@@ -18,18 +27,23 @@ async function downloadDashPair(tab: TabRuntime, video: string, audio: string, d
   const stamp = Date.now()
   const referer = tab.url || undefined
   const videoPath = join(dir, `video-${stamp}-v.m4s`)
-  await downloadMedia(tab, video, videoPath, referer, onProgress)
   let audioPath = ''
-  if (audio) {
-    audioPath = join(dir, `video-${stamp}-a.m4s`)
-    await downloadMedia(tab, audio, audioPath, referer, onProgress)
+  try {
+    await downloadMedia(tab, video, videoPath, referer, onProgress)
+    if (audio) {
+      audioPath = join(dir, `video-${stamp}-a.m4s`)
+      await downloadMedia(tab, audio, audioPath, referer, onProgress)
+    }
+  } catch (error) {
+    safeUnlink(videoPath)
+    safeUnlink(audioPath)
+    throw error
   }
   const outPath = savePath || join(dir, `video-${stamp}.mp4`)
   try {
     await mergeTracks(videoPath, audioPath, outPath)
-    const { unlinkSync, statSync } = await import('fs')
-    unlinkSync(videoPath)
-    if (audioPath) unlinkSync(audioPath)
+    safeUnlink(videoPath)
+    safeUnlink(audioPath)
     return { path: outPath, kind: 'video', bytes: statSync(outPath).size }
   } catch {
     throw new Error(mt('main.media.noFfmpegMerge', { video: videoPath, audio: audioPath ? `, ${audioPath}` : '' }))
@@ -42,23 +56,27 @@ async function concatMp4Segments(tab: TabRuntime, urls: string[], dir: string, s
   const referer = tab.url || undefined
   const segs: string[] = []
   let received = 0
-  for (let i = 0; i < urls.length; i += 1) {
-    const segPath = join(dir, `segs-${stamp}-${i}.mp4`)
-    await downloadMedia(tab, urls[i], segPath, referer, (n) => onProgress(received + n))
-    const { statSync } = await import('fs')
-    received += statSync(segPath).size
-    segs.push(segPath)
+  try {
+    for (let i = 0; i < urls.length; i += 1) {
+      const segPath = join(dir, `segs-${stamp}-${i}.mp4`)
+      await downloadMedia(tab, urls[i], segPath, referer, (n) => onProgress(received + n))
+      received += statSync(segPath).size
+      segs.push(segPath)
+    }
+  } catch (error) {
+    for (const s of segs) safeUnlink(s)
+    throw error
   }
   const outPath = savePath || join(dir, `video-${stamp}.mp4`)
   const listPath = join(dir, `segs-${stamp}.txt`)
   writeFileSync(listPath, segs.map((s) => `file '${s.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n'))
   try {
     await runFfmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', listPath, '-c', 'copy', outPath], 10 * 60_000)
-    const { statSync, unlinkSync } = await import('fs')
-    for (const s of segs) unlinkSync(s)
-    unlinkSync(listPath)
+    for (const s of segs) safeUnlink(s)
+    safeUnlink(listPath)
     return { path: outPath, kind: 'video', bytes: statSync(outPath).size }
   } catch {
+    safeUnlink(listPath)
     throw new Error(mt('main.media.segments', { count: segs.length, dir, stamp }))
   }
 }
@@ -68,12 +86,14 @@ async function saveManifest(tab: TabRuntime, manifest: string, dir: string, save
   const outPath = savePath || join(dir, `video-${stamp}.mp4`)
   const referer = tab.url || ''
   const args = ['-y']
+  if (/^https?:/i.test(manifest)) {
+    args.push('-protocol_whitelist', 'http,https,tcp,tls,crypto')
+  }
   const ua = wcOf(tab).getUserAgent()
   if (ua) args.push('-user_agent', ua)
   if (referer) args.push('-headers', `Referer: ${referer}\r\n`)
   args.push('-i', manifest, '-c', 'copy', outPath)
   await runFfmpeg(args, 10 * 60_000)
-  const { statSync } = await import('fs')
   return { path: outPath, kind: 'video', bytes: statSync(outPath).size }
 }
 

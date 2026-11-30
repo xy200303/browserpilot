@@ -1,7 +1,9 @@
-import { searchEngineOf, type SearchEngineId } from '../../../shared/types'
+import { useTranslation } from 'react-i18next'
+import type { SearchEngineId } from '../../../shared/types'
 
 export function SearchEngineIcon({ id }: { id: SearchEngineId }) {
-  const name = searchEngineOf(id).name
+  const { t } = useTranslation()
+  const name = t(`searchEngine.${id}`)
   return (
     <span className="grid size-4 shrink-0 place-items-center" title={name} aria-hidden="true">
       {id === 'bing' && (

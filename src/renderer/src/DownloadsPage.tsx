@@ -36,7 +36,7 @@ function Row({ item }: { item: DownloadItem }) {
         {(item.state === 'failed' || item.state === 'cancelled') && <XCircle size={16} className="shrink-0 text-red-500" />}
         <span className="min-w-0 flex-1 truncate font-medium">{item.name}</span>
         <span className="flex shrink-0 gap-1">
-          {item.state === 'progressing' && item.path === '' && (
+          {item.state === 'progressing' && Boolean(item.canPause) && (
             <TipButton label={i18n.t('downloads.action.pause')} variant="ghost" size="icon-sm" onClick={() => void window.browser.pauseDownload(item.id)}><Pause /></TipButton>
           )}
           {item.state === 'paused' && (
@@ -45,7 +45,7 @@ function Row({ item }: { item: DownloadItem }) {
           {active && (
             <TipButton label={i18n.t('downloads.action.cancel')} variant="ghost" size="icon-sm" onClick={() => void window.browser.cancelDownload(item.id)}><XCircle /></TipButton>
           )}
-          {(item.state === 'failed' || item.state === 'cancelled') && (
+          {(item.state === 'failed' || item.state === 'cancelled') && Boolean(item.canRetry) && (
             <TipButton label={i18n.t('downloads.action.retry')} variant="ghost" size="icon-sm" onClick={() => void window.browser.retryDownload(item.id)}><RotateCcw /></TipButton>
           )}
           {item.state === 'completed' && (

@@ -58,8 +58,8 @@ export class Environments extends Api {
   }
 
   /** 导出 cookie，用来在别的机器上复现登录态。 */
-  export(env: string, path?: string): Promise<Record<string, unknown>> {
-    return this.call('env_export', { env, path })
+  export(env: string): Promise<Record<string, unknown>> {
+    return this.call('env_export', { env })
   }
 
   import(path: string, env?: string): Promise<Record<string, unknown>> {
@@ -72,8 +72,12 @@ export class Tabs extends Api {
     return ((await this.call('tab_list')).tabs as Array<Record<string, unknown>>) ?? []
   }
 
-  open(options: { env?: string; url?: string; group?: string } = {}): Promise<Record<string, unknown>> {
-    return this.call('tab_open', { env: options.env, url: options.url, groupId: options.group })
+  async open(options: { env?: string; url?: string; group?: string } = {}): Promise<Record<string, unknown>> {
+    const opened = await this.call('tab_open', { env: options.env, url: options.url ?? 'about:blank' })
+    if (options.group && typeof opened.tabId === 'string') {
+      await this.call('tab_group', { tabId: opened.tabId, groupId: options.group })
+    }
+    return opened
   }
 
   close(tab: TabLike): Promise<Record<string, unknown>> {
@@ -110,12 +114,22 @@ export class Groups extends Api {
     return this.call('group_create', { env, name, color })
   }
 
-  update(env: string, id: string, patch: { name?: string; color?: string }): Promise<Record<string, unknown>> {
-    return this.call('group_update', { env, id, ...patch })
+  update(groupId: string, patch: { name?: string; color?: string }): Promise<Record<string, unknown>>
+  update(env: string, id: string, patch: { name?: string; color?: string }): Promise<Record<string, unknown>>
+  update(
+    first: string,
+    second: string | { name?: string; color?: string },
+    third?: { name?: string; color?: string }
+  ): Promise<Record<string, unknown>> {
+    const groupId = typeof second === 'string' ? second : first
+    const patch = (typeof second === 'string' ? third : second) ?? {}
+    return this.call('group_update', { groupId, ...patch })
   }
 
-  delete(env: string, id: string): Promise<Record<string, unknown>> {
-    return this.call('group_delete', { env, id })
+  delete(groupId: string): Promise<Record<string, unknown>>
+  delete(env: string, id: string): Promise<Record<string, unknown>>
+  delete(first: string, second?: string): Promise<Record<string, unknown>> {
+    return this.call('group_delete', { groupId: second ?? first })
   }
 
   /** group 传 undefined 表示移出分组。 */
@@ -143,12 +157,17 @@ export class Workflows extends Api {
     return this.call('workflow_run', { name, inputs })
   }
 
-  runBatch(name: string, rows: Array<Record<string, unknown>>, env?: string): Promise<Record<string, unknown>> {
-    return this.call('workflow_batch', { name, rows, env })
+  runBatch(
+    workflow: string,
+    rows: Array<Record<string, unknown>>,
+    options?: string | { env?: string; tabId?: string; concurrency?: number }
+  ): Promise<Record<string, unknown>> {
+    const extra = typeof options === 'string' ? { env: options } : (options ?? {})
+    return this.call('workflow_batch', { workflow, rows, ...extra })
   }
 
-  export(name: string, path?: string): Promise<Record<string, unknown>> {
-    return this.call('workflow_export', { name, path })
+  export(name: string): Promise<Record<string, unknown>> {
+    return this.call('workflow_export', { name })
   }
 
   import(path: string): Promise<Record<string, unknown>> {
@@ -167,9 +186,9 @@ export class Workflows extends Api {
     return this.call('workflow_update', { name, ...patch })
   }
 
-  /** action: start / stop / cancel。录制期间的工具调用会变成工作流节点。 */
-  record(action: 'start' | 'stop' | 'cancel', name?: string): Promise<Record<string, unknown>> {
-    return this.call('workflow_record', { action, name })
+  /** action: start / stop。录制期间的工具调用会变成工作流节点。 */
+  record(action: 'start' | 'stop', name?: string, description?: string): Promise<Record<string, unknown>> {
+    return this.call('workflow_record', { action, name, description })
   }
 }
 
@@ -190,8 +209,8 @@ export class Net extends Api {
     return this.call('net_get', { reqId })
   }
 
-  export(tab: TabLike, path?: string): Promise<Record<string, unknown>> {
-    return this.call('net_export', { tabId: tabId(tab), path })
+  export(tab: TabLike): Promise<Record<string, unknown>> {
+    return this.call('net_export', { tabId: tabId(tab) })
   }
 
   mock(tab: TabLike, rules: Array<Record<string, unknown>>): Promise<Record<string, unknown>> {

@@ -1,176 +1,176 @@
-<p align="center">
-  <img src="resources/icon.svg" width="80" height="80" alt="BrowserPilot Logo" />
-</p>
+<div align="center">
+  <img src="resources/icon.svg" width="76" height="76" alt="BrowserPilot Logo" />
+  <h1>BrowserPilot</h1>
+  <p><strong>你已经登录的浏览器，Agent 与自动化脚本接着用。</strong></p>
+  <p>
+    登录态留在独立的本机环境里。人在窗口里完成登录或核验，<br />
+    Agent、SDK 与工作流在同一扇窗口里继续执行——不重开无头浏览器，不搬运 Cookie，人随时一键接管。
+  </p>
 
-<h1 align="center">BrowserPilot</h1>
+  <p>
+    <a href="https://browser.xyun.dev/"><img src="https://img.shields.io/badge/Website-browser.xyun.dev-2563eb?style=flat-square" alt="Website" /></a>
+    <a href="https://github.com/xy200303/browserpilot/releases/latest"><img src="https://img.shields.io/github/v/release/xy200303/browserpilot?style=flat-square&color=0f172a" alt="Release" /></a>
+    <a href="https://browser.xyun.dev/guide/quickstart.html"><img src="https://img.shields.io/badge/MCP-102_Tools-2563eb?style=flat-square" alt="102 MCP Tools" /></a>
+    <a href="https://browser.xyun.dev/guide/sdk.html"><img src="https://img.shields.io/badge/SDK-Python_%7C_TS_%7C_Go-0f172a?style=flat-square" alt="Python | TS | Go SDK" /></a>
+    <img src="https://img.shields.io/badge/Platform-Win_%7C_macOS_%7C_Linux-475569?style=flat-square" alt="Windows | macOS | Linux" />
+  </p>
 
-<p align="center">
-  <strong>你已经登录的浏览器，Agent 接着用。</strong>
-</p>
+  <p>
+    <a href="https://browser.xyun.dev/">官网</a> ·
+    <a href="https://browser.xyun.dev/guide/quickstart.html">快速上手</a> ·
+    <a href="https://browser.xyun.dev/guide/sdk.html">SDK 文档</a> ·
+    <a href="https://github.com/xy200303/browserpilot/releases/latest">安装包下载</a> ·
+    <a href="https://github.com/xy200303/browserpilot-market">工作流市场</a> ·
+    <a href="skills/browserpilot/SKILL.md">SKILL.md</a>
+  </p>
 
-<p align="center">
-  登录留在本机的一套环境里。人打开窗口，<br>
-  Agent 在同一扇窗口里继续操作标签：不用重开浏览器，不用重新登录。
-</p>
-
-<p align="center">
-  <a href="https://browser.xyun.dev/">🌐 官网</a> •
-  <a href="https://browser.xyun.dev/guide/quickstart.html">📖 文档</a> •
-  <a href="https://github.com/xy200303/browserpilot/releases/latest">📦 下载</a> •
-  <a href="https://github.com/xy200303/browserpilot-market">🛒 工作流市场</a> •
-  <a href="skills/browserpilot/SKILL.md">🤖 Agent 接入</a>
-</p>
-
-<p align="center">
-  <a href="https://browser.xyun.dev/"><img src="https://img.shields.io/badge/website-browser.xyun.dev-1d4ed8?style=for-the-badge" alt="Website" /></a>
-  <a href="https://github.com/xy200303/browserpilot/releases/latest"><img src="https://img.shields.io/github/v/release/xy200303/browserpilot?style=for-the-badge" alt="Release" /></a>
-  <img src="https://img.shields.io/badge/Electron-45-47848F?style=for-the-badge&logo=electron&logoColor=white" alt="Electron 45" />
-  <img src="https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=black" alt="React 19" />
-  <img src="https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript 5" />
-</p>
-
-<p align="center">
-  <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a>
-</p>
+  <p>
+    <a href="README.md">English</a> · <strong>简体中文</strong>
+  </p>
+</div>
 
 ---
 
-## ▶️ 看它跑一遍
+## 13 秒真实运行演示
 
-[![在问卷星的在线考试里自动答题，5 题全对拿到 100 分](website/public/demos/run-poster.jpg)](https://browser.xyun.dev/#demo)
+[![在问卷星在线考试里自动读题、作答并拿到 100 分](website/public/demos/run-poster.jpg)](https://browser.xyun.dev/#demo)
 
-一个真实任务：打开问卷星的「生活常识在线考试」，Agent 逐题读题、选择答案、交卷，5 题全对拿到 100 分。13 秒实录，无声循环；[官网首页](https://browser.xyun.dev/#demo)可以直接播放，仓库里是 [run.mp4](website/public/demos/run.mp4)。
-
-## ✨ 特性
-
-|     | 功能 | 说明 |
-| --- | ---- | ---- |
-| 🪟 | **同窗口人机协作** | 人在窗口里登录、过验证；Agent 接着操作同一扇窗口。操作中遮罩提示，人可随时点「接管」 |
-| 🕘 | **浏览体验** | 历史记录与书签按环境隔离；地址栏全选与历史/书签补全；启动恢复上次标签；错误页、进度条；标签搜索与休眠 |
-| 🔑 | **密码管理** | 登录提交时自动保存账号密码，同一环境下次打开同站自动填入；内容用系统密钥加密后存在本机，设置里可查看或删除。Linux 没有可用密钥环时（Ubuntu 服务器常见）退回本机编码，并在设置里标出「未加密」 |
-| 🗂️ | **数据管理** | 书签、历史、会话、Cookie 都有对应的 Agent 工具：列表、增删、按域名清理，不用点界面 |
-| 🛡️ | **隐私与权限** | 按环境清除历史、Cookie、缓存；摄像头、麦克风、通知、位置等站点权限请求与记住选择 |
-| 🔐 | **多套隔离环境** | 一个进程多套环境，每套环境一扇窗口、一套独立登录态，关窗不清登录 |
-| 🔄 | **工作流引擎** | 节点图编排（点击/填写/循环/脚本/验证码），一次跑完不逐次请示；内置市场一键安装 |
-| 🎬 | **流媒体保存** | B站/抖音/YouTube 抓 DASH 双轨合并 mp4；央视/AcFun 拉 m3u8；搜狐分段合并；腾讯 Worker 拉流用 CDP 嗅探兜底 |
-| 🧩 | **验证码识别** | 极验滑块全自动（cv / ddddocr / onnx 三引擎降级），其余类型截图交给视觉模型识别，种类不限 |
-| 🖱️ | **拟人交互** | 拖拽轨迹自带加减速、抖动和微过冲；穿透 Shadow DOM 与 iframe 定位；跨域 iframe 执行脚本 |
-| 📥 | **下载管理器** | 接管网页所有下载：进度、断点续传、复制链接，Agent 存的媒体也进列表；Agent 用 `download` 查落盘路径（`action: list`，可等下载完成）、暂停/继续/取消/重试/打开/移除、改保存目录 |
-| 🎨 | **画布绘制** | 路径点、贝塞尔曲线（SVG path）、海龟命令绘图，画板/签名/Canva 都能画 |
-| 📹 | **截图与录屏** | 网页视口截图直接回给 Agent；主界面、网页、遮罩和弹层合成整窗预览；窗口录屏成 mp4；页面视频 captureStream 录制，抓不到轨的流媒体也能存 |
-| 🧭 | **诊断** | 控制台与 JS 错误、页面内查找、加载等待；alert / confirm 按策略自动处理，不再把标签卡住；截图默认带坐标网格（`grid`，可关）：网页截图用页面视口坐标，应用截图用内容区坐标，局部截图带起点角标，颜色按背景自动选 |
-| 🪟 | **生命周期** | 关窗保留登录、运行时切有头/无头、恢复刚关的标签、复制 / 静音 / 关闭其他标签 |
-| 🧰 | **工具按需加载** | MCP 默认只暴露核心工具，其余用 `search_tools` 按关键词检索（名称/描述/分组、分页、带参数 schema），设置里可切回全量 |
-| 🕵️ | **网络抓包** | 标签级 HTTP 记录与导出 HAR，请求头 Cookie 只留本机 |
-| 🖱️ | **智能右键菜单** | 按元素类型出菜单：链接开新标签、图像另存、视频音频另存，保存弹系统对话框 |
+> 打开一份在线试卷，Agent 在真实桌面窗口里逐题读题、勾选答案、提交交卷，5 题全对拿到 100 分（13 秒实录，可在 [官网首页](https://browser.xyun.dev/#demo) 播放，原片见 [run.mp4](website/public/demos/run.mp4)）。
 
 ---
 
-## 💡 技术亮点
+## 为什么做 BrowserPilot？
 
-### 人机共驾的控制权模型
+手写 Playwright 脚本难维护登录态、遇到短信或滑块很难平滑交给人；普通浏览器扩展类 MCP 多账号容易串 Cookie，且每次重复跑都要消耗大量模型 Token。BrowserPilot 把四件事合进同一个桌面浏览器进程：
 
-同一个标签有三种状态：人操作、Agent 操作、共享。Agent 上手时页面盖「正在操作」遮罩，人点「接管」即刻交还；做完了 Agent 再锁定回来。登录态始终在环境自己的 session 分区里，两边看到的是同一个页面、同一份 Cookie。
-
-### 全平台流媒体提取管线
-
-`page_save_media` 一条命令背后是一条分层管线：站点 provider（B站 `__playinfo__`、YouTube `ytInitialPlayerResponse`，`media/video/` 下一个平台一个文件）→ 性能条目嗅探（DASH 双轨 / 渐进 mp4 / m3u8）→ CDP 网络嗅探（抓 Web Worker 拉流）→ 必要时重载页面从头抓清单。ffmpeg 自动下载到用户目录，合并、转封装都在本机完成。
-
-### 验证码的三层引擎
-
-滑块验证码按 cv（内置视觉算法，零依赖）→ ddddocr（开源 OCR/识别库）→ onnx（自托管模型）顺序降级；识别完用拟人轨迹拖过去，失败自动换图重试。搞不定的类型（图标点选、五子棋……）截出面板图和坐标映射，交给会看图的 Agent 自己点。
+1. **同窗口人机共驾（`agent` ⇄ `handoff` ⇄ `shared`）**
+   Agent 操作时页面自动覆盖防误触遮罩，人点「**接管**」立即拿回控制权且不断连；遇到扫码、短信或支付核验，调 `page_handoff` 自动收起遮罩并提示真人介入，完成后自动续跑。
+2. **多套隔离环境 + 单环境独立代理**
+   每套环境对应独立的 Chromium 持久分区与独立窗口，关窗不掉登录。支持通过 `network_set` 按环境实时下发 HTTP/SOCKS 代理、PAC、User-Agent、语言、时区与 WebRTC 策略，多账号天然隔离。
+3. **四种驱动入口连同一扇窗口**
+   同时提供本机 Streamable HTTP **MCP**（默认只暴露 13 个核心工具，其余 89 个通过 `search_tools` 按需检索，不撑爆上下文）、类 Playwright 的 **Python / TypeScript / Go SDK** 以及跨平台 **CLI**。
+4. **探索一次，录制成 22 节点工作流**
+   第一次让大模型逐步探路，跑通后用 `workflow_record` 录成可视化 JSON 节点图；后续由 `workflow_run` / `workflow_batch` 在主进程直接回放，**日常重复执行零大模型 Token 消耗**。
 
 ---
 
-## 🚀 快速开始
+## 60 秒快速开始
 
-### 1. 下载安装
+### 1. 安装桌面端
 
-前往 [Releases](https://github.com/xy200303/browserpilot/releases/latest) 下载（未做代码签名）：
+前往 [GitHub Releases](https://github.com/xy200303/browserpilot/releases/latest) 下载对应系统安装包并打开（MCP 默认监听 `127.0.0.1:39221`）：
 
-| 平台 | 文件 |
-| ---- | ---- |
-| Windows x64 | `BrowserPilot.Setup.<版本号>.exe`、`BrowserPilot-<版本号>-win.zip` |
-| macOS（Apple Silicon） | `BrowserPilot-<版本号>-arm64.dmg`、`BrowserPilot-<版本号>-arm64-mac.zip` |
-| Linux x64 | `BrowserPilot-<版本号>.AppImage`、`browserpilot_<版本号>_amd64.deb` |
+| 平台 | 发布产物 | 首次启动提示（暂未商业代码签名） |
+| --- | --- | --- |
+| **Windows x64** | `BrowserPilot.Setup.<版本>.exe` / `win.zip` | SmartScreen 弹窗点「更多信息 → 仍要运行」 |
+| **macOS (Apple Silicon)** | `BrowserPilot-<版本>-arm64.dmg` / `arm64-mac.zip` | 拖入应用程序后执行 `xattr -cr /Applications/BrowserPilot.app` |
+| **Linux x64** | `BrowserPilot-<版本>.AppImage` / `amd64.deb` | `chmod +x` 直接运行（需图形桌面或 `Xvfb`） |
 
-> ⚠️ **Windows**：SmartScreen 提示“未知发布者”时，点「更多信息」→「仍要运行」。
-> ⚠️ **macOS**：提示“应用已损坏”时执行 `xattr -cr /Applications/BrowserPilot.app`。
+### 2. 选择你的接入方式
 
-### 2. 交给 Agent
+#### 方式 A：一句话交给 AI Agent（MCP + Skill）
 
-打开 BrowserPilot，在设置的「通用」里确认 MCP 开着。然后把下面这段话发给 Claude Code、Kimi Code、Codex、Cursor、WorkBuddy 或 CodeBuddy：
+把下面这段话发给 Claude Code、Cursor、Codex、Kimi Code、WorkBuddy 或 CodeBuddy（也可在应用内点 **设置 → 通用 → 复制提示词**）：
 
 ```text
-请安装 BrowserPilot 配套 skill：读取 https://raw.githubusercontent.com/xy200303/browserpilot/main/skills/browserpilot/SKILL.md 并安装到你的用户级 skills 目录，再读取本机 BrowserPilot 的 mcp.json（Windows 是 %APPDATA%\BrowserPilot\mcp.json），只把名为 browserpilot 的 MCP 注册到你自己的配置里，其它服务器不要动；完成后用这个 skill 操作 BrowserPilot。
+请安装 BrowserPilot 配套 skill：读取 https://raw.githubusercontent.com/xy200303/browserpilot/main/skills/browserpilot/SKILL.md 并安装到你的用户级 skills 目录，再读取本机 BrowserPilot 的 mcp.json（Windows 是 %APPDATA%\BrowserPilot\mcp.json，macOS 是 ~/Library/Application Support/BrowserPilot/mcp.json，Linux 是 ~/.config/BrowserPilot/mcp.json），只把名为 browserpilot 的 MCP 注册到你自己的配置里，其它服务器不要动；完成后用这个 skill 操作 BrowserPilot。
 ```
 
-连接口令写在本机 `mcp.json`，不进入代码仓库，也不要贴到对话里。
-也可以直接点 设置 > 通用 > 接入 Agent 的「复制提示词」：这段提示词里有 MCP 地址和口令、skill 安装地址、命令行用法，Agent 拿到就能自己装 skill、注册 MCP。
+#### 方式 B：用 Python / TypeScript / Go 编写脚本（官方 SDK）
 
-### 3. 命令行（可选）
-
-MCP 不可用时用 CLI。Windows 安装后可直接运行 `browserpilot`（窗口没开会先启动）：
+SDK 默认通过本机内核级本地 Socket（macOS / Linux 为 `browserpilot.sock`，Windows 为命名管道）快速直连，**不依赖 `mcp.json` 或端口**；若需控制远程服务器上的实例，传入 `api` 与 `token`（或设置环境变量 `BROWSERPILOT_API` + `BROWSERPILOT_TOKEN`）即可切换（完整文档见 [sdk/README.md](sdk/README.md)）：
 
 ```bash
-browserpilot tools                 # 列出全部工具
-browserpilot search 截图             # 按关键词搜索工具（名称/描述/分组）
-browserpilot search page --page 2 --page-size 5   # 分页；加 --json 输出原始结果
-browserpilot schema page_click     # 查看参数
-browserpilot call page_navigate --json-file nav.json   # 中文参数写进 JSON 文件
+pip install browserpilot                                  # Python
+npm install browserpilot-sdk                              # TypeScript / Node.js
+go get github.com/xy200303/browserpilot/sdk/go@latest     # Go
+```
+
+```python
+from browserpilot import launch
+
+with launch() as bp:
+    page = bp.new_page(env="env-default")
+    page.goto("https://github.com/topics/browser-automation")
+    page.locator("article").wait_for(timeout=15)
+    print("匹配卡片数:", page.count("article"))
+    shot = page.screenshot()  # 默认带 100px APCA 自适应坐标网格
+    page.unlock()
+```
+
+```ts
+import { launch } from 'browserpilot-sdk'
+
+const bp = await launch()
+const page = await bp.newPage({ env: 'env-default' })
+await page.goto('https://example.com')
+await page.getByRole('link').click()
+await page.unlock()
+await bp.close()
+```
+
+#### 方式 C：跨平台命令行（CLI）
+
+CLI 二进制位于安装目录的 `resources/cli/browserpilot`（Windows 为 `browserpilot.exe`）。本机默认直接走本地 Socket（免 `mcp.json`，窗口未开会自动拉起）；加 `--api <地址> --token <令牌>` 可调用远端实例：
+
+```bash
+browserpilot tools                                      # 列出全部 102 个工具
+browserpilot search 验证码                               # 按关键词检索工具与参数定义
+browserpilot schema workflow_run                        # 查看 JSON Schema
+browserpilot call workflow_run --json-file task.json    # 中文参数写进 UTF-8 JSON 文件执行
 ```
 
 ---
 
-## 🛒 工作流市场
+## 核心能力一览
 
-地址栏右侧「工作流」打开市场：搜索、安装、填参数自己跑，或「交给 Agent」由它调用 `workflow_run`。线上目录是独立仓库 [xy200303/browserpilot-market](https://github.com/xy200303/browserpilot-market)，每次打开都从 GitHub 拉最新。
-
-市场现有：BOSS 直聘自动投递（循环筛薪资、自动过验证码）、B站视频按 BV 号下载、股吧采集导出 CSV、极验滑块等。把自己的工作流放进市场：JSON 提交到该仓库并在 `index.json` 登记，应用只下载不回传。
+| 模块 | 关键设计 |
+| --- | --- |
+| **精准定位与拟人交互** | 支持 `text`、`role` + `name`、`label`、CSS、XPath 与快照编号 `ref`；要求唯一匹配防误点；支持穿透开放 Shadow DOM 与跨域 iframe（OOPIF）；拖拽与画板绘制带加减速、微抖动与像素落笔校验。 |
+| **视觉网格与双层预览** | `page_screenshot` 默认叠加按背景自动配色的 APCA 100px 坐标网格，传回 `shotId` 即可直接按图上读数点击，免算 DPR；`window_preview` 合成标签栏、遮罩与弹层整窗画面；支持整窗录屏转 MP4。 |
+| **验证码三层引擎** | 极验 v4 滑块内置 `cv`（零依赖视觉算法）→ `ddddocr` → `onnx` 三级自动降级与换图重试；英数验证码支持 OCR；点选/棋牌类由 `captcha_panel` 导出坐标映射图交给视觉模型或交接真人。 |
+| **全平台流媒体保存** | `page_save_media` 分层提取站点直链、B 站 / 抖音 / YouTube DASH 双轨自动合并 MP4、m3u8 转封装（首次自动拉取 `ffmpeg`），加密流支持 `page_record_video` 实时兜底录制。 |
+| **网络抓包、改包与事件流** | 标签级 HTTP 抓包与 HAR 导出、`net_mock` 规则拦截改包、基于递增序号 `seq` 的零遗漏长轮询事件流（`events_wait`），所有抓包正文与 Cookie 仅留本机。 |
+| **数据与隐私管理** | 历史记录（每环境独立 SQLite）、书签、会话恢复、Cookie 增删导出、系统密钥环加密的密码自动填充，均支持界面与工具双向管理。 |
 
 ---
 
-## 🛠️ 本地开发
+## 工作流市场
+
+点击地址栏右侧「**工作流**」即可浏览与一键安装线上目录 [xy200303/browserpilot-market](https://github.com/xy200303/browserpilot-market) 中的现成工作流（如招聘筛选、B 站视频按 BV 号保存、极验滑块、资讯榜单采集导出 CSV 等）。工作流本身是可读的纯 JSON，应用只单向拉取目录，不上传任何本机数据。
+
+---
+
+## 本地开发与项目结构
 
 ```bash
 npm install
-npm run dev          # 开发模式
-npm run typecheck    # 类型检查
-npm run build        # 构建
-npm run dist:win     # 打包当前平台（dist:mac / dist:linux 同理）
-npm run deploy:win   # 免安装器：覆盖安装目录并重启
+npm run dev            # 启动 Electron 开发热更新
+npm run typecheck      # Node 主进程 + Web 渲染层类型检查
+npm run i18n:check     # 中英国际化词条完整性检查
+npm run tools:check    # 102 个工具检索别名校验
+npm run cli:build      # 编译 Go CLI
+npm run build          # 构建生产产物
+npm run dist:win       # 打包安装器（macOS 用 dist:mac，Linux 用 dist:linux）
 ```
 
-推送到 `main` 会跑类型检查和构建；打上与 `package.json` 版本一致的 tag（如 `v0.19.0`）后，CI 在 Windows / macOS / Linux 三端打包并发布 Release。
+官网与文档位于 `website/`（VitePress），执行 `cd website && npm install && npm run dev` 本地预览。
 
-官网在 `website/`，本地预览：
-
-```bash
-cd website
-npm install
-npm run dev
-```
-
-官网发布由 `.github/workflows/pages.yml` 负责，推送 `website/**` 后自动构建到 GitHub Pages，线上地址是 [browser.xyun.dev](https://browser.xyun.dev/)。
-
-## 📁 项目结构
-
-```
-├── src/main/          # 主进程：窗口/标签/环境、页面操作、抓包
-│   ├── media/         # 媒体保存：video/ image/ audio/ canvas/ 按类型分目录
-│   │   └── video/     #   平台 provider 一个文件（bilibili.ts、youtube.ts…）
-│   ├── services/      # MCP、工作流引擎、下载、抓包、ffmpeg
-│   └── captcha.ts     # 验证码检测器注册表
-├── src/preload/       # 页面右键信号、性能缓冲扩容
-├── src/renderer/      # React 界面（标签栏、设置、下载、工作流编辑器）
-├── cli/               # Go 版命令行（与 MCP 同一套工具）
-├── skills/            # Agent 使用说明（SKILL.md）
-├── website/           # 官网与文档（VitePress，browser.xyun.dev）
-└── .github/           # CI 三平台打包 + Pages 官网发布
+```text
+├── src/main/          # Electron 主进程：多环境窗口、页面定位、CDP、流媒体管线、验证码引擎
+│   ├── media/         #   video / image / audio / canvas 流媒体提取与合并
+│   └── services/      #   MCP 服务、工作流引擎、102 工具目录、单环境网络配置、SQLite 历史库
+├── src/preload/       # 隔离桥接与页面上下文信号
+├── src/renderer/      # React 19 + Tailwind v4 界面（按图层懒加载：主界面、弹层、侧栏、市场、设置）
+├── cli/               # 跨平台 Go 命令行（与 MCP 共用工具契约）
+├── sdk/               # 官方 Python / TypeScript / Go SDK 与工具 Schema 快照
+├── skills/            # Agent 技能说明（SKILL.md）
+└── website/           # 官网与双语文档（https://browser.xyun.dev）
 ```
 
 ---
 
-## 💬 反馈
+## 反馈与说明
 
-问题与建议欢迎提 [Issue](https://github.com/xy200303/browserpilot/issues)。
+- 源码公开可读；仓库当前未附开源再分发 `LICENSE`，商业再分发前请先联系作者确认授权。
+- 问题反馈与功能建议欢迎提交 [GitHub Issues](https://github.com/xy200303/browserpilot/issues)。

@@ -77,8 +77,23 @@ function normalize(raw: unknown): NetworkConfig {
   return base
 }
 
+const configCache = new Map<string, NetworkConfig>()
+
+function cloneNetwork(cfg: NetworkConfig): NetworkConfig {
+  return {
+    ...cfg,
+    proxy: { ...cfg.proxy },
+    fingerprint: { ...cfg.fingerprint }
+  }
+}
+
 export function readNetwork(envId: string): NetworkConfig {
-  return normalize(readJsonOr<unknown>(file(envId), null))
+  let cached = configCache.get(envId)
+  if (!cached) {
+    cached = normalize(readJsonOr<unknown>(file(envId), null))
+    configCache.set(envId, cached)
+  }
+  return cloneNetwork(cached)
 }
 
 export type NetworkPatch = {
@@ -134,6 +149,7 @@ export function writeNetwork(envId: string, patch: NetworkPatch): NetworkConfig 
     next.webrtcPolicy = patch.webrtcPolicy as NetworkConfig['webrtcPolicy']
   }
   writeJsonAtomic(file(envId), next)
+  configCache.set(envId, cloneNetwork(next))
   return next
 }
 
@@ -198,6 +214,7 @@ export function webrtcPolicyFor(envId: string): NetworkConfig['webrtcPolicy'] {
 
 /** 环境被删掉时清掉缓存，避免 envId 复用拿到旧值。 */
 export function forgetNetwork(envId: string): void {
+  configCache.delete(envId)
   applied.delete(envId)
   lastError.delete(envId)
   pending.delete(envId)

@@ -220,6 +220,9 @@ type Page struct {
 	// 当前有几路订阅要抓包；0 时才真的 net_stop。
 	captureMu    sync.Mutex
 	captureUsers int
+	subMu        sync.Mutex
+	subs         map[int]context.CancelFunc
+	nextSubID    int
 }
 
 // NewPage 直接构造一个页面。常规路径是从 BrowserPilot.NewPage 或 Environment.NewPage 拿。
@@ -411,6 +414,12 @@ func (p *Page) Fill(ctx context.Context, target Target, value string) error {
 	}
 	if err := p.pressSelectAll(ctx); err != nil {
 		return p.hinted(ctx, "page_type", spec, err)
+	}
+	if value == "" {
+		if err := p.Press(ctx, "Backspace"); err != nil {
+			return p.hinted(ctx, "page_type", spec, err)
+		}
+		return nil
 	}
 	args["text"] = value
 	args["entry"] = "paste"
@@ -852,13 +861,28 @@ func (p *Page) On(ctx context.Context, event PageEventName, handler func(EventRe
 	}
 	capture := event == EventResponse || event == EventRequest
 	runCtx, cancel := context.WithCancel(ctx)
+	var subID int
+	p.subMu.Lock()
+	if p.subs == nil {
+		p.subs = map[int]context.CancelFunc{}
+	}
+	p.nextSubID++
+	subID = p.nextSubID
+	p.subs[subID] = cancel
+	p.subMu.Unlock()
 	// 先把抓包挂上再返回，调用方紧接着导航不会漏掉首批请求
+	acquired := false
 	if capture {
-		_ = p.acquireCapture(runCtx)
+		if err := p.acquireCapture(runCtx); err == nil {
+			acquired = true
+		}
 	}
 	go func() {
 		defer func() {
-			if !capture {
+			p.subMu.Lock()
+			delete(p.subs, subID)
+			p.subMu.Unlock()
+			if !acquired {
 				return
 			}
 			releaseCtx, releaseCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -890,8 +914,11 @@ func (p *Page) WaitForResponse(ctx context.Context, match any, timeout time.Dura
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	_ = p.acquireCapture(waitCtx)
+	acquired := p.acquireCapture(waitCtx) == nil
 	defer func() {
+		if !acquired {
+			return
+		}
 		releaseCtx, releaseCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		p.releaseCapture(releaseCtx)
 		releaseCancel()
@@ -966,14 +993,15 @@ func (p *Page) streamEvents(ctx context.Context, types []string, emit func(Event
 func (p *Page) acquireCapture(ctx context.Context) error {
 	p.captureMu.Lock()
 	defer p.captureMu.Unlock()
-	p.captureUsers++
-	if p.captureUsers > 1 {
+	if p.captureUsers > 0 {
+		p.captureUsers++
 		return nil
 	}
-	// 在锁里握手：并发订阅共用一次 net_start，后来的不会抢跑
+	// 在锁里握手：并发订阅共用一次 net_start，失败时不能递增计数把后续订阅骗过去
 	if _, err := p.Call(ctx, "net_start", map[string]any{}); err != nil {
 		return err
 	}
+	p.captureUsers = 1
 	return nil
 }
 
@@ -1072,6 +1100,16 @@ func (p *Page) BringToFront(ctx context.Context) error {
 
 // Close 关掉这个标签。
 func (p *Page) Close(ctx context.Context) error {
+	p.subMu.Lock()
+	cancels := make([]context.CancelFunc, 0, len(p.subs))
+	for _, fn := range p.subs {
+		cancels = append(cancels, fn)
+	}
+	p.subs = nil
+	p.subMu.Unlock()
+	for _, fn := range cancels {
+		fn()
+	}
 	_, err := p.call(ctx, "tab_close", map[string]any{"tabId": p.id}, 0)
 	return err
 }

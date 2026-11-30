@@ -104,18 +104,20 @@ class Frame:
         return Locator(self.page, LocatorSpec(xpath=xpath, frame=self.match))
 
     def get_by_text(self, text: str, exact: Optional[bool] = None) -> Locator:
+        match = 'exact' if exact is True else ('contains' if exact is False else None)
         return Locator(
             self.page,
-            LocatorSpec(text=text, text_match='exact' if exact else None, frame=self.match),
+            LocatorSpec(text=text, text_match=match, frame=self.match),
         )
 
     def get_by_role(self, role: str, name: Optional[str] = None, exact: Optional[bool] = None) -> Locator:
+        match = 'exact' if exact is True else ('contains' if exact is False else None)
         return Locator(
             self.page,
             LocatorSpec(
                 role=role,
                 name=name,
-                name_match='exact' if exact else None,
+                name_match=match,
                 frame=self.match,
             ),
         )

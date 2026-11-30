@@ -215,12 +215,16 @@ async function extractZip(archive: string, target: string): Promise<void> {
   }
   if (process.platform === 'win32') {
     try {
-      await run('powershell', [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        `Expand-Archive -LiteralPath '${archive}' -DestinationPath '${target}' -Force`
-      ])
+      await run(
+        'powershell',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          'Expand-Archive -LiteralPath $env:BP_ARCHIVE -DestinationPath $env:BP_TARGET -Force'
+        ],
+        { env: { ...process.env, BP_ARCHIVE: archive, BP_TARGET: target }, windowsHide: true }
+      )
       return
     } catch {
       /* 换下一个 */

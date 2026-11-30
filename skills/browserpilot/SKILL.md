@@ -21,7 +21,7 @@ BrowserPilot 是给 Agent 用的本机浏览器。一个进程里可以开多套
 
 ## 命令行
 
-MCP 不可用时，在 Windows 上运行 `browserpilot`。它读取上面的 `mcp.json`。窗口没开时，这条命令会先启动 BrowserPilot。
+MCP 不可用时，直接运行 `browserpilot`（支持 Windows / macOS / Linux）。默认通过本机内核级本地 Socket（macOS / Linux 为 `browserpilot.sock`，Windows 为命名管道）快速直连，**不依赖 `mcp.json` 或设置里的 MCP 端口开关**；窗口没开时会自动拉起 BrowserPilot。若需调用远程服务器上的实例，传 `--api <https://host/api> --token <令牌>`（或设置环境变量 `BROWSERPILOT_API` 与 `BROWSERPILOT_TOKEN`）。
 
 ```text
 browserpilot tools
@@ -30,7 +30,7 @@ browserpilot call workflow_list
 browserpilot call workflow_run --json-file args.json
 ```
 
-中文参数写进 UTF-8 的 JSON 文件，用 `--json-file`。不要在命令行里手写带中文的 `--json`。
+中文参数写进 UTF-8 的 JSON 文件，用 `--json-file`（例如 `workflow_run` 的文件结构为 `{"name": "工作流名称", "inputs": {"关键词": "..."}}`）。不要在命令行里手写带中文的 `--json`。
 
 ## 找工具
 
@@ -82,7 +82,7 @@ browserpilot call workflow_run --json-file args.json
 
 定位器默认只查顶层文档。加 `pierce: true` 可穿透 Shadow DOM、同源 iframe，顶层查不到时还会自动查跨域 iframe（OOPIF）；穿透查到的目标会先滚进视口再点。`page_script` 的 `frame` 参数（填框架 URL 的一段，如 graph.qq.com）可以在跨域 iframe 里跑脚本；脚本报错时会直接带上页面控制台最近的错误，不用再单独调 `page_console`。`page_cdp_batch` 可以直接发 `Target.attachToTarget` 返回的会话里的命令。
 
-其它好用的新工具：`page_inspect` 带 x、y 反查坐标命中的元素（标签、id、class、类型）；`page_watch` 盯住元素等它变化；`net_mock` / `net_mock_off` 拦截请求返回假数据；`env_export` / `env_import` 导出导入环境登录（Cookie 文件含机密，只在本机用）；`captcha_read` 用 ddddocr 读文字验证码。工具失败时会自动附一张现场截图（errorShot）。
+其它好用的新工具：`page_inspect` 带 x、y 反查坐标命中的元素（标签、id、class、类型）；`page_watch` 盯住元素等它变化；`net_mock` / `net_mock_off` 拦截请求返回假数据；`network_get` / `network_set` 读取或实时修改单套环境的代理（direct / fixed / pac）、User-Agent、语言、时区与 WebRTC 策略（无需重启）；`env_export` / `env_import` 导出导入环境登录（Cookie 文件含机密，只在本机用）；`captcha_read` 用 ddddocr 读文字验证码。工具失败时会自动附一张现场截图（errorShot）。
 
 拖拽要精确距离时用 `page_drag`（起点 + `dx`/`dy`，轨迹拟人），不要用 `page_swipe`。 工作流里要沿曲线落笔用 `stroke` 节点（`locator` + `path` + `viewBox`），它发真实指针事件，画进站点的文档而不是只改屏幕像素。画板上作画用 `page_draw`：路径点数组、SVG 路径（path + viewBox + 目标区域，支持贝塞尔和椭圆弧）；目标区域优先传 `selector`，工具自己量元素矩形，path 按 viewBox 缩放、points 按元素内部坐标算，不要手抄 x/y/width/height（抄来的坐标会过期）、平滑曲线（smooth）或标准图形（shape: circle/rect/triangle/heart/star）。点可以带 `pressure`、`tiltX`、`tiltY`、`twist`，走 cdp 时按 pen 笔发。默认画完会读画布像素校验一次，返回 `check`：`empty` 表示一个点都没画上（笔没选中、颜色同背景、坐标在画布外），`wiped` 表示画上又被站点重绘抹掉（说明它只在屏幕空间，没进文档）；读不到 2D 上下文（WebGL、跨域）时 `check.supported` 为 false。不想多等这半秒就传 `verify: false`。 同一个工具给 `script` 就是海龟画图（和 Python turtle 一样）：每行一条命令，fd/bk/lt/rt/goto/penup/pendown/circle/beginfill/endfill，能填色。要连着发一组 CDP（比如按下、移动、松开的输入序列）用 `page_cdp_batch`，中间不断开调试会话。
 
@@ -92,7 +92,7 @@ browserpilot call workflow_run --json-file args.json
 
 页面侧：`page_hover` 悬停触发下拉菜单和悬浮提示；`page_click` 的 `count: 2` 是双击；`page_screenshot` 传 xpath / selector 截元素、传 x/y/width/height 截区域；`page_console` 看控制台和 JS 错误（`action: "clear"` 清空）；`page_find` 在页面里查找文字（相当于 Ctrl+F，用选区高亮）；`page_wait_load` 等加载完成。系统剪贴板用 `clipboard_read` / `clipboard_write`。
 
-设置和数据：`settings_get` / `settings_set`（只支持 tabLayout、searchEngine、passwordSave、passwordAutofill、batchConcurrency、headlessLimit），`permission_list` 看站点权限，`password_list` 看已保存账号（不含密码）。
+设置和数据：`settings_get` / `settings_set`（支持 language、tabLayout、searchEngine、passwordSave、passwordAutofill、batchConcurrency、headlessLimit、maxLiveTabs、tabHibernateMinutes、closeIdleMinutes、cacheCleanup、toolMode），`permission_list` 看站点权限，`password_list` 看已保存账号（不含密码）。
 
 工具默认 90 秒超时，录屏、保存媒体、工作流等长任务单独放行；超时提示会指向 `page_dialog` 和 `page_navigate`。
 

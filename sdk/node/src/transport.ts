@@ -1,9 +1,20 @@
 import { existsSync, readFileSync } from 'node:fs'
+import { request as httpRequest } from 'node:http'
 import { InstallError, TransportError, ToolError, type ToolPayload } from './errors.js'
-import { mcpFile } from './paths.js'
+import { mcpFile, sockFile } from './paths.js'
 import { APP_VERSION } from './version.js'
 
-export type Endpoint = { url: string; api: string; token: string }
+/**
+ * 传输端点支持两种模式：
+ * 1. 本地快速通道：`{ sock }`（Unix Domain Socket 或 Windows Named Pipe，免 Token）
+ * 2. 远程 / HTTP 通道：`{ api, token, url? }`（走 HTTP/HTTPS `/api/*` + Bearer Token）
+ */
+export type Endpoint = {
+  sock?: string
+  url?: string
+  api?: string
+  token?: string
+}
 
 export type ImagePart = { mimeType: string; data: Buffer }
 
@@ -44,9 +55,21 @@ export type EventWaitResult = {
   busy?: boolean
 }
 
+export function localEndpoint(sock = sockFile()): Endpoint {
+  return { sock }
+}
+
+export function remoteEndpoint(api: string, token: string): Endpoint {
+  const cleanApi = api.trim().replace(/\/+$/, '')
+  const cleanToken = token.trim()
+  if (!cleanApi || !cleanToken) {
+    throw new TransportError('远程调用需要同时提供 api 地址和 token')
+  }
+  return { api: cleanApi, token: cleanToken }
+}
+
 /**
- * 读取 App 写下的端点文件。程序面在 `api` 字段里；没有这个字段说明装的是旧版。
- * 不回退到 `/mcp`：跨版本混用会静默降级（没有批量、没有事件），比报错难查。
+ * 读取 App 写下的 mcp.json（保留用于显式读取文件或测试兼容；默认连接直接走 sockFile()）。
  */
 export function readEndpoint(file = mcpFile()): Endpoint {
   if (!existsSync(file)) {
@@ -69,6 +92,9 @@ export function readEndpoint(file = mcpFile()): Endpoint {
 }
 
 const DEFAULT_TIMEOUT_SECONDS = 120
+const MAX_RESPONSE_BYTES = 32 * 1024 * 1024
+
+type RawResponse = { status: number; text: string }
 
 export class Transport {
   readonly endpoint: Endpoint
@@ -77,40 +103,44 @@ export class Transport {
   private closed = false
 
   constructor(endpoint: Endpoint, options: { timeout?: number } = {}) {
-    this.endpoint = endpoint
+    this.endpoint = {
+      ...endpoint,
+      ...(endpoint.api ? { api: endpoint.api.replace(/\/+$/, '') } : {}),
+      ...(endpoint.sock ? { sock: endpoint.sock.trim() } : {})
+    }
     this.timeout = options.timeout ?? DEFAULT_TIMEOUT_SECONDS
+  }
+
+  get label(): string {
+    return this.endpoint.sock || this.endpoint.api || this.endpoint.url || 'unknown'
   }
 
   /** 探活：能列出工具就算活着。 */
   async ping(timeoutSeconds = 2): Promise<boolean> {
     try {
-      const response = await fetch(`${this.endpoint.api}/tools`, {
-        method: 'GET',
-        headers: { Authorization: `Bearer ${this.endpoint.token}` },
-        signal: AbortSignal.timeout(timeoutSeconds * 1000)
-      })
-      return response.ok
+      await this.request('GET', '/tools', timeoutSeconds)
+      return true
     } catch {
       return false
     }
   }
 
   async tools(): Promise<Array<{ name: string; description: string; inputSchema: unknown; group?: string }>> {
-    const response = await this.request('GET', '/tools', 10)
-    const payload = (await response.json()) as { tools?: Array<{ name: string; description: string; inputSchema: unknown }> }
+    const raw = await this.request('GET', '/tools', 10)
+    const payload = JSON.parse(raw.text || '{}') as {
+      tools?: Array<{ name: string; description: string; inputSchema: unknown }>
+    }
     return payload.tools ?? []
   }
 
   async call(name: string, args: Record<string, unknown> = {}, options: { timeout?: number } = {}): Promise<CallResult> {
-    const response = await this.request('POST', '/call', options.timeout ?? this.timeout, { tool: name, args })
-    const text = await response.text()
+    const raw = await this.request('POST', '/call', options.timeout ?? this.timeout, { tool: name, args })
     let payload: ToolPayload
     try {
-      payload = JSON.parse(text) as ToolPayload
+      payload = JSON.parse(raw.text) as ToolPayload
     } catch (error) {
-      throw new TransportError(`${name} 返回的不是 JSON：${text.slice(0, 200)}`, { cause: error })
+      throw new TransportError(`${name} 返回的不是 JSON：${raw.text.slice(0, 200)}`, { cause: error })
     }
-    // 鉴权通过、参数能解析之后一律 200，成败看 ok
     if (payload.ok === false) throw new ToolError(name, payload)
     const { image, ...rest } = payload as ToolPayload & { image?: { mimeType?: string; data?: string } }
     const picture =
@@ -127,9 +157,8 @@ export class Transport {
     if (options.env) body.env = options.env
     if (options.tabId) body.tabId = options.tabId
     if (options.limit !== undefined) body.limit = options.limit
-    // 客户端要比服务端挂得更久一点，否则先超时的永远是客户端
-    const response = await this.request('POST', '/events', wait + 10, body, options.signal)
-    return (await response.json()) as EventWaitResult
+    const raw = await this.request('POST', '/events', wait + 10, body, options.signal)
+    return JSON.parse(raw.text || '{}') as EventWaitResult
   }
 
   async close(): Promise<void> {
@@ -142,9 +171,96 @@ export class Transport {
     timeoutSeconds: number,
     body?: unknown,
     signal?: AbortSignal
-  ): Promise<Response> {
+  ): Promise<RawResponse> {
     if (this.closed) throw new TransportError('连接已经关了')
     if (signal?.aborted) throw new TransportError('已取消')
+    if (this.endpoint.sock) {
+      return this.requestSocket(this.endpoint.sock, method, path, timeoutSeconds, body, signal)
+    }
+    if (!this.endpoint.api || !this.endpoint.token) {
+      throw new TransportError('端点缺少 sock 或 api + token')
+    }
+    return this.requestHttp(this.endpoint.api, this.endpoint.token, method, path, timeoutSeconds, body, signal)
+  }
+
+  private requestSocket(
+    socketPath: string,
+    method: 'GET' | 'POST',
+    path: string,
+    timeoutSeconds: number,
+    body?: unknown,
+    signal?: AbortSignal
+  ): Promise<RawResponse> {
+    return new Promise((resolve, reject) => {
+      let settled = false
+      const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body), 'utf8')
+      const headers: Record<string, string | number> = { Connection: 'close' }
+      if (payload) {
+        headers['Content-Type'] = 'application/json'
+        headers['Content-Length'] = payload.byteLength
+      }
+      const finish = (fn: () => void): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', onAbort)
+        fn()
+      }
+      const req = httpRequest(
+        {
+          socketPath,
+          path: `/api${path}`,
+          method,
+          headers
+        },
+        (res) => {
+          const chunks: Buffer[] = []
+          let total = 0
+          res.on('data', (chunk: Buffer) => {
+            total += chunk.length
+            if (total <= MAX_RESPONSE_BYTES) chunks.push(chunk)
+          })
+          res.on('end', () => {
+            const text = Buffer.concat(chunks, Math.min(total, MAX_RESPONSE_BYTES)).toString('utf8')
+            const status = res.statusCode ?? 0
+            if (status === 403) return finish(() => reject(new TransportError('被 Origin 校验挡下了')))
+            if (status < 200 || status >= 300) {
+              return finish(() => reject(new TransportError(`HTTP ${status} ${text.slice(0, 200)}`)))
+            }
+            finish(() => resolve({ status, text }))
+          })
+          res.on('error', (error) => {
+            finish(() => reject(new TransportError(`连不上本地通道 ${socketPath}`, { cause: error })))
+          })
+        }
+      )
+      const onAbort = (): void => {
+        req.destroy()
+        finish(() => reject(new TransportError('已取消')))
+      }
+      const timer = setTimeout(() => {
+        req.destroy()
+        finish(() => reject(new TransportError(`等了 ${timeoutSeconds}s 没回应`)))
+      }, timeoutSeconds * 1000)
+      signal?.addEventListener('abort', onAbort, { once: true })
+      req.on('error', (error) => {
+        if (signal?.aborted) return finish(() => reject(new TransportError('已取消')))
+        finish(() => reject(new TransportError(`连不上本地通道 ${socketPath}`, { cause: error })))
+      })
+      if (payload) req.write(payload)
+      req.end()
+    })
+  }
+
+  private async requestHttp(
+    apiBase: string,
+    token: string,
+    method: 'GET' | 'POST',
+    path: string,
+    timeoutSeconds: number,
+    body?: unknown,
+    signal?: AbortSignal
+  ): Promise<RawResponse> {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutSeconds * 1000)
     const onAbort = () => controller.abort()
@@ -153,25 +269,25 @@ export class Transport {
       const init: RequestInit = {
         method,
         headers: {
-          Authorization: `Bearer ${this.endpoint.token}`,
+          Authorization: `Bearer ${token}`,
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' })
         },
         signal: controller.signal
       }
       if (body !== undefined) init.body = JSON.stringify(body)
-      const response = await fetch(`${this.endpoint.api}${path}`, init)
-      if (response.status === 401) throw new TransportError('token 不对，重新读一遍 mcp.json')
+      const response = await fetch(`${apiBase}${path}`, init)
+      const text = await response.text().catch(() => '')
+      if (response.status === 401) throw new TransportError('token 不对，请检查传入的 token')
       if (response.status === 403) throw new TransportError('被 Origin 校验挡下了')
       if (!response.ok) {
-        const text = await response.text().catch(() => '')
         throw new TransportError(`HTTP ${response.status} ${text.slice(0, 200)}`)
       }
-      return response
+      return { status: response.status, text }
     } catch (error) {
       if (error instanceof TransportError) throw error
       if (signal?.aborted) throw new TransportError('已取消')
       if ((error as Error).name === 'AbortError') throw new TransportError(`等了 ${timeoutSeconds}s 没回应`)
-      throw new TransportError(`连不上 ${this.endpoint.api}${path}`, { cause: error })
+      throw new TransportError(`连不上 ${apiBase}${path}`, { cause: error })
     } finally {
       clearTimeout(timer)
       signal?.removeEventListener('abort', onAbort)

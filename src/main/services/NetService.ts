@@ -19,7 +19,7 @@ const captures = new Map<string, Capture[]>()
 const watching = new Map<string, string>()
 const listeners = new Map<string, () => void>()
 const mockListeners = new Map<string, () => void>()
-const requestOwners = new Map<string, { tabId: string; id: string }>()
+const requestOwners = new Map<string, { tabId: string; id: string; item: Capture }>()
 
 const MAX_CAPTURES = 400
 const MAX_BODY_BYTES = 12 * 1024 * 1024
@@ -76,11 +76,17 @@ export async function netStart(tabId: string): Promise<void> {
 }
 
 export function netStop(tabId: string): void {
-  const found = findTab(tabId)
-  watching.delete(tabId)
+  const wasWatching = watching.delete(tabId)
   listeners.get(tabId)?.()
   listeners.delete(tabId)
-  if (found?.tab.view) releaseDebugger(found.tab.view.webContents)
+  const found = findTab(tabId)
+  const wc = found?.tab.view?.webContents
+  if (wc && !wc.isDestroyed()) {
+    if (wasWatching && wc.debugger.isAttached()) {
+      void wc.debugger.sendCommand('Network.disable').catch(() => undefined)
+    }
+    if (wasWatching) releaseDebugger(wc)
+  }
 }
 
 export function netList(tabId: string, urlContains?: string): CaptureInfo[] {
@@ -142,7 +148,7 @@ function onMessage(tabId: string, method: string, params: unknown): void {
     })
     trimCaptures(tabId)
     const created = list[0]
-    requestOwners.set(data.requestId, { tabId, id: created.id })
+    requestOwners.set(data.requestId, { tabId, id: created.id, item: created })
     if (requestOwners.size > MAX_OWNERS) {
       const oldest = requestOwners.keys().next().value
       if (oldest) requestOwners.delete(oldest)
@@ -157,8 +163,7 @@ function onMessage(tabId: string, method: string, params: unknown): void {
   if (method === 'Network.responseReceived' && data.requestId && data.response) {
     const owner = requestOwners.get(data.requestId)
     if (!owner || owner.tabId !== tabId) return
-    const item = listOf(tabId).find((entry) => entry.id === owner.id)
-    if (!item) return
+    const item = owner.item
     item.status = data.response.status
     item.mimeType = data.response.mimeType
     item.responseHeaders = data.response.headers
@@ -181,11 +186,11 @@ function onMessage(tabId: string, method: string, params: unknown): void {
   if (method === 'Network.loadingFailed' && data.requestId) {
     const owner = requestOwners.get(data.requestId)
     if (!owner || owner.tabId !== tabId) return
-    const item = listOf(tabId).find((entry) => entry.id === owner.id)
+    const item = owner.item
     emit('net.failed', {
       env,
       tabId,
-      payload: { reqId: item?.id ?? owner.id, url: item?.url ?? '', error: data.errorText ?? '', canceled: Boolean(data.canceled) }
+      payload: { reqId: item.id, url: item.url, error: data.errorText ?? '', canceled: Boolean(data.canceled) }
     })
   }
 }
@@ -203,8 +208,15 @@ export async function netMock(tabId: string, rules: MockRule[]): Promise<void> {
   const found = findTab(tabId)
   if (!found?.tab.view) throw new Error(mt('main.err.noTab', { id: tabId }))
   const wc = found.tab.view.webContents
-  const dbg = holdDebugger(wc)
-  await dbg.sendCommand('Fetch.enable', { patterns: [{ urlPattern: '*' }] })
+  const alreadyMocking = mockRules.has(tabId)
+  const dbg = alreadyMocking ? wc.debugger : holdDebugger(wc)
+  if (!dbg.isAttached()) holdDebugger(wc)
+  try {
+    await dbg.sendCommand('Fetch.enable', { patterns: [{ urlPattern: '*' }] })
+  } catch (error) {
+    if (!alreadyMocking) releaseDebugger(wc)
+    throw error
+  }
   mockListeners.get(tabId)?.()
   mockListeners.set(tabId, onDebuggerMessage(wc, (method, params) => {
     if (method !== 'Fetch.requestPaused') return
@@ -214,16 +226,19 @@ export async function netMock(tabId: string, rules: MockRule[]): Promise<void> {
 }
 
 export async function netMockOff(tabId: string): Promise<void> {
-  mockRules.delete(tabId)
+  const hadMock = mockRules.delete(tabId)
   mockListeners.get(tabId)?.()
   mockListeners.delete(tabId)
+  if (!hadMock) return
   const found = findTab(tabId)
   const wc = found?.tab.view?.webContents
-  if (!wc?.debugger.isAttached()) return
-  try {
-    await wc.debugger.sendCommand('Fetch.disable')
-  } catch {
-    /* 调试器已断开 */
+  if (!wc || wc.isDestroyed()) return
+  if (wc.debugger.isAttached()) {
+    try {
+      await wc.debugger.sendCommand('Fetch.disable')
+    } catch {
+      /* 调试器已断开 */
+    }
   }
   releaseDebugger(wc)
 }

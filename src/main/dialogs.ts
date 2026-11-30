@@ -31,8 +31,17 @@ function answerOf(state: State): boolean {
 }
 
 export function watchDialogs(wc: WebContents, tabId: string): void {
-  if (states.has(tabId)) return
-  const state: State = { wc, tabId, enabled: false, accept: false, recent: [] }
+  const prev = states.get(tabId)
+  if (prev?.wc === wc) return
+  const state: State = {
+    wc,
+    tabId,
+    enabled: false,
+    accept: prev?.accept ?? false,
+    once: prev?.once,
+    promptText: prev?.promptText,
+    recent: prev?.recent ?? []
+  }
   states.set(tabId, state)
   holdDebugger(wc)
   onDebuggerMessage(wc, (method, params) => {
@@ -88,7 +97,13 @@ export function watchDialogs(wc: WebContents, tabId: string): void {
   }
   wc.on('dom-ready', enable)
   wc.on('did-finish-load', enable)
-  wc.once('destroyed', () => states.delete(tabId))
+  wc.once('destroyed', () => {
+    if (states.get(tabId)?.wc === wc) states.delete(tabId)
+  })
+}
+
+export function forgetDialogs(tabId: string): void {
+  states.delete(tabId)
 }
 
 export function pendingDialog(tabId: string): PageDialog | undefined {

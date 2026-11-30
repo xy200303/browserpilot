@@ -46,18 +46,23 @@ go/              go get github.com/xy200303/browserpilot/sdk/go
 | 模块 | 职责 |
 | --- | --- |
 | `install` | 找到可用的 BrowserPilot，找不到才下载 |
-| `transport` | 读端点文件、带 Bearer 发 JSON-RPC |
+| `transport` | 双模式传输：默认走本地 Socket（`browserpilot.sock` / 命名管道），或带 Bearer Token 走远程 `/api/*` |
 | `client` | `launch()` 探活/拉起/等就绪，`close()` 只收拾自己开的 |
 | `api` | Playwright 风格封装：环境 → 页面 → 定位器 |
 
-## 2. 找 BrowserPilot 的顺序
+## 2. 双模式与找 BrowserPilot 的顺序
 
-**先找已经装好的，再考虑下载。** 用户机器上那份桌面版就是首选，因为登录态都在它那儿。
+**`/mcp` 严格专供 MCP 协议客户端**；三套 SDK 与 CLI 共用两套通道：
+
+1. **模式一：本地快速 Socket（默认）**：不传 `api`/`token` 时，直接连 `<userData>/browserpilot.sock`（macOS / Linux）或 `\\.\pipe\browserpilot-<hash12>`（Windows），免 `mcp.json`、免 Token、不受系统代理与 TCP MCP 开关影响。
+2. **模式二：远程调用（`api` + `token`）**：传入 `api` 与 `token`（或设环境变量 `BROWSERPILOT_API` + `BROWSERPILOT_TOKEN`），直接通过 HTTP(S) `/api/*` + Bearer Token 连远端实例，绝不在本机拉起进程。
+
+在默认的本地模式下，**先找已经装好的，再考虑下载**（登录态都在用户日常桌面版里）：
 
 | 顺序 | 条件 | 说明 |
 | --- | --- | --- |
 | 1 | `BROWSERPILOT_EXE` 环境变量 | 指向可执行文件，优先级最高，CI 里常用 |
-| 2 | 已经在跑的实例 | 端点文件存在且 `GET /mcp` 能通，直接连上，**不启动任何进程** |
+| 2 | 已经在跑的本机实例 | 本地 Socket 探活 `/api/tools` 能通，直接连上，**不启动任何进程** |
 | 3 | 桌面版安装位置 | Windows `%LOCALAPPDATA%\Programs\BrowserPilot\`、macOS `/Applications/BrowserPilot.app`、Linux `/opt/BrowserPilot/` |
 | 4 | SDK 自己的缓存 | `~/.browserpilot/sdk/<version>/` |
 | 5 | 下载 | 见下一节 |

@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -23,6 +26,9 @@ jobs:
         run: npm run i18n:check
       - name: Tool search aliases
         run: npm run tools:check
+      - name: Go CLI vet
+        working-directory: cli
+        run: go vet ./...
       - run: npm run cli:build
       - name: Build
         env:
@@ -38,11 +44,16 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: actions/setup-go@v5
         with:
           go-version: '1.22'
       # Node SDK 的构建脚本用仓库根目录的 tsc，所以根依赖要装
       - run: npm ci
+      - name: Version sync check
+        run: node sdk/scripts/sync-version.mjs --check
       - name: Node SDK
         run: |
           cd sdk/node

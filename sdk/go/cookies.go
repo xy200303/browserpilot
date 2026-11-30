@@ -1,6 +1,9 @@
 package browserpilot
 
-import "context"
+import (
+	"context"
+	"strings"
+)
 
 /*
 cookie 的导出与注入。掉登录时不用重扫，把上次导出的 cookie 注回去就行。
@@ -12,8 +15,37 @@ BrowserPilot 和 Page 都调这里，只是传进来的 call 不一样：cookie 
 // cookieCall 是一次 cookie 工具调用的最小接口，方便 BrowserPilot 和 Page 共用这套逻辑。
 type cookieCall func(ctx context.Context, tool string, args map[string]any) (map[string]any, error)
 
+// cookieAllowedFields 是 cookie_set 允许接收的字段白名单。
+var cookieAllowedFields = map[string]bool{
+	"name":           true,
+	"value":          true,
+	"domain":         true,
+	"path":           true,
+	"secure":         true,
+	"httpOnly":       true,
+	"expirationDate": true,
+	"url":            true,
+}
+
 // cookieOptionalFields 是 cookie_set 的可选字段；为空就别发，交给 App 用默认值。
 var cookieOptionalFields = []string{"domain", "path", "secure", "httpOnly", "expirationDate", "url"}
+
+func buildCookieURL(item map[string]any) string {
+	host, _ := item["domain"].(string)
+	host = strings.TrimPrefix(host, ".")
+	path, _ := item["path"].(string)
+	if path == "" {
+		path = "/"
+	} else if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	secure, _ := item["secure"].(bool)
+	scheme := "http"
+	if secure {
+		scheme = "https"
+	}
+	return scheme + "://" + host + path
+}
 
 func listCookies(ctx context.Context, call cookieCall, env, domain string) ([]map[string]any, error) {
 	args := map[string]any{}
@@ -39,8 +71,7 @@ func addCookies(ctx context.Context, call cookieCall, cookies []map[string]any, 
 	for _, item := range cookies {
 		payload := make(map[string]any, len(item)+1)
 		for key, value := range item {
-			// session 是导出时带的「会话 cookie」标记，cookie_set 不认。
-			if key == "session" {
+			if !cookieAllowedFields[key] {
 				continue
 			}
 			payload[key] = value
@@ -87,10 +118,9 @@ func clearCookies(ctx context.Context, call cookieCall, name, domain, url string
 	if env != "" {
 		args["env"] = env
 	}
-	// App 要 url+name 或 domain 或 all；只给 name 时先查一下这个 cookie 在哪些域上，
-	// 否则工具会直接报「需要 url + name，或 domain，或 all: true」。
-	if name != "" && domain == "" && url == "" && !all {
-		current, err := listCookies(ctx, call, env, "")
+	// 按 url+name 精确删除单条 cookie，避免旧版 App 按 domain 把同域下其他登录态一并清掉。
+	if name != "" && url == "" && !all {
+		current, err := listCookies(ctx, call, env, domain)
 		if err != nil {
 			return err
 		}
@@ -100,11 +130,15 @@ func clearCookies(ctx context.Context, call cookieCall, name, domain, url string
 				continue
 			}
 			host, _ := item["domain"].(string)
-			if host == "" || seen[host] {
+			if host == "" {
 				continue
 			}
-			seen[host] = true
-			scoped := map[string]any{"name": name, "domain": host}
+			targetURL := buildCookieURL(item)
+			if seen[targetURL] {
+				continue
+			}
+			seen[targetURL] = true
+			scoped := map[string]any{"name": name, "url": targetURL}
 			if env != "" {
 				scoped["env"] = env
 			}

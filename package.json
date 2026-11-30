@@ -1,6 +1,6 @@
 {
   "name": "browserpilot",
-  "version": "0.22.0",
+  "version": "0.23.0",
   "private": true,
   "description": "Browser for agents. Isolated login environments, human-in-the-loop, local MCP and workflows.",
   "main": "./out/main/index.js",
@@ -68,7 +68,10 @@
       "package.json",
       "!node_modules/**",
       "node_modules/ajv/**",
+      "!node_modules/ajv/lib/**",
       "node_modules/ajv-formats/**",
+      "!node_modules/ajv-formats/src/**",
+      "node_modules/fast-deep-equal/**",
       "node_modules/fast-uri/**",
       "node_modules/json-schema-traverse/**"
     ],

@@ -19,7 +19,7 @@ export { Frame } from './frame.js'
 export { Locator } from './locator.js'
 export type { LocatorSpec } from './locator.js'
 
-export { Transport, readEndpoint } from './transport.js'
+export { Transport, readEndpoint, localEndpoint, remoteEndpoint } from './transport.js'
 export type { Endpoint, CallResult, ImagePart, EventRecord, EventWaitOptions, EventWaitResult } from './transport.js'
 
 export { BrowserPilotError, ToolError, TransportError, InstallError, NotFoundError } from './errors.js'
@@ -28,6 +28,6 @@ export type { ToolPayload } from './errors.js'
 export { ensureApp, locateApp, assetFor } from './install.js'
 export type { AppLocation, AppSource, Asset, DownloadProgress, EnsureOptions } from './install.js'
 
-export { mcpFile, dataHome, appDataRoot, installCandidates } from './paths.js'
+export { sockFile, mcpFile, dataHome, appDataRoot, installCandidates } from './paths.js'
 
 export { APP_VERSION, SDK_VERSION } from './version.js'

@@ -91,7 +91,7 @@ export type TypePlan =
  * page_type 只认 label / placeholder / xpath / selector。
  * role+name 的输入框通常是文本框，它的可访问名一般就是 label 或 placeholder，退一步用它当 label。
  */
-export function typePlan(spec: LocatorSpec, text: string): TypePlan {
+export function typePlan(spec: LocatorSpec, _text: string): TypePlan {
   if (spec.selector) {
     return { mode: 'inject', args: { selector: spec.selector, pierce: spec.pierce || undefined, frame: spec.frame || undefined } }
   }

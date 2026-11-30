@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync } from 'fs'
 import { join } from 'path'
-import { rm } from 'fs/promises'
+import { readdir, rm, stat } from 'fs/promises'
 import { readJsonOr, writeJsonAtomic } from './json-file'
 import { listWorkflows, migrateLegacyWorkflows } from './workflow-store'
 import { migrateEnvProfiles } from './env-migration'
@@ -88,6 +88,7 @@ export class StorageService {
   envs: StoredEnv[] = []
   groups: StoredGroup[] = []
   runs: RunLog[] = []
+  runRevision = 0
   settings: Settings = defaultSettings()
   history: HistoryEntry[] = []
   bookmarks: BookmarkEntry[] = []
@@ -99,6 +100,7 @@ export class StorageService {
   private scopedCache = new Map<string, string>()
   private historyQueue: StoredHistory[] = []
   private historyTimer: NodeJS.Timeout | null = null
+  private envsTimer: NodeJS.Timeout | null = null
 
   private scopedItems(name: ScopedCollection): Array<{ envId: string }> {
     if (name === 'bookmarks') return this.bookmarks
@@ -256,6 +258,27 @@ export class StorageService {
   }
 
   saveEnvs(): void {
+    if (this.envsTimer) {
+      clearTimeout(this.envsTimer)
+      this.envsTimer = null
+    }
+    writeJson('envs.json', this.envs)
+  }
+
+  /** 高频站点访问时间更新走防抖合并，避免每次导航事件连续同步改写 envs.json */
+  scheduleSaveEnvs(): void {
+    if (this.envsTimer) return
+    this.envsTimer = setTimeout(() => {
+      this.envsTimer = null
+      writeJson('envs.json', this.envs)
+    }, 1_000)
+    this.envsTimer.unref?.()
+  }
+
+  flushEnvs(): void {
+    if (!this.envsTimer) return
+    clearTimeout(this.envsTimer)
+    this.envsTimer = null
     writeJson('envs.json', this.envs)
   }
 
@@ -277,6 +300,7 @@ export class StorageService {
     trimRuns()
     this.runs.unshift(run)
     this.runs = this.runs.slice(0, 200)
+    this.runRevision += 1
   }
 
   addHistory(input: { envId: string; url: string; title: string; favicon?: string }): void {
@@ -335,6 +359,7 @@ export class StorageService {
 
   deleteHistory(id: string): void {
     const found = this.history.find((item) => item.id === id)
+    this.historyQueue = this.historyQueue.filter((item) => item.id !== id)
     const next = this.history.filter((item) => item.id !== id)
     if (next.length === this.history.length) return
     this.history = next
@@ -342,19 +367,22 @@ export class StorageService {
   }
 
   clearHistory(envId: string): void {
+    this.historyQueue = this.historyQueue.filter((item) => item.envId !== envId)
     this.history = this.history.filter((item) => item.envId !== envId)
     deleteHistoryRows(envId, { all: true })
   }
 
   removeHistoryWhere(envId: string, filter: { id?: string; url?: string; all?: boolean }): number {
-    const before = this.history.length
-    this.history = this.history.filter((item) => {
+    const keep = (item: { id: string; envId: string; url: string }): boolean => {
       if (item.envId !== envId) return true
       if (filter.all) return false
       if (filter.id) return item.id !== filter.id
       if (filter.url) return item.url !== filter.url
       return true
-    })
+    }
+    this.historyQueue = this.historyQueue.filter(keep)
+    const before = this.history.length
+    this.history = this.history.filter(keep)
     const removed = before - this.history.length
     if (removed) deleteHistoryRows(envId, filter)
     return removed
@@ -474,39 +502,53 @@ export class StorageService {
     this.saveScoped('session')
   }
 
-  /** 各目录占用（字节）：设置页的「存储」区块和诊断用。 */
-  diskUsage(): Record<'screenshots' | 'runs' | 'media' | 'exports' | 'partitions' | 'cache', number> {
-    const measure = (dir: string): number => {
+  /** 各目录占用（字节）：设置页的「存储」区块和诊断用，异步遍历避免阻塞主线程。 */
+  async diskUsage(): Promise<Record<'screenshots' | 'runs' | 'media' | 'exports' | 'partitions' | 'cache', number>> {
+    const measure = async (dir: string): Promise<number> => {
       let total = 0
-      const walk = (path: string): void => {
-        let entries: string[] = []
+      const walk = async (path: string): Promise<void> => {
+        let entries: import('fs').Dirent[] = []
         try {
-          entries = readdirSync(path)
+          entries = await readdir(path, { withFileTypes: true })
         } catch {
           return
         }
-        for (const name of entries) {
-          const full = join(path, name)
-          try {
-            const stat = statSync(full)
-            if (stat.isDirectory()) walk(full)
-            else total += stat.size
-          } catch {
-            /* 文件刚被删 */
+        for (const entry of entries) {
+          const full = join(path, entry.name)
+          if (entry.isDirectory()) {
+            await walk(full)
+          } else if (entry.isFile()) {
+            try {
+              total += (await stat(full)).size
+            } catch {
+              /* 文件刚被删 */
+            }
           }
         }
       }
-      walk(dir)
+      await walk(dir)
       return total
     }
+    const [screenshots, runs, media, exportsBytes, p1, p2, c1, c2, c3, c4] = await Promise.all([
+      measure(this.dir('screenshots')),
+      measure(this.dir('runs')),
+      measure(this.dir('media')),
+      measure(this.dir('exports')),
+      measure(this.dir('Partitions')),
+      measure(this.dir('profiles')),
+      measure(this.dir('Cache')),
+      measure(this.dir('Code Cache')),
+      measure(this.dir('GrShaderCache')),
+      measure(this.dir('GPUCache'))
+    ])
     return {
-      screenshots: measure(this.dir('screenshots')),
-      runs: measure(this.dir('runs')),
-      media: measure(this.dir('media')),
-      exports: measure(this.dir('exports')),
+      screenshots,
+      runs,
+      media,
+      exports: exportsBytes,
       // 环境数据：老布局在 Partitions\，新布局在 profiles\，迁移期两者都算
-      partitions: measure(this.dir('Partitions')) + measure(this.dir('profiles')),
-      cache: measure(this.dir('Cache')) + measure(this.dir('Code Cache')) + measure(this.dir('GrShaderCache')) + measure(this.dir('GPUCache'))
+      partitions: p1 + p2,
+      cache: c1 + c2 + c3 + c4
     }
   }
 

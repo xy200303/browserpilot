@@ -54,9 +54,7 @@ export function RailApp() {
   const loose = state.tabs.filter((tab) => !tab.pinned && !tab.groupId)
   const closeOthers = (): void => {
     const keep = state.tabs.find((tab) => tab.active)?.id
-    for (const tab of state.tabs) {
-      if (tab.id !== keep) void window.browser.closeTab(tab.id)
-    }
+    if (keep) void window.browser.closeOtherTabs(keep)
     setMenu(false)
   }
 

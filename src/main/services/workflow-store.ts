@@ -37,9 +37,14 @@ export function slugFromName(name: string): string {
 type Entry = { app: WorkflowApp; mtime: number }
 
 let cache: Map<string, Entry> | null = null
+let sortedListCache: WorkflowApp[] | null = null
 let cacheStamp = -1
+let lastStampCheckAt = 0
 
 function dirStamp(): number {
+  const now = Date.now()
+  if (cache && now - lastStampCheckAt < 2_000) return cacheStamp
+  lastStampCheckAt = now
   try {
     return statSync(workflowsDir()).mtimeMs
   } catch {
@@ -71,20 +76,26 @@ function loadAll(): Map<string, Entry> {
     }
   }
   cache = next
+  sortedListCache = null
   cacheStamp = stamp
   return cache
 }
 
 function invalidate(): void {
   cache = null
+  sortedListCache = null
   cacheStamp = -1
+  lastStampCheckAt = 0
 }
 
 /** 按最近改动的排前面，和以前 unshift 到数组头部的观感一致。 */
 export function listWorkflows(): WorkflowApp[] {
-  return [...loadAll().entries()]
+  const all = loadAll()
+  if (sortedListCache) return sortedListCache
+  sortedListCache = [...all.entries()]
     .sort((a, b) => b[1].mtime - a[1].mtime || a[0].localeCompare(b[0]))
     .map(([, entry]) => entry.app)
+  return sortedListCache
 }
 
 /** 按 slug / id / 显示名找。三种标识都能用，调用方不用关心是哪种。 */

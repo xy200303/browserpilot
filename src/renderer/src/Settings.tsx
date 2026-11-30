@@ -301,10 +301,13 @@ function Privacy({ state }: { state: UiState }) {
 
   const clear = async (): Promise<void> => {
     setBusy(true)
-    await window.browser.clearData({ history, cookies, cache })
-    setBusy(false)
-    setConfirm(false)
-    setMessage(i18n.t('settings.privacy.cleared'))
+    try {
+      await window.browser.clearData({ history, cookies, cache })
+      setConfirm(false)
+      setMessage(i18n.t('settings.privacy.cleared'))
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -320,7 +323,7 @@ function Privacy({ state }: { state: UiState }) {
           <label className="flex items-center gap-2"><Checkbox checked={cache} onCheckedChange={(value) => setCache(value === true)} />{i18n.t('settings.privacy.cache')}</label>
         </div>
         {!confirm ? (
-          <Button type="button" variant="outline" className="mt-4" onClick={() => setConfirm(true)}>{i18n.t('settings.privacy.clearSelected')}</Button>
+          <Button type="button" variant="outline" className="mt-4" disabled={!history && !cookies && !cache} onClick={() => setConfirm(true)}>{i18n.t('settings.privacy.clearSelected')}</Button>
         ) : (
           <div className="mt-4 flex gap-2">
             <Button type="button" variant="destructive" disabled={busy} onClick={() => void clear()}>{busy ? i18n.t('settings.privacy.clearing') : i18n.t('settings.privacy.confirmClear')}</Button>
@@ -557,7 +560,7 @@ function General({ state }: { state: UiState }) {
               <Input value="127.0.0.1" readOnly />
             </Field>
             <Field label={i18n.t('settings.general.field.port')}>
-              <Input type="number" value={settings.port} onChange={(event) => void window.browser.updateSettings({ port: Number(event.target.value) })} />
+              <NumberFieldInput value={settings.port} min={1024} max={65535} onCommit={(port) => void window.browser.updateSettings({ port })} />
             </Field>
           </div>
           <Field label={i18n.t('settings.general.field.endpoint')}>
@@ -565,54 +568,67 @@ function General({ state }: { state: UiState }) {
           </Field>
           <div className="grid grid-cols-2 gap-2">
             <Field label={i18n.t('settings.general.field.concurrency')}>
-              <Input
-                type="number"
-                min={1}
-                max={3}
-                value={settings.batchConcurrency}
-                onChange={(event) => void window.browser.updateSettings({ batchConcurrency: Math.min(3, Math.max(1, Number(event.target.value) || 1)) })}
-              />
+              <NumberFieldInput value={settings.batchConcurrency} min={1} max={3} onCommit={(batchConcurrency) => void window.browser.updateSettings({ batchConcurrency })} />
             </Field>
             <Field label={i18n.t('settings.general.field.headlessLimit')}>
-              <Input
-                type="number"
-                min={1}
-                value={settings.headlessLimit}
-                onChange={(event) => void window.browser.updateSettings({ headlessLimit: Math.max(1, Number(event.target.value) || 1) })}
-              />
+              <NumberFieldInput value={settings.headlessLimit} min={1} max={20} onCommit={(headlessLimit) => void window.browser.updateSettings({ headlessLimit })} />
             </Field>
             <Field label={i18n.t('settings.general.field.maxLiveTabs')}>
-              <Input
-                type="number"
-                min={1}
-                max={20}
-                value={settings.maxLiveTabs}
-                onChange={(event) => void window.browser.updateSettings({ maxLiveTabs: Math.min(20, Math.max(1, Number(event.target.value) || 1)) })}
-              />
+              <NumberFieldInput value={settings.maxLiveTabs} min={1} max={20} onCommit={(maxLiveTabs) => void window.browser.updateSettings({ maxLiveTabs })} />
             </Field>
             <Field label={i18n.t('settings.general.field.hibernateMinutes')}>
-              <Input
-                type="number"
-                min={0}
-                max={240}
-                value={settings.tabHibernateMinutes}
-                onChange={(event) => void window.browser.updateSettings({ tabHibernateMinutes: Math.min(240, Math.max(0, Number(event.target.value) || 0)) })}
-              />
+              <NumberFieldInput value={settings.tabHibernateMinutes} min={0} max={240} onCommit={(tabHibernateMinutes) => void window.browser.updateSettings({ tabHibernateMinutes })} />
             </Field>
             <Field label={i18n.t('settings.general.field.closeIdleMinutes')}>
-              <Input
-                type="number"
-                min={0}
-                max={1440}
-                value={settings.closeIdleMinutes}
-                onChange={(event) => void window.browser.updateSettings({ closeIdleMinutes: Math.min(1440, Math.max(0, Number(event.target.value) || 0)) })}
-              />
+              <NumberFieldInput value={settings.closeIdleMinutes} min={0} max={1440} onCommit={(closeIdleMinutes) => void window.browser.updateSettings({ closeIdleMinutes })} />
             </Field>
           </div>
         </div>
       </Card>
       <StorageCard />
     </section>
+  )
+}
+
+function NumberFieldInput({
+  value,
+  min,
+  max,
+  onCommit
+}: {
+  value: number
+  min: number
+  max?: number
+  onCommit: (next: number) => void
+}) {
+  const [draft, setDraft] = useState(String(value))
+  useEffect(() => {
+    setDraft(String(value))
+  }, [value])
+  const commit = (): void => {
+    const parsed = Math.round(Number(draft))
+    if (!Number.isFinite(parsed)) {
+      setDraft(String(value))
+      return
+    }
+    const clamped = max !== undefined ? Math.min(max, Math.max(min, parsed)) : Math.max(min, parsed)
+    setDraft(String(clamped))
+    if (clamped !== value) onCommit(clamped)
+  }
+  return (
+    <Input
+      type="number"
+      min={min}
+      max={max}
+      value={draft}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.currentTarget.blur()
+        }
+      }}
+    />
   )
 }
 

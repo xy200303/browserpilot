@@ -3,6 +3,7 @@ package browserpilot
 import (
 	"context"
 	"errors"
+	"net/http"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -186,5 +187,78 @@ func TestReadEndpoint(t *testing.T) {
 	}
 	if endpoint.API != "http://127.0.0.1:1/api" || endpoint.Token != "t" {
 		t.Fatalf("端点内容不对：%#v", endpoint)
+	}
+}
+
+func TestDualModeSockAndRemoteAPI(t *testing.T) {
+	// 1. SockFile 平台确定性推导与覆盖
+	custom := SockFile("win32", func(k string) string {
+		if k == "BROWSERPILOT_SOCK" {
+			return `\\.\pipe\custom-bp`
+		}
+		return ""
+	})
+	if custom != `\\.\pipe\custom-bp` {
+		t.Fatalf("BROWSERPILOT_SOCK 覆盖未生效：%s", custom)
+	}
+	linuxSock := SockFile("linux", func(k string) string {
+		if k == "XDG_CONFIG_HOME" {
+			return "/home/alice/.config"
+		}
+		return ""
+	})
+	if linuxSock != "/home/alice/.config/BrowserPilot/browserpilot.sock" {
+		t.Fatalf("linux sock 路径不对：%s", linuxSock)
+	}
+
+	// 2. 本地 Socket 免 Token 快速通道
+	var sawAuthHeader bool
+	sock := startLocalSocketTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			sawAuthHeader = true
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/tools" {
+			_, _ = w.Write([]byte(`{"version":"` + APPVersion + `","tools":[{"name":"env_list","description":"d","inputSchema":{}}]}`))
+			return
+		}
+		if r.URL.Path == "/api/call" {
+			_, _ = w.Write([]byte(`{"ok":true,"via":"sock"}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+
+	localBP, err := Connect(context.Background(), WithSock(sock))
+	if err != nil {
+		t.Fatalf("本地 Socket Connect 失败：%v", err)
+	}
+	defer localBP.Close()
+	if got := len(localBP.Transport().Tools(context.Background())); got != 1 {
+		t.Fatalf("期望 1 个工具，实际 %d", got)
+	}
+	data, err := localBP.Call(context.Background(), "env_list", nil)
+	if err != nil || data["via"] != "sock" {
+		t.Fatalf("本地 Socket Call 失败：%v %#v", err, data)
+	}
+	if sawAuthHeader {
+		t.Fatal("本地 Socket 模式不应发送 Authorization 头")
+	}
+
+	// 3. 远程 api + token 模式
+	fake := startFakeServer(t, fakeServerOptions{})
+	remoteBP, err := Launch(context.Background(), WithRemote(fake.endpoint().API, fake.endpoint().Token))
+	if err != nil {
+		t.Fatalf("远程 WithRemote Launch 失败：%v", err)
+	}
+	defer remoteBP.Close()
+	if _, err := remoteBP.NewPage(context.Background(), "https://example.com"); err != nil {
+		t.Fatalf("远程 NewPage 失败：%v", err)
+	}
+	if _, err := Launch(context.Background(), WithRemote(fake.endpoint().API, "")); !IsTransportError(err) {
+		t.Fatalf("缺 token 应报 TransportError，实际 %v", err)
+	}
+	if _, err := Connect(context.Background(), WithRemote(fake.endpoint().API, "bad-token")); !IsTransportError(err) {
+		t.Fatalf("错误 token 应报 TransportError，实际 %v", err)
 	}
 }

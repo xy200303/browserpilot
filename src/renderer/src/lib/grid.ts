@@ -14,7 +14,10 @@ export async function drawGrid(png: Uint8Array, options: GridRenderOptions): Pro
   canvas.width = bitmap.width
   canvas.height = bitmap.height
   const ctx = canvas.getContext('2d')
-  if (!ctx) return png
+  if (!ctx) {
+    bitmap.close()
+    return png
+  }
   ctx.drawImage(bitmap, 0, 0)
   bitmap.close()
 

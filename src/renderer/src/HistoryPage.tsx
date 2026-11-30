@@ -1,9 +1,21 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { Clock3, History, Search, Trash2 } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import type { HistoryEntry } from '../../shared/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import i18n from './i18n'
+
+const timeFormatters = new Map<string, Intl.DateTimeFormat>()
+
+function getTimeFormatter(locale: string): Intl.DateTimeFormat {
+  let fmt = timeFormatters.get(locale)
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(locale || undefined, { hour: '2-digit', minute: '2-digit' })
+    timeFormatters.set(locale, fmt)
+  }
+  return fmt
+}
 
 function dayKey(timestamp: number): string {
   const date = new Date(timestamp)
@@ -20,7 +32,7 @@ function dayLabel(key: string): string {
 }
 
 function timeLabel(timestamp: number): string {
-  return new Date(timestamp).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+  return getTimeFormatter(i18n.language || 'zh-CN').format(timestamp)
 }
 
 function Favicon({ entry }: { entry: HistoryEntry }) {
@@ -72,14 +84,22 @@ function Row({ entry, remove }: { entry: HistoryEntry; remove: (id: string) => v
   )
 }
 
+const PAGE_STEP = 150
+
 export function HistoryPage() {
+  useTranslation()
   const [items, setItems] = useState<HistoryEntry[]>([])
   const [query, setQuery] = useState('')
+  const deferredQuery = useDeferredValue(query)
+  const [visibleLimit, setVisibleLimit] = useState(PAGE_STEP)
   const [loaded, setLoaded] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
+  const loadSeqRef = useRef(0)
 
   const load = (): void => {
+    const seq = ++loadSeqRef.current
     void window.browser.listHistory().then((list) => {
+      if (seq !== loadSeqRef.current) return
       setItems(list)
       setLoaded(true)
     })
@@ -97,8 +117,15 @@ export function HistoryPage() {
       signature = next
       load()
     })
-    return off
+    return () => {
+      loadSeqRef.current += 1
+      off()
+    }
   }, [])
+
+  useEffect(() => {
+    setVisibleLimit(PAGE_STEP)
+  }, [deferredQuery])
 
   useEffect(() => {
     if (!confirmClear) return
@@ -107,21 +134,23 @@ export function HistoryPage() {
   }, [confirmClear])
 
   const filtered = useMemo(() => {
-    const keyword = query.trim().toLowerCase()
+    const keyword = deferredQuery.trim().toLowerCase()
     if (!keyword) return items
     return items.filter((entry) => entry.title.toLowerCase().includes(keyword) || entry.url.toLowerCase().includes(keyword))
-  }, [items, query])
+  }, [items, deferredQuery])
+
+  const visibleItems = useMemo(() => filtered.slice(0, visibleLimit), [filtered, visibleLimit])
 
   const groups = useMemo(() => {
     const map = new Map<string, HistoryEntry[]>()
-    for (const entry of filtered) {
+    for (const entry of visibleItems) {
       const key = dayKey(entry.visitedAt)
       const list = map.get(key)
       if (list) list.push(entry)
       else map.set(key, [entry])
     }
     return [...map.entries()]
-  }, [filtered])
+  }, [visibleItems])
 
   const remove = (id: string): void => {
     setItems((current) => current.filter((entry) => entry.id !== id))
@@ -187,6 +216,14 @@ export function HistoryPage() {
             </div>
           </section>
         ))}
+
+        {filtered.length > visibleLimit && (
+          <div className="flex justify-center">
+            <Button type="button" variant="outline" size="sm" onClick={() => setVisibleLimit((cur) => cur + PAGE_STEP)}>
+              {`${visibleLimit} / ${filtered.length}`}
+            </Button>
+          </div>
+        )}
 
         {items.length > 0 && (
           <p className="pb-4 text-center text-xs text-neutral-400">{i18n.t('history.footer')}</p>

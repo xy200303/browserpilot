@@ -190,7 +190,6 @@ func typePlan(spec LocatorSpec) (string, map[string]any, error) {
 		if spec.Pierce {
 			args["pierce"] = true
 		}
-		// 只有 selector / xpath 能一次 inject 进 frame；label / placeholder 没法定位 frame。
 		if spec.Frame != "" {
 			args["frame"] = spec.Frame
 		}

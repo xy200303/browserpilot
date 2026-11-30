@@ -1,60 +1,53 @@
-# Core concepts
+---
+title: Core Concepts
+description: How environments, tabs, control states, node workflows and event streams fit together in BrowserPilot.
+---
 
-Four objects explain almost everything in BrowserPilot. The rest of the docs assume them.
+# Core Concepts
 
-## Environment
+Everything in BrowserPilot revolves around five distinct objects:
 
-An environment is one isolated browser identity: its own window, its own cookies, its own storage, its own settings for permissions.
+| Object | What it is | Where it lives | Lifecycle |
+| --- | --- | --- | --- |
+| **Environment (`env-...`)** | Isolated login store + network config + one window | `envs.json` & `profiles/<env-id>/` | Kept across window closes; wiped only by `env_delete` |
+| **Tab (`tab-...`)** | One web page or built-in view inside a window | Window memory (snapshotted to `sessions.json` on close) | Globally unique id, never reused after close |
+| **Tool Call (Step)** | One synchronous MCP / SDK / CLI invocation | Ephemeral; failures attach an `errorShot` | Single request-response |
+| **Workflow** | Reusable directed graph built from 22 node types | JSON files under `workflows/` | Recorded, edited visually, exported or shared |
+| **Run** | Auditable record of one `workflow_run` execution | `runs.json` (latest 200) & `runs/` | Captures status, stopping node, outputs, CSVs and error screenshot |
 
-- Many environments can run in one process; each has one window.
-- Closing a window keeps the environment's logins. Deleting the environment wipes them.
-- The default environment is created on first launch and cannot be deleted.
+## 1. Environments: Login & Network Isolation
 
-Environments are how "log in once, let the agent work" stays safe: the agent only ever sees the environment you point it at.
+Each environment maps to a dedicated Chromium persistent partition with its own cookies, localStorage, SQLite history (`history.db`), bookmarks, saved credentials and network rules (`network.json`).
 
-## Tab
+- **One window per environment**: all tabs in that window share logins. Need multiple accounts on the same site? Create one environment per account (`env_create`).
+- **Live per-environment proxy & fingerprint**: `network_set` configures `direct` / `fixed` (HTTP, SOCKS) / `pac` proxies plus `userAgent`, `acceptLanguages`, `timezone`, `locale` and `webrtcPolicy` per environment immediately without restarting.
+- **Closing keeps logins**: closing a window (`env_close`) preserves every cookie; only `env_delete` removes the profile directory (`env-default` cannot be deleted).
 
-A tab is a page inside an environment window. Tabs have globally unique ids; tools accept either `env` (act on the active page of that environment) or a precise `tabId`.
+## 2. Control States: Traffic Rules for Co-Driving
 
-Every tab has a control state:
+Because a human and an agent share the same live tab, every tab has an explicit control state:
 
-| State | Meaning |
-| ----- | ------- |
-| `user` | The human is driving; the agent's input is not applied |
-| `agent` | The agent is driving; an overlay covers the page |
-| `shared` | Both may act; used after a handoff |
+| State | Visual Indicator | Behavior |
+| --- | --- | --- |
+| `agent` | Semi-transparent overlay + **Take over** button | Agent or script is driving; clicking **Take over** switches immediately to `shared` |
+| `handoff` | Overlay lifted, top prompt banner shown | Triggered by `page_handoff` or a Handoff node for 2FA, QR codes or checkout confirmation; re-locks once the next target appears (up to 10 min) |
+| `shared` | No overlay | Human and automation act together without pausing; call `page_unlock` when finished |
 
-`page_handoff` releases control to the human, `page_unlock` removes the overlay without pausing the task, `page_lock` takes control back.
+## 3. Strict Locators & Sequenced Event Streams
 
-## Run
+- **Strict single-match rule**: `page_click`, `page_type` and `page_select` require **exactly one** matched element. Zero or multiple matches fail explicitly with match counts instead of guessing the first node.
+- **Zero-drop event stream (`events_wait`)**: every tool response carries an incrementing sequence number `seq`. Pass `since: seq` to `events_wait` (or use `page.on` / `waitForResponse` in the SDKs) to capture every network response, navigation, console error and download triggered by an action.
 
-A run is one execution of a workflow. It records the start time, whether it succeeded, the node that failed, the error message, declared outputs and a failure screenshot.
+## 4. Workflows: Explore Once, Replay with Zero Tokens
 
-Runs are listed in the in-app Runs page; agents read them through the `workflow` tools.
+Let an LLM explore a new task step-by-step first, then lock it down:
 
-## Step
+1. **Record (`workflow_record`)**: wrap a working tool sequence with `action: "start"` and `action: "stop"` to save it directly as a workflow graph.
+2. **Compose visually or via JSON**: connect 22 node types (Start, End, Branch, Loop, Open, Click, Fill, Select, Key, Scroll, Swipe, Stroke, Upload, Wait, Extract, CSV Export, Page Script, Sandboxed Code, Raw CDP, HTTP Request, Download, Handoff, Geetest Captcha).
 
-A step is a node inside a workflow graph. Node types cover navigation, clicking, typing, keys, scrolling, selecting, uploads, canvas strokes, waiting, branching, loops, page scripts, main-process code, raw CDP, HTTP requests, extraction and CSV export.
+`workflow_run` and `workflow_batch` execute the graph inside the main process with **zero LLM round-trips** and full run logging.
 
-Edges connect steps. A condition node exposes one output per branch; a loop node contains its own subgraph.
+## Next Steps
 
-## How a task flows
-
-```text
-you describe / a workflow is chosen
-        ↓
-agent picks tools (MCP) or workflow_run
-        ↓
-steps execute in one tab, with waits and retries
-        ↓
-outputs, files and a run record
-```
-
-## Where things are stored
-
-Everything lives in the app data directory: settings, environments, workflows, sessions and the MCP token. Cookies sit inside each environment's session partition. Nothing is uploaded anywhere; the app only downloads.
-
-## Next
-
-- [Quickstart](/en/guide/quickstart)
-- [Downloads](/en/download)
+- Automate from code: [Python / TypeScript / Go SDK](/en/guide/sdk)
+- Try end-to-end examples: [Copyable Recipes](/en/guide/recipes)

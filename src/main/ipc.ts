@@ -1,5 +1,5 @@
 import { clipboard, dialog, ipcMain } from 'electron'
-import { appendFileSync, copyFileSync, unlinkSync, writeFileSync } from 'fs'
+import { copyFile, unlink, appendFile, writeFile } from 'fs/promises'
 import { join } from 'path'
 import type { Settings, WorkflowEdge, WorkflowNode, WorkflowParam } from '@shared/types'
 import { searchEngines } from '@shared/types'
@@ -8,7 +8,6 @@ import { findWorkflow as findStoredWorkflow } from './services/workflow-store'
 import { buildEnvPrompt, buildTabPrompt } from './services/PromptService'
 import { deleteWorkflow, exportWorkflow, findWorkflow, importWorkflow, runWorkflow, workflowParams, workflowUpdate } from './services/RecordService'
 import { installMarketFile, installMarketUrl, listMarket } from './services/MarketService'
-import { copyConnectInfo } from './services/ConnectService'
 import { downloadCopyLink, downloadOpen, downloadPause, downloadResume, downloadRetry, downloadShow, downloadCancel, downloadTargetDir, downloadsClear } from './services/DownloadService'
 import { runFfmpeg } from './services/ffmpeg'
 import { windows } from './runtime'
@@ -42,7 +41,7 @@ import {
   windowFromSender
 } from './windows'
 import { normalizeUrl, startUrl } from './page'
-import { screenStartWaiters, screenWaiters } from './services/screen-waiters'
+import { abortScreenRecording, screenParts, screenStartWaiters, screenWaiters } from './services/screen-waiters'
 import { createId } from './ids'
 import { buildState, broadcast } from './ipc/state'
 import { registerLayerIpc } from './ipc/layers'
@@ -60,8 +59,6 @@ function paramHint(param: WorkflowParam): string {
   if (param.type === 'checkbox') return param.options.length ? mt('main.paramHint.checkbox', { options: param.options.join(', ') }) : mt('main.paramHint.checkboxAny')
   return mt('main.paramHint.text')
 }
-
-const screenParts = new Map<string, { path: string; bytes: number }>()
 
 async function callTool(name: string, args: Record<string, unknown>): Promise<unknown> {
   return (await import('./services/tool-catalog')).callTool(name, args)
@@ -419,6 +416,7 @@ export function wireIpc(): void {
   })
 
   ipcMain.handle('agent:connect', async () => {
+    const { copyConnectInfo } = await import('./services/ConnectService')
     const data = await copyConnectInfo()
     return { copied: true, url: data.url, file: data.file, cliPath: data.cliPath }
   })
@@ -426,6 +424,17 @@ export function wireIpc(): void {
   ipcMain.handle('settings:update', async (_event, patch: Partial<Settings>) => {
     if (patch.searchEngine !== undefined && !searchEngines.some((item) => item.id === patch.searchEngine)) {
       delete patch.searchEngine
+    }
+    if (patch.port !== undefined) {
+      const p = Math.round(Number(patch.port))
+      if (!Number.isFinite(p) || p < 1024 || p > 65535) delete patch.port
+      else patch.port = p
+    }
+    if (patch.batchConcurrency !== undefined) {
+      patch.batchConcurrency = Math.min(10, Math.max(1, Math.round(Number(patch.batchConcurrency) || 1)))
+    }
+    if (patch.headlessLimit !== undefined) {
+      patch.headlessLimit = Math.min(20, Math.max(1, Math.round(Number(patch.headlessLimit) || 1)))
     }
     if (patch.maxLiveTabs !== undefined) {
       patch.maxLiveTabs = Math.min(20, Math.max(1, Math.round(Number(patch.maxLiveTabs) || 1)))
@@ -447,8 +456,10 @@ export function wireIpc(): void {
       for (const runtime of windows.values()) layoutWindow(runtime.envId)
     }
     broadcast()
-    const { startMcp } = await import('./services/McpService')
-    if (patch.mcpEnabled !== undefined || patch.port !== undefined) await startMcp()
+    if (patch.mcpEnabled !== undefined || patch.port !== undefined) {
+      const { startMcp } = await import('./services/McpService')
+      await startMcp()
+    }
   })
 
   ipcMain.handle('find:query', (event, text: string) => {
@@ -479,33 +490,25 @@ export function wireIpc(): void {
     if (!runtime) return
     runtime.screenRecording = false
     runtime.screenStartedAt = undefined
-    const part = screenParts.get(runtime.envId)
-    screenParts.delete(runtime.envId)
-    if (part) {
-      try {
-        unlinkSync(part.path)
-      } catch {
-        /* 临时文件可能已经没了 */
-      }
-    }
-    screenStartWaiters.get(runtime.envId)?.reject(new Error(message || mt('main.screen.notStarted')))
-    screenStartWaiters.delete(runtime.envId)
+    abortScreenRecording(runtime.envId, message || mt('main.screen.notStarted'))
     broadcast(runtime.envId)
   })
 
-  ipcMain.handle('screen:append', (event, data: Uint8Array) => {
+  ipcMain.handle('screen:append', async (event, data: Uint8Array) => {
     const runtime = windowFromSender(event.sender)
     if (!runtime || !data?.byteLength) return 0
     let part = screenParts.get(runtime.envId)
     if (!part) {
       const path = join(downloadTargetDir(), `screen-${createId('clip')}.mp4`)
-      part = { path: `${path}.part`, bytes: 0 }
+      part = { path: `${path}.part`, bytes: 0, writing: Promise.resolve() }
       screenParts.set(runtime.envId, part)
     }
     const buf = Buffer.from(data)
-    appendFileSync(part.path, buf)
-    part.bytes += buf.length
-    return part.bytes
+    const current = part
+    current.bytes += buf.length
+    current.writing = current.writing.then(() => appendFile(current.path, buf))
+    await current.writing
+    return current.bytes
   })
 
   ipcMain.handle('screen:finish', async (event, payload: { mime?: string }) => {
@@ -513,9 +516,11 @@ export function wireIpc(): void {
     if (!runtime) return ''
     const part = screenParts.get(runtime.envId)
     screenParts.delete(runtime.envId)
+    if (part) await part.writing.catch(() => undefined)
     if (!part || !part.bytes || !String(payload?.mime || '').includes('mp4')) {
       runtime.screenRecording = false
       runtime.screenStartedAt = undefined
+      if (part) await unlink(part.path).catch(() => undefined)
       screenWaiters.get(runtime.envId)?.reject(new Error(mt('main.screen.notMp4')))
       screenWaiters.delete(runtime.envId)
       broadcast(runtime.envId)
@@ -525,13 +530,9 @@ export function wireIpc(): void {
     try {
       await runFfmpeg(['-y', '-i', part.path, '-c', 'copy', '-movflags', '+faststart', path], 120_000)
     } catch {
-      copyFileSync(part.path, path)
+      await copyFile(part.path, path)
     }
-    try {
-      unlinkSync(part.path)
-    } catch {
-      /* 临时文件删不掉不影响结果 */
-    }
+    await unlink(part.path).catch(() => undefined)
     runtime.screenRecording = false
     runtime.screenStartedAt = undefined
     screenWaiters.get(runtime.envId)?.resolve(path)
@@ -553,20 +554,16 @@ export function wireIpc(): void {
     }
     const path = join(downloadTargetDir(), `screen-${createId('clip')}.mp4`)
     const temp = `${path}.part`
-    writeFileSync(temp, Buffer.from(payload.data))
+    await writeFile(temp, Buffer.from(payload.data))
     try {
       // MediaRecorder 直接写出的 mp4 常常没有总时长，播放器不显示结束时间也不能拖进度；
       // 用 ffmpeg 重封装一次，补上 moov/mvhd 的时长信息。
       await runFfmpeg(['-y', '-i', temp, '-c', 'copy', '-movflags', '+faststart', path], 120_000)
     } catch {
       // 没有 ffmpeg 时退回原始文件，至少能播
-      copyFileSync(temp, path)
+      await copyFile(temp, path)
     }
-    try {
-      unlinkSync(temp)
-    } catch {
-      /* 临时文件删不掉不影响结果 */
-    }
+    await unlink(temp).catch(() => undefined)
     runtime.screenRecording = false
     runtime.screenStartedAt = undefined
     screenWaiters.get(runtime.envId)?.resolve(path)
