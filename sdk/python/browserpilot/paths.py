@@ -6,7 +6,6 @@ App 在启动时把 userData 固定成「系统配置目录/BrowserPilot」，
 
 from __future__ import annotations
 
-import hashlib
 import ntpath
 import os
 import posixpath
@@ -16,7 +15,6 @@ from pathlib import Path
 __all__ = [
     'app_data_root',
     'mcp_file',
-    'sock_file',
     'data_home',
     'sdk_dir',
     'downloads_dir',
@@ -58,25 +56,11 @@ def app_data_root(platform=None, env=None):
 
 def mcp_file(platform=None, env=None):
     """`%APPDATA%\\BrowserPilot\\mcp.json` / `~/Library/Application Support/...` / `~/.config/...`"""
-    return _join(platform or sys.platform, app_data_root(platform, env), 'BrowserPilot', 'mcp.json')
-
-
-def sock_file(platform=None, env=None):
-    """本机 IPC Socket 确定性地址（与 Electron 主进程及 Go CLI 一致）。"""
-    platform = platform or sys.platform
-    env = os.environ if env is None else env
-    override = (_get(env, 'BROWSERPILOT_SOCK') or '').strip()
+    effective_env = os.environ if env is None else env
+    override = (_get(effective_env, 'BROWSERPILOT_MCP_FILE') or '').strip()
     if override:
         return override
-    dir_path = _join(platform, app_data_root(platform, env), 'BrowserPilot')
-    norm = dir_path.replace('\\', '/').rstrip('/').lower()
-    digest = hashlib.sha256(norm.encode('utf-8')).hexdigest()[:12]
-    if platform == 'win32':
-        return f'\\\\.\\pipe\\browserpilot-{digest}'
-    candidate = posixpath.join(dir_path.replace('\\', '/'), 'browserpilot.sock')
-    if len(candidate.encode('utf-8')) >= 100:
-        return f'/tmp/browserpilot-{digest}.sock'
-    return candidate
+    return _join(platform or sys.platform, app_data_root(platform, env), 'BrowserPilot', 'mcp.json')
 
 
 def data_home(env=None):

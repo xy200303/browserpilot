@@ -21,7 +21,7 @@ BrowserPilot 是给 Agent 用的本机浏览器。一个进程里可以开多套
 
 ## 命令行
 
-MCP 不可用时，直接运行 `browserpilot`（支持 Windows / macOS / Linux）。默认通过本机内核级本地 Socket（macOS / Linux 为 `browserpilot.sock`，Windows 为命名管道）快速直连，**不依赖 `mcp.json` 或设置里的 MCP 端口开关**；窗口没开时会自动拉起 BrowserPilot。若需调用远程服务器上的实例，传 `--api <https://host/api> --token <令牌>`（或设置环境变量 `BROWSERPILOT_API` 与 `BROWSERPILOT_TOKEN`）。
+MCP 不可用时，直接运行 `browserpilot`（支持 Windows / macOS / Linux）。默认自动读取本机 `mcp.json` 连接本地 `/api/*`（窗口没开时会自动拉起 BrowserPilot）；若需调用远程服务器上的实例，传 `--api <https://host/api> --token <令牌>`（或设置环境变量 `BROWSERPILOT_API` 与 `BROWSERPILOT_TOKEN`）。
 
 ```text
 browserpilot tools

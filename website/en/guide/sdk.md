@@ -96,11 +96,11 @@ func main() {
 
 :::
 
-## Dual-Mode Transport: Local Socket Default + Remote `api/token`
+## Local & Remote Modes over `/api/*`
 
-All three SDKs and the CLI share the exact same two-mode architecture (while `/mcp` stays strictly dedicated to MCP protocol clients):
+`/mcp` stays strictly dedicated to MCP protocol clients; all three SDKs and the CLI talk uniformly over `/api/*`:
 
-1. **Local Fast Socket Mode (Default)**: With no connection arguments, `launch()` and `connect()` talk directly over the OS-native local IPC socket (`<userData>/browserpilot.sock` on macOS / Linux, Named Pipe `\\.\pipe\browserpilot-<hash>` on Windows). **Zero `mcp.json` dependency, zero TCP ports, immune to system proxies, and works even when the HTTP MCP switch is turned off.**
+1. **Local Auto-Discovery (Default)**: With no connection arguments, `launch()` and `connect()` read your local `mcp.json` and call `/api/*` on `127.0.0.1` (bypassing system proxies automatically, and auto-launching BrowserPilot on `launch()` if closed).
 2. **Remote HTTP Mode**: Pass `api` and `token` (or set `BROWSERPILOT_API` + `BROWSERPILOT_TOKEN`) to drive a remote BrowserPilot server over HTTP/HTTPS `/api/*` + Bearer Token without ever spawning a local process:
 
 ::: code-group
@@ -136,7 +136,7 @@ bp, err := browserpilot.Launch(
 In default local mode, `launch()` prefers your existing desktop installation so your logins stay intact:
 
 1. **`BROWSERPILOT_EXE` environment variable**: explicit executable path (useful in CI or portable setups).
-2. **Running local instance**: probes the local IPC socket (`BROWSERPILOT_SOCK` overrides the path). If BrowserPilot is already open, the SDK attaches directly without spawning a second process.
+2. **Running local instance**: reads `mcp.json` and probes `/api/tools`. If BrowserPilot is already open, the SDK attaches directly without spawning a second process.
 3. **Standard desktop install paths**: `%LOCALAPPDATA%\Programs\BrowserPilot\` on Windows, `/Applications/BrowserPilot.app` on macOS, `/opt/BrowserPilot/` on Linux.
 4. **SDK cache & on-demand archive**: on clean machines where none of the above exist, downloads the matching `v<version>` archive into `~/.browserpilot/sdk/<version>/` and verifies its SHA-256 digest (`BROWSERPILOT_OFFLINE=1` disables network downloads).
 

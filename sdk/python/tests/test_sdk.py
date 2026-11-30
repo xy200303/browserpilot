@@ -40,8 +40,8 @@ from browserpilot import (
     launch,
     locate_app,
     mcp_file,
+    normalize_api_url,
     read_endpoint,
-    sock_file,
 )
 from browserpilot.install import AppLocation
 
@@ -1214,161 +1214,32 @@ class ClientExtrasTest(SdkTest):
         self.assertEqual(bp.passwords('env-default'), [{'site': 'example.com'}])
         self.assertEqual(server.calls[-1]['args'], {'env': 'env-default'})
 
-    def test_dual_mode_sock_and_remote_api(self):
-        # 1. sock_file 跨平台推导与环境变量覆盖
+    def test_local_mcp_file_and_remote_api_mode(self):
         self.assertEqual(
-            sock_file('win32', {'BROWSERPILOT_SOCK': r'\\.\pipe\custom-bp'}),
-            r'\\.\pipe\custom-bp',
+            mcp_file('win32', {'BROWSERPILOT_MCP_FILE': r'D:\custom\mcp.json'}),
+            r'D:\custom\mcp.json',
         )
-        self.assertRegex(
-            sock_file('win32', {'APPDATA': r'C:\Users\Alice\AppData\Roaming'}),
-            r'^\\\\\.\\pipe\\browserpilot-[0-9a-f]{12}$',
-        )
-        self.assertEqual(
-            sock_file('linux', {'XDG_CONFIG_HOME': '/home/alice/.config'}),
-            '/home/alice/.config/BrowserPilot/browserpilot.sock',
-        )
+        self.assertEqual(normalize_api_url('http://10.0.0.8:39221'), 'http://10.0.0.8:39221/api')
+        self.assertEqual(normalize_api_url('https://bp.example.com/api/'), 'https://bp.example.com/api')
 
-        # 2. 远程 api + token 模式
         server = self.serve()
-        remote_bp = launch(api=server.api, token=server.endpoint['token'])
+        tmp_dir = tempfile.mkdtemp()
+        tmp_mcp = os.path.join(tmp_dir, 'mcp.json')
+        Path(tmp_mcp).write_text(json.dumps(server.endpoint), encoding='utf-8')
+        with mock.patch.dict(os.environ, {'BROWSERPILOT_MCP_FILE': tmp_mcp}):
+            local_bp = connect()
+            self.addCleanup(local_bp.close)
+            self.assertEqual(local_bp.new_page().id, 'tab-test')
+
+        remote_bp = launch(api=server.api[:-4], token=server.endpoint['token'])
         self.addCleanup(remote_bp.close)
+        self.assertEqual(remote_bp.transport.endpoint.api, server.api)
         self.assertEqual(remote_bp.new_page().id, 'tab-test')
 
         with self.assertRaises(TransportError):
             launch(api=server.api)
         with self.assertRaises(TransportError):
             connect(api=server.api, token='wrong-token')
-
-        # 3. 本地 Socket 模式（Unix Domain Socket / Windows Named Pipe 免 Token）
-        if sys.platform == 'win32':
-            import ctypes
-
-            pipe_name = f'\\\\.\\pipe\\bp-py-unit-{os.getpid()}-{int(time.time() * 1000)}'
-            k32 = ctypes.windll.kernel32
-            k32.CreateNamedPipeW.restype = ctypes.c_void_p
-            stop_evt = threading.Event()
-
-            def handle_pipe(h):
-                buf = ctypes.create_string_buffer(8192)
-                read_n = ctypes.c_ulong(0)
-                k32.ReadFile(ctypes.c_void_p(h), buf, 8192, ctypes.byref(read_n), None)
-                req_raw = buf.raw[: read_n.value].decode('utf-8', 'replace')
-                if 'GET /api/tools' in req_raw:
-                    payload = f'{{"version":"{install_mod.APP_VERSION}","tools":[{{"name":"env_list","description":"d","inputSchema":{{}}}}]}}'.encode()
-                else:
-                    payload = b'{"ok":true,"via":"sock"}'
-                resp = (
-                    b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: '
-                    + str(len(payload)).encode()
-                    + b'\r\nConnection: close\r\n\r\n'
-                    + payload
-                )
-                written = ctypes.c_ulong(0)
-                k32.WriteFile(ctypes.c_void_p(h), resp, len(resp), ctypes.byref(written), None)
-                k32.FlushFileBuffers(ctypes.c_void_p(h))
-                k32.DisconnectNamedPipe(ctypes.c_void_p(h))
-                k32.CloseHandle(ctypes.c_void_p(h))
-
-            ready_evt = threading.Event()
-
-            def serve_pipe():
-                next_h = None
-                while not stop_evt.is_set():
-                    h = next_h or k32.CreateNamedPipeW(
-                        ctypes.c_wchar_p(pipe_name),
-                        0x00000003,
-                        0x00000000,
-                        16,
-                        65536,
-                        65536,
-                        0,
-                        None,
-                    )
-                    next_h = None
-                    invalid = ctypes.c_void_p(-1).value
-                    if not h or h == invalid:
-                        ready_evt.set()
-                        break
-                    ready_evt.set()
-                    connected = k32.ConnectNamedPipe(ctypes.c_void_p(h), None)
-                    if not connected and k32.GetLastError() != 535:
-                        k32.CloseHandle(ctypes.c_void_p(h))
-                        continue
-                    if stop_evt.is_set():
-                        k32.CloseHandle(ctypes.c_void_p(h))
-                        break
-                    # 先创建下一个管道实例再处理当前请求，避免客户端连续调用时管道实例数短暂归零
-                    next_h = k32.CreateNamedPipeW(
-                        ctypes.c_wchar_p(pipe_name),
-                        0x00000003,
-                        0x00000000,
-                        16,
-                        65536,
-                        65536,
-                        0,
-                        None,
-                    )
-                    threading.Thread(target=handle_pipe, args=(h,), daemon=True).start()
-                if next_h:
-                    k32.CloseHandle(ctypes.c_void_p(next_h))
-
-            t = threading.Thread(target=serve_pipe, daemon=True)
-            t.start()
-            ready_evt.wait(timeout=2)
-            try:
-                local_bp = connect(sock=pipe_name)
-                self.assertEqual(len(local_bp.transport.tools()), 1)
-                self.assertEqual(local_bp.call('env_list', {})['via'], 'sock')
-                local_bp.close()
-            finally:
-                stop_evt.set()
-                try:
-                    with open(pipe_name, 'r+b', buffering=0):
-                        pass
-                except OSError:
-                    pass
-        else:
-            import socketserver
-
-            sock_path = os.path.join(tempfile.mkdtemp(), 'bp.sock')
-
-            class _UnixHandler(BaseHTTPRequestHandler):
-                def address_string(self) -> str:
-                    return 'unix'
-
-                def log_message(self, fmt: str, *args) -> None:
-                    return
-
-                def _reply_bytes(self, payload: bytes) -> None:
-                    self.send_response(200)
-                    self.send_header('Content-Type', 'application/json')
-                    self.send_header('Content-Length', str(len(payload)))
-                    self.end_headers()
-                    self.wfile.write(payload)
-
-                def do_GET(self) -> None:
-                    self._reply_bytes(
-                        f'{{"version":"{install_mod.APP_VERSION}","tools":[{{"name":"env_list","description":"d","inputSchema":{{}}}}]}}'.encode()
-                    )
-
-                def do_POST(self) -> None:
-                    length = int(self.headers.get('Content-Length') or 0)
-                    if length > 0:
-                        self.rfile.read(length)
-                    self._reply_bytes(b'{"ok":true,"via":"sock"}')
-
-            srv = socketserver.ThreadingUnixStreamServer(sock_path, _UnixHandler)
-            t = threading.Thread(target=srv.serve_forever, daemon=True)
-            t.start()
-            try:
-                local_bp = connect(sock=sock_path)
-                self.assertEqual(len(local_bp.transport.tools()), 1)
-                self.assertEqual(local_bp.call('env_list', {})['via'], 'sock')
-                local_bp.close()
-            finally:
-                srv.shutdown()
-                srv.server_close()
 
 
 if __name__ == '__main__':

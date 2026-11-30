@@ -1,6 +1,6 @@
 import { defineConfig } from 'vitepress'
 
-const APP_VERSION = '0.23.0'
+const APP_VERSION = '0.23.1'
 const SITE_ORIGIN = 'https://browser.xyun.dev'
 const BASE = '/'
 const SITE_URL = `${SITE_ORIGIN}${BASE}`

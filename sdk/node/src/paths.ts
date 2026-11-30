@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -15,28 +14,9 @@ export function appDataRoot(platform: NodeJS.Platform = process.platform, env = 
 
 /** `%APPDATA%\BrowserPilot\mcp.json` / `~/Library/Application Support/...` / `~/.config/...` */
 export function mcpFile(platform: NodeJS.Platform = process.platform, env = process.env): string {
-  return join(appDataRoot(platform, env), 'BrowserPilot', 'mcp.json')
-}
-
-/**
- * 本机 IPC Socket 确定性地址（与 Electron 主进程及 Go CLI 完全一致）：
- * - Windows: `\\.\pipe\browserpilot-<hash12>`
- * - macOS / Linux: `<userData>/browserpilot.sock`（超长路径回退 `/tmp/browserpilot-<hash12>.sock`）
- * 可用 `BROWSERPILOT_SOCK` 显式覆盖。
- */
-export function sockFile(platform: NodeJS.Platform = process.platform, env = process.env): string {
-  const override = env.BROWSERPILOT_SOCK?.trim()
+  const override = env.BROWSERPILOT_MCP_FILE?.trim()
   if (override) return override
-  const dir =
-    platform === 'win32'
-      ? `${appDataRoot(platform, env).replace(/[\\/]+$/, '')}\\BrowserPilot`
-      : `${appDataRoot(platform, env).replace(/\/+$/, '')}/BrowserPilot`
-  const norm = dir.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
-  const hash = createHash('sha256').update(norm).digest('hex').slice(0, 12)
-  if (platform === 'win32') return `\\\\.\\pipe\\browserpilot-${hash}`
-  const candidate = `${dir.replace(/\\/g, '/')}/browserpilot.sock`
-  if (Buffer.byteLength(candidate, 'utf8') >= 100) return `/tmp/browserpilot-${hash}.sock`
-  return candidate
+  return join(appDataRoot(platform, env), 'BrowserPilot', 'mcp.json')
 }
 
 /** SDK 自己的目录：下载缓存和便携副本都放这儿。 */

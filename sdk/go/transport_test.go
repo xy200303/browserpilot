@@ -3,7 +3,6 @@ package browserpilot
 import (
 	"context"
 	"errors"
-	"net/http"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -190,68 +189,45 @@ func TestReadEndpoint(t *testing.T) {
 	}
 }
 
-func TestDualModeSockAndRemoteAPI(t *testing.T) {
-	// 1. SockFile 平台确定性推导与覆盖
-	custom := SockFile("win32", func(k string) string {
-		if k == "BROWSERPILOT_SOCK" {
-			return `\\.\pipe\custom-bp`
+func TestLocalMCPFileAndRemoteAPI(t *testing.T) {
+	custom := MCPFile("win32", func(k string) string {
+		if k == "BROWSERPILOT_MCP_FILE" {
+			return `D:\custom\mcp.json`
 		}
 		return ""
 	})
-	if custom != `\\.\pipe\custom-bp` {
-		t.Fatalf("BROWSERPILOT_SOCK 覆盖未生效：%s", custom)
+	if custom != `D:\custom\mcp.json` {
+		t.Fatalf("BROWSERPILOT_MCP_FILE 覆盖未生效：%s", custom)
 	}
-	linuxSock := SockFile("linux", func(k string) string {
-		if k == "XDG_CONFIG_HOME" {
-			return "/home/alice/.config"
-		}
-		return ""
-	})
-	if linuxSock != "/home/alice/.config/BrowserPilot/browserpilot.sock" {
-		t.Fatalf("linux sock 路径不对：%s", linuxSock)
+	if got := NormalizeAPIURL("http://10.0.0.8:39221"); got != "http://10.0.0.8:39221/api" {
+		t.Fatalf("NormalizeAPIURL 未补齐 /api：%s", got)
 	}
 
-	// 2. 本地 Socket 免 Token 快速通道
-	var sawAuthHeader bool
-	sock := startLocalSocketTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "" {
-			sawAuthHeader = true
-		}
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/api/tools" {
-			_, _ = w.Write([]byte(`{"version":"` + APPVersion + `","tools":[{"name":"env_list","description":"d","inputSchema":{}}]}`))
-			return
-		}
-		if r.URL.Path == "/api/call" {
-			_, _ = w.Write([]byte(`{"ok":true,"via":"sock"}`))
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	}))
-
-	localBP, err := Connect(context.Background(), WithSock(sock))
+	fake := startFakeServer(t, fakeServerOptions{})
+	tmpMCP := t.TempDir() + "/mcp.json"
+	epBytes := `{"url":"` + fake.endpoint().URL + `","api":"` + fake.endpoint().API + `","token":"` + fake.endpoint().Token + `"}`
+	if err := writeFile(tmpMCP, epBytes); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BROWSERPILOT_MCP_FILE", tmpMCP)
+	localBP, err := Connect(context.Background())
 	if err != nil {
-		t.Fatalf("本地 Socket Connect 失败：%v", err)
+		t.Fatalf("本地 mcp.json Connect 失败：%v", err)
 	}
 	defer localBP.Close()
-	if got := len(localBP.Transport().Tools(context.Background())); got != 1 {
-		t.Fatalf("期望 1 个工具，实际 %d", got)
-	}
-	data, err := localBP.Call(context.Background(), "env_list", nil)
-	if err != nil || data["via"] != "sock" {
-		t.Fatalf("本地 Socket Call 失败：%v %#v", err, data)
-	}
-	if sawAuthHeader {
-		t.Fatal("本地 Socket 模式不应发送 Authorization 头")
+	if _, err := localBP.NewPage(context.Background(), "https://example.com"); err != nil {
+		t.Fatalf("本地 NewPage 失败：%v", err)
 	}
 
-	// 3. 远程 api + token 模式
-	fake := startFakeServer(t, fakeServerOptions{})
-	remoteBP, err := Launch(context.Background(), WithRemote(fake.endpoint().API, fake.endpoint().Token))
+	rootURL := strings.TrimSuffix(fake.endpoint().API, "/api")
+	remoteBP, err := Launch(context.Background(), WithRemote(rootURL, fake.endpoint().Token))
 	if err != nil {
 		t.Fatalf("远程 WithRemote Launch 失败：%v", err)
 	}
 	defer remoteBP.Close()
+	if remoteBP.Transport().Endpoint.API != fake.endpoint().API {
+		t.Fatalf("远程 API 未规范化：%s", remoteBP.Transport().Endpoint.API)
+	}
 	if _, err := remoteBP.NewPage(context.Background(), "https://example.com"); err != nil {
 		t.Fatalf("远程 NewPage 失败：%v", err)
 	}

@@ -40,7 +40,6 @@ type launchOptions struct {
 	timeout       time.Duration
 	exe           string
 	version       string
-	sock          string
 	api           string
 	token         string
 	endpoint      *Endpoint
@@ -81,11 +80,6 @@ func WithVersion(version string) Option {
 // WithEndpoint 直接连一个已知端点，跳过发现流程，也不启动任何进程。
 func WithEndpoint(endpoint Endpoint) Option {
 	return func(options *launchOptions) { options.endpoint = &endpoint }
-}
-
-// WithSock 显式覆盖本机 IPC Socket 路径（默认自动按当前系统用户推导）。
-func WithSock(sock string) Option {
-	return func(options *launchOptions) { options.sock = sock }
 }
 
 // WithRemote 使用远程调用模式：连接远端 `/api` 地址并携带 Bearer Token，不探测或拉起本机进程。
@@ -440,7 +434,7 @@ func resolveRemoteOrEndpoint(options *launchOptions) (*Endpoint, error) {
 }
 
 // Connect 连上一个已经跑着的 BrowserPilot，不启动任何进程。
-// 默认走本机 Socket；通过 WithRemote / WithEndpoint 或环境变量指定 api+token 时走远程 HTTP。
+// 默认读取本机 mcp.json 连接 `/api`；通过 WithRemote / WithEndpoint 或环境变量指定 api+token 时走远程 `/api`。
 func Connect(ctx context.Context, opts ...Option) (*BrowserPilot, error) {
 	options := newLaunchOptions(opts)
 
@@ -452,7 +446,10 @@ func Connect(ctx context.Context, opts ...Option) (*BrowserPilot, error) {
 	if explicit != nil {
 		endpoint = *explicit
 	} else {
-		endpoint = LocalEndpoint(options.sock)
+		endpoint, err = ReadEndpoint("")
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	transport := NewTransport(endpoint)
@@ -463,8 +460,8 @@ func Connect(ctx context.Context, opts ...Option) (*BrowserPilot, error) {
 }
 
 // Launch 拿到一个可用的 BrowserPilot：
-// - 传入远端 api+token（或 WithEndpoint / 环境变量）时直接连远端，不启动本机进程；
-// - 默认走本机 Socket：已经在跑就连上去，没跑就找到装好的那份拉起来并等本机通道就绪。
+// - 传入远端 api+token（或 WithEndpoint / 环境变量）时直接连远端 `/api`，不启动本机进程；
+// - 默认读取本机 mcp.json 连接 `/api`：已经在跑就连上去，没跑就找到装好的那份拉起来并等端点就绪。
 func Launch(ctx context.Context, opts ...Option) (*BrowserPilot, error) {
 	options := newLaunchOptions(opts)
 	logf := options.logf()
@@ -478,14 +475,9 @@ func Launch(ctx context.Context, opts ...Option) (*BrowserPilot, error) {
 		return connectEndpoint(ctx, *explicit, options)
 	}
 
-	targetSock := strings.TrimSpace(options.sock)
-	if targetSock == "" {
-		targetSock = SockFilePath()
-	}
-
-	// 1. 本机已经有一个实例在跑：直接走本地 Socket 连，绝不拉起第二个。
+	// 1. 本机已经有一个实例在跑：直接连，绝不拉起第二个。
 	if options.exe == "" {
-		if running := runningEndpoint(ctx, targetSock); running != nil {
+		if running := runningEndpoint(ctx); running != nil {
 			logf("连上已经在跑的实例 " + running.Label())
 			return connectEndpoint(ctx, *running, options)
 		}
@@ -520,11 +512,11 @@ func Launch(ctx context.Context, opts ...Option) (*BrowserPilot, error) {
 		logf("用已有的 " + app.Exe)
 	}
 
-	// 3. 拉起来并等本机 Socket 就绪。
+	// 3. 拉起来并等 mcp.json 就绪。
 	if err := spawnApp(app.Exe); err != nil {
 		return nil, err
 	}
-	endpoint, err := waitForEndpoint(ctx, targetSock, options.timeout, logf)
+	endpoint, err := waitForEndpoint(ctx, options.timeout, logf)
 	if err != nil {
 		return nil, err
 	}
@@ -565,8 +557,11 @@ func applyHeadless(ctx context.Context, transport *Transport, env string, headle
 	return err
 }
 
-func runningEndpoint(ctx context.Context, targetSock string) *Endpoint {
-	endpoint := LocalEndpoint(targetSock)
+func runningEndpoint(ctx context.Context) *Endpoint {
+	endpoint, err := ReadEndpoint("")
+	if err != nil {
+		return nil
+	}
 	if !NewTransport(endpoint).Ping(ctx) {
 		return nil
 	}
@@ -581,17 +576,20 @@ func spawnApp(exe string) error {
 	return command.Process.Release()
 }
 
-func waitForEndpoint(ctx context.Context, targetSock string, timeout time.Duration, logf func(string)) (Endpoint, error) {
+func waitForEndpoint(ctx context.Context, timeout time.Duration, logf func(string)) (Endpoint, error) {
 	deadline := time.Now().Add(timeout)
-	endpoint := LocalEndpoint(targetSock)
+	file := MCPFilePath()
 	announced := false
 	for {
-		if NewTransport(endpoint).Ping(ctx) {
-			return endpoint, nil
+		if endpoint, err := ReadEndpoint(file); err == nil {
+			if NewTransport(endpoint).Ping(ctx) {
+				return endpoint, nil
+			}
 		}
 		if time.Now().After(deadline) {
 			return Endpoint{}, newInstallError(fmt.Sprintf(
-				"等了 %ds，BrowserPilot 本地通道 %s 仍未就绪。", int(timeout/time.Second), targetSock))
+				"等了 %ds，BrowserPilot 还没把 %s 写好或者端口不通。打开 BrowserPilot 的 设置 → 通用，确认 MCP 是开着的。",
+				int(timeout/time.Second), file))
 		}
 		if !announced {
 			announced = true

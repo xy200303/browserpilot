@@ -92,14 +92,14 @@ if (!gotLock) {
         .then((mod) => mod.startMcp())
         .catch((error) => console.error('[mcp]', error))
     }
-    // 首屏挂载后再起本地 Socket 与 MCP，别和 React 挂载抢主线程
+    // 首屏挂载后再起本地 HTTP 服务（/mcp 与 /api），别和 React 挂载抢主线程
     setTimeout(startMcpLater, 500).unref()
   })
 
   app.on('before-quit', () => {
     storage.flushEnvs()
     storage.flushHistory()
-    void import('./services/McpService').then((mod) => mod.stopIpc()).catch(() => undefined)
+    void import('./services/McpService').then((mod) => mod.stopMcp()).catch(() => undefined)
   })
 
 app.on('window-all-closed', () => {

@@ -3,13 +3,13 @@ import type { zhCN } from './zh-CN'
 
 export const enUS: MessageShape<typeof zhCN> = {
   hero: {
-    notice: { tag: 'v0.23.0', text: 'Zero-config local IPC Socket by default for CLI & SDKs, plus remote api + token mode' },
+    notice: { tag: 'v0.23.1', text: 'Clean /mcp & /api split: CLI and all 3 SDKs unify on /api for local auto-discovery & remote servers' },
     kicker: 'LOCAL MCP · SDK · WORKFLOW ENGINE',
     title: ['The browser you are signed in to,', 'now driven by your agent.'],
     titleMobile: ['Already signed in,', 'your agent drives.'],
     sub: 'Sessions stay in isolated local environments. You sign in or pass 2FA once; your AI agent and scripts continue in that exact same window — no second headless browser, no cookie exports, instant human takeover anytime.',
     cta: {
-      download: 'Download v0.23.0',
+      download: 'Download v0.23.1',
       docs: '60s Quickstart',
       sdk: 'Explore SDKs'
     },
@@ -158,9 +158,9 @@ export const enUS: MessageShape<typeof zhCN> = {
       { src: '/shots/workflow.png', title: '22-Node Visual Canvas', desc: 'Compose navigation, clicks, loops, branches, scripts, raw CDP and captcha solvers as portable JSON.' }
     ],
     specs: [
-      { k: 'Release & Platforms', v: 'v0.23.0 · Windows x64, macOS Apple Silicon (arm64), Linux x64' },
+      { k: 'Release & Platforms', v: 'v0.23.1 · Windows x64, macOS Apple Silicon (arm64), Linux x64' },
       { k: 'Core Stack', v: 'Electron 45 · Chromium · React 19 · TypeScript 5 · Chrome DevTools Protocol' },
-      { k: 'Security Boundary', v: 'Local CLI & SDKs use OS-isolated IPC Socket; HTTP MCP & remote API default to 127.0.0.1 with Bearer token' },
+      { k: 'Security Boundary', v: 'MCP (/mcp) & HTTP API (/api) bind to 127.0.0.1 by default with random Bearer token and Origin validation' },
       { k: 'Resource Control', v: 'Background tab throttling & auto-hibernation (default 4 live tabs per window), configurable headless cap' },
       { k: 'Local Data Path', v: 'Windows %APPDATA%\\BrowserPilot · macOS ~/Library/Application Support/BrowserPilot · Linux ~/.config/BrowserPilot' },
       { k: 'Source & Signing', v: 'Public source repository (no OSS redistribution license yet); installers are currently unsigned' }
@@ -199,7 +199,7 @@ export const enUS: MessageShape<typeof zhCN> = {
   final: {
     title: 'Install once, <span>hand tedious web work to your agent</span>',
     sub: 'Open BrowserPilot, paste the setup prompt into your coding agent, or attach in three lines of Python, TypeScript or Go.',
-    download: 'Download v0.23.0',
+    download: 'Download v0.23.1',
     docs: 'Read Quickstart',
     footnote: '100% Local · Zero Cloud Upload · Windows / macOS / Linux · © 2026 BrowserPilot'
   }

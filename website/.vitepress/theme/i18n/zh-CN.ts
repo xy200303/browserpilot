@@ -1,12 +1,12 @@
 export const zhCN = {
   hero: {
-    notice: { tag: 'v0.23.0', text: 'CLI 与三语言 SDK 默认走本地常驻 Socket，同时支持 api + token 远程调用' },
+    notice: { tag: 'v0.23.1', text: '/mcp 与 /api 职责分离，CLI 与三语言 SDK 统一走 /api（支持本机自动发现与远程调用）' },
     kicker: 'LOCAL MCP · SDK · WORKFLOW ENGINE',
     title: ['你已经登录的浏览器，', 'Agent 接着用。'],
     titleMobile: ['你已经登录，', 'Agent 接着点。'],
     sub: '登录态留在独立的本机环境里。人在窗口里完成登录或扫码，Agent 与脚本接着操作同一扇窗口——不用另起无头浏览器，不用搬运 Cookie，人随时能一键接管。',
     cta: {
-      download: '下载桌面版 v0.23.0',
+      download: '下载桌面版 v0.23.1',
       docs: '60 秒快速接入',
       sdk: '浏览 SDK 文档'
     },
@@ -155,9 +155,9 @@ export const zhCN = {
       { src: '/shots/workflow.png', title: '可视化节点编辑器', desc: '22 种节点覆盖导航、点击、循环、条件判断、脚本、原生 CDP 与验证码识别，导入导出均为纯 JSON。' }
     ],
     specs: [
-      { k: '当前版本与平台', v: 'v0.23.0 · 支持 Windows x64、macOS Apple Silicon (arm64)、Linux x64' },
+      { k: '当前版本与平台', v: 'v0.23.1 · 支持 Windows x64、macOS Apple Silicon (arm64)、Linux x64' },
       { k: '技术底座', v: 'Electron 45 · Chromium · React 19 · TypeScript 5 · Chrome DevTools Protocol' },
-      { k: '安全边界', v: '本机 CLI / SDK 走用户隔离 Socket，HTTP MCP 与远程 API 默认监听 127.0.0.1 并校验随机 Bearer 令牌' },
+      { k: '安全边界', v: 'MCP (/mcp) 与程序面 (/api) 默认仅监听 127.0.0.1，强制校验随机 Bearer 令牌与 Origin 头' },
       { k: '资源调度', v: '后台标签自动节流与闲置休眠（默认活跃上限 4），无头窗口并发上限可在设置调整' },
       { k: '本机数据目录', v: 'Windows 位于 %APPDATA%\\BrowserPilot，macOS 位于 ~/Library/Application Support/BrowserPilot，整目录拷贝即可备份' },
       { k: '安装包与源码说明', v: '源码公开可读（仓库暂未附开源 LICENSE，再分发需作者授权）；安装包未做商业代码签名' }
@@ -196,7 +196,7 @@ export const zhCN = {
   final: {
     title: '装好桌面端，<span>把重复的网页活交给它</span>',
     sub: '打开一次 BrowserPilot，复制提示词发给你的 Agent，或者用三行 SDK 代码连上已经登录的窗口。',
-    download: '下载最新版 v0.23.0',
+    download: '下载最新版 v0.23.1',
     docs: '阅读快速上手',
     footnote: '本机运行 · 零云端上传 · 支持 Windows / macOS / Linux · © 2026 BrowserPilot'
   }

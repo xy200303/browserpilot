@@ -1,9 +1,9 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'http'
 import { createHash, randomBytes, timingSafeEqual } from 'crypto'
 import { app } from 'electron'
-import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync } from 'fs'
+import { chmodSync, existsSync, readFileSync } from 'fs'
 import { writeJsonAtomic } from './json-file'
-import { dirname, join } from 'path'
+import { join } from 'path'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
@@ -13,32 +13,14 @@ import { waitEvents } from './events'
 import { mt } from '../i18n'
 
 let httpServer: ReturnType<typeof createServer> | null = null
-let ipcServer: ReturnType<typeof createServer> | null = null
-let ipcListeningPath: string | null = null
 let token = randomBytes(24).toString('hex')
 
 function endpointFile(): string {
   return join(storage.userData(), 'mcp.json')
 }
 
-export function ipcSocketPath(userDataDir = storage.userData()): string {
-  const override = process.env.BROWSERPILOT_SOCK?.trim()
-  if (override) return override
-  const norm = userDataDir.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
-  const hash = createHash('sha256').update(norm).digest('hex').slice(0, 12)
-  if (process.platform === 'win32') {
-    return `\\\\.\\pipe\\browserpilot-${hash}`
-  }
-  const candidate = join(userDataDir, 'browserpilot.sock')
-  if (Buffer.byteLength(candidate, 'utf8') >= 100) {
-    return `/tmp/browserpilot-${hash}.sock`
-  }
-  return candidate
-}
-
-export function mcpConnectInfo(): { url: string; api: string; sock: string; token: string; file: string; port: number } {
+export function mcpConnectInfo(): { url: string; api: string; token: string; file: string; port: number } {
   const file = endpointFile()
-  const sock = ipcSocketPath()
   let url = `http://127.0.0.1:${storage.settings.port}/mcp`
   let api = `http://127.0.0.1:${storage.settings.port}/api`
   let current = token
@@ -50,7 +32,7 @@ export function mcpConnectInfo(): { url: string; api: string; sock: string; toke
   } catch {
     /* 还没起过服务，用内存里的 */
   }
-  return { url, api, sock, token: current, file, port: storage.settings.port }
+  return { url, api, token: current, file, port: storage.settings.port }
 }
 
 function headerOf(req: IncomingMessage, name: string): string | undefined {
@@ -127,62 +109,7 @@ function buildMcp(): Server {
   return server
 }
 
-async function ensureIpcServer(): Promise<void> {
-  if (ipcServer) return
-  const sock = ipcSocketPath()
-  if (process.platform !== 'win32') {
-    mkdirSync(dirname(sock), { recursive: true })
-    if (existsSync(sock)) {
-      try {
-        unlinkSync(sock)
-      } catch {
-        /* 清理残留 sock 失败交给 listen 报错 */
-      }
-    }
-  }
-  const srv = createServer(async (req, res) => {
-    try {
-      await handleIpc(req, res)
-    } catch (error) {
-      reply(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
-    }
-  })
-  await new Promise<void>((resolve, reject) => {
-    srv.once('error', reject)
-    srv.listen(sock, () => resolve())
-  })
-  if (process.platform !== 'win32') {
-    try {
-      chmodSync(sock, 0o600)
-    } catch {
-      /* 文件系统不支持权限时忽略 */
-    }
-  }
-  ipcServer = srv
-  ipcListeningPath = sock
-}
-
-export async function stopIpc(): Promise<void> {
-  const srv = ipcServer
-  const sock = ipcListeningPath
-  ipcServer = null
-  ipcListeningPath = null
-  if (srv) {
-    srv.closeAllConnections?.()
-    await new Promise<void>((resolve) => srv.close(() => resolve()))
-  }
-  if (sock && process.platform !== 'win32' && existsSync(sock)) {
-    try {
-      unlinkSync(sock)
-    } catch {
-      /* 退出清理忽略 */
-    }
-  }
-}
-
 export async function startMcp(): Promise<void> {
-  // 本机 IPC Socket 始终常驻开启（供本机 CLI 与 SDK 零配置高速调用，不受 TCP MCP 开关影响）
-  await ensureIpcServer().catch((error) => console.error('[ipc-sock]', error))
   await stopMcp()
   if (!storage.settings.mcpEnabled) return
   const existing = existsSync(endpointFile()) ? JSON.parse(readFileSync(endpointFile(), 'utf8')) as { token?: string } : {}
@@ -224,7 +151,7 @@ export async function stopMcp(): Promise<void> {
   await new Promise<void>((resolve) => srv.close(() => resolve()))
 }
 
-/** 程序面路径前缀。`/mcp` 严格专供 MCP 协议；`/api/*` 供本地 Socket 与带 Token 的远程 SDK/CLI 调用。 */
+/** 程序面路径前缀。`/mcp` 严格专供 MCP 协议；`/api/*` 供本机与远程 SDK / CLI 调用。 */
 const API_PREFIX = '/api'
 
 /**
@@ -253,20 +180,7 @@ function reply(res: ServerResponse, status: number, payload?: unknown): void {
   res.end(JSON.stringify(payload))
 }
 
-/** 本地 Socket 入口：由操作系统当前用户权限隔离，仅暴露 `/api/*`，不暴露 `/mcp`。 */
-async function handleIpc(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  if (req.headers.origin) {
-    reply(res, 403)
-    return
-  }
-  const url = new URL(req.url ?? '/', 'http://browserpilot.local')
-  if (url.pathname === `${API_PREFIX}/tools`) return handleApiTools(req, res)
-  if (url.pathname === `${API_PREFIX}/call`) return handleApiCall(req, res)
-  if (url.pathname === `${API_PREFIX}/events`) return handleApiEvents(req, res)
-  reply(res, 404)
-}
-
-/** TCP HTTP 入口：强制校验 Bearer Token；`/mcp` 供 MCP 客户端，`/api/*` 供远程 SDK / CLI。 */
+/** HTTP 入口：强制校验 Bearer Token；`/mcp` 供 MCP 客户端，`/api/*` 供本机与远程 SDK / CLI。 */
 async function handleHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1')
 

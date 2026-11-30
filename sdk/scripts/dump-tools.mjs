@@ -1,5 +1,5 @@
 // 从运行中的 App 抓一份工具目录快照，落到 sdk/spec/tools.json。
-// 默认直接走本机 Socket；若设置了 BROWSERPILOT_API + BROWSERPILOT_TOKEN 则走远端。
+// 默认读取本机 mcp.json 连接 /api；若设置了 BROWSERPILOT_API + BROWSERPILOT_TOKEN 则走远端。
 // 用法：node sdk/scripts/dump-tools.mjs [输出路径]
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'

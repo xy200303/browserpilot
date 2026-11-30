@@ -78,7 +78,7 @@ Install the BrowserPilot skill: read https://raw.githubusercontent.com/xy200303/
 
 #### Option B: Programmatic Automation (Python / TypeScript / Go SDKs)
 
-By default, `launch()` connects over the fast OS-native local socket (`browserpilot.sock` on macOS / Linux, Named Pipe on Windows — zero `mcp.json` or port dependency). Pass `api` and `token` (or `BROWSERPILOT_API` + `BROWSERPILOT_TOKEN`) to target a remote BrowserPilot server instead (full reference in [sdk/README.md](sdk/README.md)):
+By default, `launch()` reads your local `mcp.json` and connects to `/api/*` (auto-starting BrowserPilot if closed, with no second Chromium download). Pass `api` and `token` (or `BROWSERPILOT_API` + `BROWSERPILOT_TOKEN`) to target a remote BrowserPilot server instead (full reference in [sdk/README.md](sdk/README.md)):
 
 ```bash
 pip install browserpilot                                  # Python
@@ -111,7 +111,7 @@ await bp.close()
 
 #### Option C: Cross-Platform CLI
 
-The bundled `browserpilot` binary lives inside `resources/cli/` under the install directory (`browserpilot.exe` on Windows). Locally it connects over the native socket by default (auto-starting the app if closed); pass `--api <url> --token <token>` for remote servers:
+The bundled `browserpilot` binary lives inside `resources/cli/` under the install directory (`browserpilot.exe` on Windows). Locally it reads `mcp.json` and calls `/api/*` by default (auto-starting the app if closed); pass `--api <url> --token <token>` for remote servers:
 
 ```bash
 browserpilot tools                                      # list all 102 tools

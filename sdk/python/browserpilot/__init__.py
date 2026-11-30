@@ -23,14 +23,14 @@ from .install import APP_VERSION, SDK_VERSION, asset_for, ensure_app, locate_app
 from .frame import Frame
 from .locator import Locator, LocatorSpec
 from .page import Page
-from .paths import data_home, install_candidates, mcp_file, sock_file
+from .paths import data_home, install_candidates, mcp_file
 from .transport import (
     CallResult,
     Endpoint,
     EventRecord,
     ImagePart,
     Transport,
-    local_endpoint,
+    normalize_api_url,
     read_endpoint,
     remote_endpoint,
 )
@@ -61,13 +61,12 @@ __all__ = [
     'EventRecord',
     'ImagePart',
     'CallResult',
-    'local_endpoint',
+    'normalize_api_url',
     'remote_endpoint',
     'read_endpoint',
     'asset_for',
     'locate_app',
     'ensure_app',
-    'sock_file',
     'mcp_file',
     'data_home',
     'install_candidates',

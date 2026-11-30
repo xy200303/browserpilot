@@ -56,7 +56,7 @@ with launch() as bp:
     page.unlock()`,
     summary: '照着 Playwright 的手感写 Python 脚本，驱动的却是你日常已经登录好的那扇桌面窗口，不用再维护易过期的 Cookie 文件。',
     points: [
-      '默认直连本机 Socket（免 mcp.json、免 Token），传 api + token 即可无缝切换远程实例',
+      '默认读取本机 mcp.json 直连 127.0.0.1 /api，传 api + token 即可无缝切换远程实例',
       '内置 get_by_role / get_by_text / get_by_label、frame_locator 跨域 iframe 与 wait_for_response 网络等待',
       '需要底层能力时直接 page.cdp(...) 或 bp.call("workflow_run", ...) 调全部 102 个工具'
     ],
@@ -149,7 +149,7 @@ EOF
 browserpilot call workflow_run --json-file task.json`,
     summary: '随安装包附带的跨平台单文件二进制。当客户端不支持 MCP，或你想用 crontab / Windows 计划任务定时重跑工作流时直接调用。',
     points: [
-      '默认通过本机 Socket（browserpilot.sock / 命名管道）直连，不依赖 mcp.json；加 --api 与 --token 可调远端服务器',
+      '默认读取本机 mcp.json 连接 /api（浏览器未启动时自动拉起）；加 --api 与 --token 可调远端服务器',
       '配合已固化的工作流（workflow_run / workflow_batch），定时巡检完全不消耗大模型 Token',
       '工具执行失败时返回非零退出码，可直接接入 Shell 脚本与 CI 断言'
     ],
@@ -208,7 +208,7 @@ with launch() as bp:
     page.unlock()`,
     summary: 'Write Playwright-style Python while driving the desktop browser you are already signed in to — no brittle cookie dumps to maintain.',
     points: [
-      'Defaults to fast local socket (no mcp.json or token needed); pass api + token for remote servers',
+      'Auto-discovers local mcp.json /api by default; pass api + token for remote servers',
       'First-class get_by_role / get_by_text / get_by_label, cross-origin frame_locator, and wait_for_response',
       'Drop down to raw CDP via page.cdp(...) or call any of the 102 tools via bp.call(...)'
     ],
@@ -301,7 +301,7 @@ EOF
 browserpilot call workflow_run --json-file task.json`,
     summary: 'Bundled cross-platform binary for cron jobs, Windows Task Scheduler, or environments without MCP support.',
     points: [
-      'Talks over the local socket by default (zero mcp.json dependency), or pass --api and --token for remote instances',
+      'Reads local mcp.json /api by default (auto-starting the app if closed), or pass --api and --token for remote instances',
       'Pair with workflow_run or workflow_batch to run scheduled tasks with zero LLM token cost',
       'Exits non-zero on tool errors so shell scripts and pipelines fail fast'
     ],

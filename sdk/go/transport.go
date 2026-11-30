@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,42 +16,40 @@ import (
 	"time"
 )
 
-// Endpoint 描述两种连接模式之一：
-// 1. 本地快速模式（默认）：设置 Sock（Unix Domain Socket 或 Windows Named Pipe），无需 Token；
-// 2. 远程调用模式：设置 API 与 Token（走 HTTP/HTTPS /api/* + Bearer Token）。
+// Endpoint 描述 `/api/*` 程序面的连接参数（本地读 mcp.json，或远程传入 API + Token）。
 type Endpoint struct {
-	Sock  string `json:"sock,omitempty"`
 	URL   string `json:"url,omitempty"`
-	API   string `json:"api,omitempty"`
-	Token string `json:"token,omitempty"`
+	API   string `json:"api"`
+	Token string `json:"token"`
 }
 
 // Label 返回用于日志和报错提示的目标地址。
 func (e Endpoint) Label() string {
-	switch {
-	case e.Sock != "":
-		return e.Sock
-	case e.API != "":
+	if e.API != "" {
 		return e.API
-	case e.URL != "":
-		return e.URL
-	default:
-		return "unknown"
 	}
+	if e.URL != "" {
+		return e.URL
+	}
+	return "unknown"
 }
 
-// LocalEndpoint 构造本地 Socket 端点（不传则使用当前系统默认 SockFilePath）。
-func LocalEndpoint(sock string) Endpoint {
-	s := strings.TrimSpace(sock)
-	if s == "" {
-		s = SockFilePath()
+// NormalizeAPIURL 规范化 `/api` 地址（若仅传了根域名如 http://host:39221 则自动补全 /api）。
+func NormalizeAPIURL(raw string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if trimmed == "" {
+		return ""
 	}
-	return Endpoint{Sock: s}
+	parsed, err := url.Parse(trimmed)
+	if err == nil && parsed.Scheme != "" && parsed.Host != "" && (parsed.Path == "" || parsed.Path == "/") {
+		return trimmed + "/api"
+	}
+	return trimmed
 }
 
 // RemoteEndpoint 构造远程 HTTP `/api` 端点。
 func RemoteEndpoint(api, token string) (Endpoint, error) {
-	cleanAPI := strings.TrimRight(strings.TrimSpace(api), "/")
+	cleanAPI := NormalizeAPIURL(api)
 	cleanToken := strings.TrimSpace(token)
 	if cleanAPI == "" || cleanToken == "" {
 		return Endpoint{}, newTransportError("远程调用需要同时提供 api 地址和 token")
@@ -145,48 +142,23 @@ func isLoopbackAPI(raw string) bool {
 	return host == "127.0.0.1" || host == "localhost" || host == "::1"
 }
 
-// Transport 负责和程序面 /api 通信（本地 Socket 或远程 HTTP）。
+// Transport 负责和程序面 `/api/*` 通信。
 type Transport struct {
 	Endpoint Endpoint
 	Timeout  time.Duration
 
-	mu         sync.Mutex
-	closed     bool
-	sockClient *http.Client
-	sockBound  string
+	mu     sync.Mutex
+	closed bool
 }
 
 // NewTransport 用给定端点建一个传输层。
 func NewTransport(endpoint Endpoint) *Transport {
-	if endpoint.API != "" {
-		endpoint.API = strings.TrimRight(endpoint.API, "/")
-	}
-	if endpoint.Sock != "" {
-		endpoint.Sock = strings.TrimSpace(endpoint.Sock)
-	}
+	endpoint.API = NormalizeAPIURL(endpoint.API)
+	endpoint.Token = strings.TrimSpace(endpoint.Token)
 	return &Transport{Endpoint: endpoint, Timeout: defaultTimeout}
 }
 
-func (t *Transport) clientForSocket(sock string) *http.Client {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.sockClient != nil && t.sockBound == sock {
-		return t.sockClient
-	}
-	target := sock
-	t.sockBound = target
-	t.sockClient = &http.Client{
-		Transport: &http.Transport{
-			DisableKeepAlives: true,
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return dialLocalSocket(ctx, target)
-			},
-		},
-	}
-	return t.sockClient
-}
-
-// ReadEndpoint 读取 App 写下的 mcp.json（保留用于显式读取文件或兼容旧测试；默认连接直接走 SockFilePath）。
+// ReadEndpoint 读取 App 写下的 mcp.json。
 func ReadEndpoint(file string) (Endpoint, error) {
 	if file == "" {
 		file = MCPFilePath()
@@ -211,7 +183,8 @@ func ReadEndpoint(file string) (Endpoint, error) {
 			"本机装的 BrowserPilot 太旧，没有 /api（对应 SDK v%s）。请升级，或用 BROWSERPILOT_EXE 指定新版本。",
 			APPVersion))
 	}
-	saved.API = strings.TrimRight(saved.API, "/")
+	saved.API = NormalizeAPIURL(saved.API)
+	saved.Token = strings.TrimSpace(saved.Token)
 	return saved, nil
 }
 
@@ -323,6 +296,9 @@ func (t *Transport) request(ctx context.Context, method, path string, body any, 
 	if closed {
 		return nil, newTransportError("连接已经关了")
 	}
+	if ep.API == "" || ep.Token == "" {
+		return nil, newTransportError("端点需要同时提供 api 和 token")
+	}
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -335,35 +311,16 @@ func (t *Transport) request(ctx context.Context, method, path string, body any, 
 		reader = bytes.NewReader(encoded)
 	}
 
-	var (
-		client *http.Client
-		urlStr string
-		target string
-	)
-	switch {
-	case ep.Sock != "":
-		client = t.clientForSocket(ep.Sock)
-		urlStr = "http://browserpilot.local/api" + path
-		target = ep.Sock
-	case ep.API != "" && ep.Token != "":
-		if isLoopbackAPI(ep.API) {
-			client = loopbackHTTPClient
-		} else {
-			client = remoteHTTPClient
-		}
-		urlStr = strings.TrimRight(ep.API, "/") + path
-		target = ep.API + path
-	default:
-		return nil, newTransportError("端点缺少 sock 或 api + token")
+	client := remoteHTTPClient
+	if isLoopbackAPI(ep.API) {
+		client = loopbackHTTPClient
 	}
-
+	urlStr := strings.TrimRight(ep.API, "/") + path
 	request, err := http.NewRequestWithContext(reqCtx, method, urlStr, reader)
 	if err != nil {
 		return nil, newTransportError("拼不出请求", err)
 	}
-	if ep.Sock == "" {
-		request.Header.Set("Authorization", "Bearer "+ep.Token)
-	}
+	request.Header.Set("Authorization", "Bearer "+ep.Token)
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
@@ -373,7 +330,7 @@ func (t *Transport) request(ctx context.Context, method, path string, body any, 
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(reqCtx.Err(), context.DeadlineExceeded) {
 			return nil, newTransportError(fmt.Sprintf("等了 %dms 没回应", timeout.Milliseconds()))
 		}
-		return nil, newTransportError("连不上 "+target, err)
+		return nil, newTransportError("连不上 "+urlStr, err)
 	}
 	defer response.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(response.Body, 32<<20))
@@ -381,12 +338,12 @@ func (t *Transport) request(ctx context.Context, method, path string, body any, 
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(reqCtx.Err(), context.DeadlineExceeded) {
 			return nil, newTransportError(fmt.Sprintf("等了 %dms 没回应", timeout.Milliseconds()))
 		}
-		return nil, newTransportError("读响应失败 "+target, err)
+		return nil, newTransportError("读响应失败 "+urlStr, err)
 	}
 
 	switch {
 	case response.StatusCode == http.StatusUnauthorized:
-		return nil, newTransportError("token 不对，请检查传入的 token")
+		return nil, newTransportError("token 不对，请检查 token 或重新读一遍 mcp.json")
 	case response.StatusCode == http.StatusForbidden:
 		return nil, newTransportError("被 Origin 校验挡下了")
 	case response.StatusCode >= 400:

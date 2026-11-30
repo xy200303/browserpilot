@@ -1,17 +1,17 @@
 ---
 title: Download & Install
-description: Download BrowserPilot v0.23.0 for Windows x64, macOS Apple Silicon and Linux x64, with setup notes, CLI/SDK paths and local backup details.
+description: Download BrowserPilot v0.23.1 for Windows x64, macOS Apple Silicon and Linux x64, with setup notes, CLI/SDK paths and local backup details.
 ---
 
 # Download & Install
 
-Grab the latest release from [GitHub Releases](https://github.com/xy200303/browserpilot/releases/latest). Current release: **v0.23.0**.
+Grab the latest release from [GitHub Releases](https://github.com/xy200303/browserpilot/releases/latest). Current release: **v0.23.1**.
 
 | Platform | Artifacts |
 | --- | --- |
-| Windows x64 | `BrowserPilot.Setup.0.23.0.exe`, `BrowserPilot-0.23.0-win.zip` |
-| macOS (Apple Silicon / arm64) | `BrowserPilot-0.23.0-arm64.dmg`, `BrowserPilot-0.23.0-arm64-mac.zip` |
-| Linux x64 | `BrowserPilot-0.23.0.AppImage`, `browserpilot_0.23.0_amd64.deb` |
+| Windows x64 | `BrowserPilot.Setup.0.23.1.exe`, `BrowserPilot-0.23.1-win.zip` |
+| macOS (Apple Silicon / arm64) | `BrowserPilot-0.23.1-arm64.dmg`, `BrowserPilot-0.23.1-arm64-mac.zip` |
+| Linux x64 | `BrowserPilot-0.23.1.AppImage`, `browserpilot_0.23.1_amd64.deb` |
 
 CI builds Windows x64, macOS arm64 and Linux x64 packages (no 32-bit or Intel Mac builds).
 
@@ -45,8 +45,8 @@ The CLI binary lives at `/Applications/BrowserPilot.app/Contents/Resources/cli/b
 
 ### Linux (x64)
 
-- **AppImage**: `chmod +x BrowserPilot-0.23.0.AppImage && ./BrowserPilot-0.23.0.AppImage`
-- **Debian / Ubuntu**: `sudo dpkg -i browserpilot_0.23.0_amd64.deb`
+- **AppImage**: `chmod +x BrowserPilot-0.23.1.AppImage && ./BrowserPilot-0.23.1.AppImage`
+- **Debian / Ubuntu**: `sudo dpkg -i browserpilot_0.23.1_amd64.deb`
 
 BrowserPilot requires a graphical session (`DISPLAY` / Wayland, or `Xvfb` on headless hosts).
 

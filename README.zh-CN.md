@@ -78,7 +78,7 @@
 
 #### 方式 B：用 Python / TypeScript / Go 编写脚本（官方 SDK）
 
-SDK 默认通过本机内核级本地 Socket（macOS / Linux 为 `browserpilot.sock`，Windows 为命名管道）快速直连，**不依赖 `mcp.json` 或端口**；若需控制远程服务器上的实例，传入 `api` 与 `token`（或设置环境变量 `BROWSERPILOT_API` + `BROWSERPILOT_TOKEN`）即可切换（完整文档见 [sdk/README.md](sdk/README.md)）：
+SDK 默认读取本机 `mcp.json` 连接本地 `/api/*`（未打开时自动拉起桌面端，无需另装 Chromium）；若需控制远程服务器上的实例，传入 `api` 与 `token`（或设置环境变量 `BROWSERPILOT_API` + `BROWSERPILOT_TOKEN`）即可切换（完整文档见 [sdk/README.md](sdk/README.md)）：
 
 ```bash
 pip install browserpilot                                  # Python
@@ -111,7 +111,7 @@ await bp.close()
 
 #### 方式 C：跨平台命令行（CLI）
 
-CLI 二进制位于安装目录的 `resources/cli/browserpilot`（Windows 为 `browserpilot.exe`）。本机默认直接走本地 Socket（免 `mcp.json`，窗口未开会自动拉起）；加 `--api <地址> --token <令牌>` 可调用远端实例：
+CLI 二进制位于安装目录的 `resources/cli/browserpilot`（Windows 为 `browserpilot.exe`）。本机默认自动读取 `mcp.json` 调 `/api/*`（窗口未开会自动拉起）；加 `--api <地址> --token <令牌>` 可调用远端实例：
 
 ```bash
 browserpilot tools                                      # 列出全部 102 个工具

@@ -3,12 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -20,13 +17,9 @@ import (
 )
 
 type targetConfig struct {
-	Sock  string
-	API   string
-	Token string
-}
-
-func (t targetConfig) isRemote() bool {
-	return t.API != ""
+	API    string
+	Token  string
+	Remote bool
 }
 
 func main() {
@@ -63,7 +56,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "用法: browserpilot [--sock 路径 | --api 地址 --token 令牌] <tools | search <关键词> [--page N] [--page-size N] [--json] | schema <工具> | call <工具> [--json '{}'] [--json-file 文件] [--env 环境] [--tabId 标签] [--name 名称]>")
+	fmt.Fprintln(os.Stderr, "用法: browserpilot [--api 地址 --token 令牌] <tools | search <关键词> [--page N] [--page-size N] [--json] | schema <工具> | call <工具> [--json '{}'] [--json-file 文件] [--env 环境] [--tabId 标签] [--name 名称]>")
 }
 
 func exit(err error) {
@@ -73,10 +66,21 @@ func exit(err error) {
 	}
 }
 
+func normalizeAPIURL(raw string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if trimmed == "" {
+		return ""
+	}
+	parsed, err := url.Parse(trimmed)
+	if err == nil && (parsed.Path == "" || parsed.Path == "/") {
+		return trimmed + "/api"
+	}
+	return trimmed
+}
+
 func extractGlobalFlags(args []string) (targetConfig, []string, error) {
 	cfg := targetConfig{
-		Sock:  strings.TrimSpace(os.Getenv("BROWSERPILOT_SOCK")),
-		API:   strings.TrimRight(strings.TrimSpace(os.Getenv("BROWSERPILOT_API")), "/"),
+		API:   normalizeAPIURL(os.Getenv("BROWSERPILOT_API")),
 		Token: strings.TrimSpace(os.Getenv("BROWSERPILOT_TOKEN")),
 	}
 	var rest []string
@@ -84,31 +88,25 @@ func extractGlobalFlags(args []string) (targetConfig, []string, error) {
 		switch args[i] {
 		case "--api":
 			if i+1 >= len(args) {
-				return cfg, nil, fmt.Errorf("--api 需要远程 /api 地址，例如 https://host/api")
+				return cfg, nil, fmt.Errorf("--api 需要 /api 地址，例如 http://127.0.0.1:39221/api 或 https://host/api")
 			}
 			i++
-			cfg.API = strings.TrimRight(strings.TrimSpace(args[i]), "/")
+			cfg.API = normalizeAPIURL(args[i])
 		case "--token":
 			if i+1 >= len(args) {
 				return cfg, nil, fmt.Errorf("--token 需要 Bearer 令牌")
 			}
 			i++
 			cfg.Token = strings.TrimSpace(args[i])
-		case "--sock":
-			if i+1 >= len(args) {
-				return cfg, nil, fmt.Errorf("--sock 需要本地 Socket 路径")
-			}
-			i++
-			cfg.Sock = strings.TrimSpace(args[i])
 		default:
 			rest = append(rest, args[i])
 		}
 	}
-	if cfg.API != "" && cfg.Token == "" {
-		return cfg, nil, fmt.Errorf("远程模式指定了 --api / BROWSERPILOT_API，还需提供 --token / BROWSERPILOT_TOKEN")
-	}
-	if cfg.API == "" && cfg.Sock == "" {
-		cfg.Sock = defaultSockPath()
+	if cfg.API != "" {
+		if cfg.Token == "" {
+			return cfg, nil, fmt.Errorf("远程模式指定了 --api / BROWSERPILOT_API，还需提供 --token / BROWSERPILOT_TOKEN")
+		}
+		cfg.Remote = true
 	}
 	return cfg, rest, nil
 }
@@ -139,19 +137,37 @@ func userDataDir() string {
 	}
 }
 
-func defaultSockPath() string {
-	dir := userDataDir()
-	norm := strings.ToLower(strings.TrimRight(strings.ReplaceAll(dir, "\\", "/"), "/"))
-	sum := sha256.Sum256([]byte(norm))
-	hash := hex.EncodeToString(sum[:])[:12]
-	if runtime.GOOS == "windows" {
-		return `\\.\pipe\browserpilot-` + hash
+func endpointFile() string {
+	if override := strings.TrimSpace(os.Getenv("BROWSERPILOT_MCP_FILE")); override != "" {
+		return override
 	}
-	candidate := filepath.Join(dir, "browserpilot.sock")
-	if len(candidate) >= 100 {
-		return "/tmp/browserpilot-" + hash + ".sock"
+	return filepath.Join(userDataDir(), "mcp.json")
+}
+
+func readLocalEndpoint() (targetConfig, error) {
+	file := endpointFile()
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return targetConfig{}, fmt.Errorf("未读取到 %s：%w", file, err)
 	}
-	return candidate
+	var saved struct {
+		URL   string `json:"url"`
+		API   string `json:"api"`
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		return targetConfig{}, fmt.Errorf("%s 不是合法的 JSON：%w", file, err)
+	}
+	api := normalizeAPIURL(saved.API)
+	if api == "" && saved.URL != "" {
+		base := strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(saved.URL), "/"), "/mcp")
+		api = normalizeAPIURL(base)
+	}
+	token := strings.TrimSpace(saved.Token)
+	if api == "" || token == "" {
+		return targetConfig{}, fmt.Errorf("%s 缺少 api 或 token 字段", file)
+	}
+	return targetConfig{API: api, Token: token}, nil
 }
 
 func isLoopbackURL(raw string) bool {
@@ -163,51 +179,48 @@ func isLoopbackURL(raw string) bool {
 	return host == "127.0.0.1" || host == "localhost" || host == "::1"
 }
 
-func buildClient(cfg targetConfig, timeout time.Duration) (*http.Client, string) {
-	if cfg.isRemote() {
-		var proxyFunc func(*http.Request) (*url.URL, error)
-		if !isLoopbackURL(cfg.API) {
-			proxyFunc = http.ProxyFromEnvironment
-		}
-		return &http.Client{
-			Timeout: timeout,
-			Transport: &http.Transport{
-				Proxy:               proxyFunc,
-				MaxIdleConns:        8,
-				MaxIdleConnsPerHost: 8,
-				IdleConnTimeout:     30 * time.Second,
-			},
-		}, cfg.API
-	}
-	sock := cfg.Sock
-	return &http.Client{
-		Timeout: timeout,
+var (
+	loopbackHTTPClient = &http.Client{
 		Transport: &http.Transport{
-			DisableKeepAlives: true,
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return dialLocalSocket(ctx, sock)
-			},
+			Proxy:               nil,
+			MaxIdleConns:        8,
+			MaxIdleConnsPerHost: 8,
+			IdleConnTimeout:     30 * time.Second,
 		},
-	}, "http://browserpilot.local/api"
+	}
+	remoteHTTPClient = &http.Client{
+		Transport: &http.Transport{
+			Proxy:               http.ProxyFromEnvironment,
+			MaxIdleConns:        8,
+			MaxIdleConnsPerHost: 8,
+			IdleConnTimeout:     30 * time.Second,
+		},
+	}
+)
+
+func clientFor(api string) *http.Client {
+	if isLoopbackURL(api) {
+		return loopbackHTTPClient
+	}
+	return remoteHTTPClient
 }
 
-func pingTarget(cfg targetConfig) error {
-	client, base := buildClient(cfg, 2*time.Second)
-	req, err := http.NewRequest(http.MethodGet, base+"/tools", nil)
+func pingEndpoint(ep targetConfig) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ep.API+"/tools", nil)
 	if err != nil {
 		return err
 	}
-	if cfg.isRemote() {
-		req.Header.Set("Authorization", "Bearer "+cfg.Token)
-	}
-	res, err := client.Do(req)
+	req.Header.Set("Authorization", "Bearer "+ep.Token)
+	res, err := clientFor(ep.API).Do(req)
 	if err != nil {
 		return err
 	}
 	defer res.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))
 	if res.StatusCode == http.StatusUnauthorized {
-		return fmt.Errorf("远程鉴权失败 (401)：请检查 --token / BROWSERPILOT_TOKEN")
+		return fmt.Errorf("鉴权失败 (401)：请检查 --token 或重启 BrowserPilot 刷新 mcp.json")
 	}
 	if res.StatusCode >= 400 {
 		return fmt.Errorf("状态 %d", res.StatusCode)
@@ -220,21 +233,21 @@ var (
 	started  = time.Now()
 )
 
-func ensureReady(cfg targetConfig) error {
-	// 远程模式直接连，绝不在本机拉起桌面进程
-	if cfg.isRemote() {
-		return nil
+func resolveEndpoint(cfg targetConfig) (targetConfig, error) {
+	// 远程模式直接走传入的 api + token，绝不在本机拉起桌面进程
+	if cfg.Remote {
+		return cfg, nil
 	}
-	if pingTarget(cfg) == nil {
-		return nil
+	if ep, err := readLocalEndpoint(); err == nil && pingEndpoint(ep) == nil {
+		return ep, nil
 	}
 	deadline := time.Now().Add(45 * time.Second)
 	for {
-		if pingTarget(cfg) == nil {
-			return nil
+		if ep, err := readLocalEndpoint(); err == nil && pingEndpoint(ep) == nil {
+			return ep, nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("BrowserPilot 本地通道 %s 未就绪", cfg.Sock)
+			return targetConfig{}, fmt.Errorf("BrowserPilot 本地 /api 未就绪（请确认 BrowserPilot 已启动且设置中 MCP 已开启，配置文件：%s）", endpointFile())
 		}
 		if time.Since(started) > 1200*time.Millisecond && !launched {
 			launched = true
@@ -340,20 +353,20 @@ func findRepo() string {
 }
 
 func apiCall(cfg targetConfig, name string, args map[string]any) (map[string]any, error) {
-	if err := ensureReady(cfg); err != nil {
-		return nil, err
-	}
-	client, base := buildClient(cfg, 3800*time.Second)
-	body, _ := json.Marshal(map[string]any{"tool": name, "args": args})
-	req, err := http.NewRequest(http.MethodPost, base+"/call", bytes.NewReader(body))
+	ep, err := resolveEndpoint(cfg)
 	if err != nil {
 		return nil, err
 	}
-	if cfg.isRemote() {
-		req.Header.Set("Authorization", "Bearer "+cfg.Token)
+	ctx, cancel := context.WithTimeout(context.Background(), 3800*time.Second)
+	defer cancel()
+	body, _ := json.Marshal(map[string]any{"tool": name, "args": args})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ep.API+"/call", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
 	}
+	req.Header.Set("Authorization", "Bearer "+ep.Token)
 	req.Header.Set("Content-Type", "application/json")
-	res, err := client.Do(req)
+	res, err := clientFor(ep.API).Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -363,7 +376,7 @@ func apiCall(cfg targetConfig, name string, args map[string]any) (map[string]any
 		return nil, err
 	}
 	if res.StatusCode == http.StatusUnauthorized {
-		return nil, fmt.Errorf("远程鉴权失败 (401)：请检查 --token / BROWSERPILOT_TOKEN")
+		return nil, fmt.Errorf("鉴权失败 (401)：请检查 --token / BROWSERPILOT_TOKEN")
 	}
 	if res.StatusCode >= 400 {
 		return nil, fmt.Errorf("状态 %d: %s", res.StatusCode, strings.TrimSpace(string(raw)))
@@ -376,18 +389,18 @@ func apiCall(cfg targetConfig, name string, args map[string]any) (map[string]any
 }
 
 func fullTools(cfg targetConfig) ([]any, error) {
-	if err := ensureReady(cfg); err != nil {
-		return nil, err
-	}
-	client, base := buildClient(cfg, 15*time.Second)
-	req, err := http.NewRequest(http.MethodGet, base+"/tools", nil)
+	ep, err := resolveEndpoint(cfg)
 	if err != nil {
 		return nil, err
 	}
-	if cfg.isRemote() {
-		req.Header.Set("Authorization", "Bearer "+cfg.Token)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ep.API+"/tools", nil)
+	if err != nil {
+		return nil, err
 	}
-	res, err := client.Do(req)
+	req.Header.Set("Authorization", "Bearer "+ep.Token)
+	res, err := clientFor(ep.API).Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -397,7 +410,7 @@ func fullTools(cfg targetConfig) ([]any, error) {
 		return nil, err
 	}
 	if res.StatusCode == http.StatusUnauthorized {
-		return nil, fmt.Errorf("远程鉴权失败 (401)：请检查 --token / BROWSERPILOT_TOKEN")
+		return nil, fmt.Errorf("鉴权失败 (401)：请检查 --token / BROWSERPILOT_TOKEN")
 	}
 	if res.StatusCode >= 400 {
 		return nil, fmt.Errorf("状态 %d: %s", res.StatusCode, strings.TrimSpace(string(raw)))
@@ -599,6 +612,17 @@ func callTool(cfg targetConfig, name string, args []string) error {
 			i++
 			payload[key] = args[i]
 		default:
+			trimmed := strings.TrimSpace(args[i])
+			if strings.HasPrefix(trimmed, "{") && strings.HasSuffix(trimmed, "}") {
+				var parsed map[string]any
+				if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
+					return err
+				}
+				for key, value := range parsed {
+					payload[key] = value
+				}
+				continue
+			}
 			return fmt.Errorf("未知参数: %s", args[i])
 		}
 	}

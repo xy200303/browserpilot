@@ -1,4 +1,4 @@
-// 对着真实的 BrowserPilot 跑一遍：默认走本机 Socket（也可设 BROWSERPILOT_API + BROWSERPILOT_TOKEN 连远端）。
+// 对着真实的 BrowserPilot 跑一遍：默认读取本机 mcp.json 连接 /api（也可设 BROWSERPILOT_API + BROWSERPILOT_TOKEN 连远端）。
 // 先构建 SDK：cd sdk/node && node build.mjs
 import { launch } from '../node/dist/index.js'
 

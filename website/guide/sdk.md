@@ -96,11 +96,11 @@ func main() {
 
 :::
 
-## 双模式连接：默认本地 Socket + 远程 `api/token`
+## 本地与远程双模式（统一走 `/api/*`）
 
-三套 SDK 与 CLI 共用完全一致的双模式传输机制（`/mcp` 端点严格留给 MCP 协议客户端）：
+`/mcp` 端点严格留给 MCP 协议客户端；三套 SDK 与 CLI 统一通过 `/api/*` 程序面通信：
 
-1. **本地快速模式（默认）**：不传连接参数时，`launch()` / `connect()` 直接通过系统内核级本地通道通信（macOS / Linux 为 `<用户数据目录>/browserpilot.sock`，Windows 为命名管道 `\\.\pipe\browserpilot-<hash>`）。**不依赖 `mcp.json`、不占端口、不受本机代理影响，即便在设置里关闭 HTTP MCP 开关也照常可用**。
+1. **本机自动发现（默认）**：不传连接参数时，`launch()` / `connect()` 自动读取本机 `mcp.json` 连接 `127.0.0.1` 的 `/api/*`（自动绕过系统代理，窗口没开时 `launch()` 会拉起桌面端）。
 2. **远程调用模式**：显式传入 `api` 与 `token`（或设置环境变量 `BROWSERPILOT_API` + `BROWSERPILOT_TOKEN`），直接走 HTTP/HTTPS `/api/*` + Bearer Token 调用远端服务器上的 BrowserPilot，且绝不会在本机拉起浏览器进程：
 
 ::: code-group
@@ -136,7 +136,7 @@ bp, err := browserpilot.Launch(
 在默认的本地模式下，`launch()` 按以下优先级寻找本机浏览器，**优先复用你日常使用的桌面版**：
 
 1. **`BROWSERPILOT_EXE` 环境变量**：显式指定可执行文件路径（适合 CI 或便携目录）。
-2. **已运行的本机实例**：直接探活本地 Socket（可用 `BROWSERPILOT_SOCK` 覆盖路径），若已在线则毫秒级附着，**不会拉起第二个进程**。
+2. **已运行的本机实例**：读取 `mcp.json` 探活 `/api/tools`，若已在线则毫秒级附着，**不会拉起第二个进程**。
 3. **本机标准安装位置**：Windows `%LOCALAPPDATA%\Programs\BrowserPilot\`、macOS `/Applications/BrowserPilot.app`、Linux `/opt/BrowserPilot/`。
 4. **SDK 本地缓存与按需下载**：当前三步均未命中时，自动拉取与 SDK 同版本的官方免安装压缩包至 `~/.browserpilot/sdk/<version>/` 并校验 SHA-256（设 `BROWSERPILOT_OFFLINE=1` 可禁止联网下载）。
 
