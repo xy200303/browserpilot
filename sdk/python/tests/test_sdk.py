@@ -1329,33 +1329,37 @@ class ClientExtrasTest(SdkTest):
                 except OSError:
                     pass
         else:
+            import socketserver
+
             sock_path = os.path.join(tempfile.mkdtemp(), 'bp.sock')
-            srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            srv.bind(sock_path)
-            srv.listen(4)
-            stop_evt = threading.Event()
 
-            def serve_unix():
-                while not stop_evt.is_set():
-                    try:
-                        conn, _ = srv.accept()
-                    except OSError:
-                        break
-                    with conn:
-                        req_raw = conn.recv(8192).decode('utf-8', 'replace')
-                        if 'GET /api/tools' in req_raw:
-                            payload = f'{{"version":"{install_mod.APP_VERSION}","tools":[{{"name":"env_list","description":"d","inputSchema":{{}}}}]}}'.encode()
-                        else:
-                            payload = b'{"ok":true,"via":"sock"}'
-                        resp = (
-                            b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: '
-                            + str(len(payload)).encode()
-                            + b'\r\nConnection: close\r\n\r\n'
-                            + payload
-                        )
-                        conn.sendall(resp)
+            class _UnixHandler(BaseHTTPRequestHandler):
+                def address_string(self) -> str:
+                    return 'unix'
 
-            t = threading.Thread(target=serve_unix, daemon=True)
+                def log_message(self, fmt: str, *args) -> None:
+                    return
+
+                def _reply_bytes(self, payload: bytes) -> None:
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'application/json')
+                    self.send_header('Content-Length', str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+
+                def do_GET(self) -> None:
+                    self._reply_bytes(
+                        f'{{"version":"{install_mod.APP_VERSION}","tools":[{{"name":"env_list","description":"d","inputSchema":{{}}}}]}}'.encode()
+                    )
+
+                def do_POST(self) -> None:
+                    length = int(self.headers.get('Content-Length') or 0)
+                    if length > 0:
+                        self.rfile.read(length)
+                    self._reply_bytes(b'{"ok":true,"via":"sock"}')
+
+            srv = socketserver.ThreadingUnixStreamServer(sock_path, _UnixHandler)
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
             t.start()
             try:
                 local_bp = connect(sock=sock_path)
@@ -1363,8 +1367,8 @@ class ClientExtrasTest(SdkTest):
                 self.assertEqual(local_bp.call('env_list', {})['via'], 'sock')
                 local_bp.close()
             finally:
-                stop_evt.set()
-                srv.close()
+                srv.shutdown()
+                srv.server_close()
 
 
 if __name__ == '__main__':
