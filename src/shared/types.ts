@@ -236,6 +236,7 @@ export type DownloadItem = {
   url: string
   path: string
   envId?: string
+  tabId?: string
   totalBytes: number
   receivedBytes: number
   state: 'progressing' | 'paused' | 'completed' | 'failed' | 'cancelled'

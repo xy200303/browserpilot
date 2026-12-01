@@ -9,7 +9,8 @@ import { runDepth, windows } from './runtime'
 import { applyMainLanguage } from './i18n'
 
 applyUserAgentFallback()
-app.setPath('userData', join(app.getPath('appData'), 'BrowserPilot'))
+const customUserData = process.env.BROWSERPILOT_USER_DATA?.trim()
+app.setPath('userData', customUserData || join(app.getPath('appData'), 'BrowserPilot'))
 
 // 主进程里一个没接住的异常会弹系统错误框并打断使用。记进日志，别让整个应用停在这里。
 process.on('uncaughtException', (error) => {

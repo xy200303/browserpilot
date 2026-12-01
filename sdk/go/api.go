@@ -327,6 +327,19 @@ func (n Net) List(ctx context.Context, tab any, urlContains string) ([]map[strin
 	return mapList(data["requests"]), nil
 }
 
+// Log 只读查看该标签最近的 XHR / Fetch 请求（自动脱敏 Cookie 与 Authorization 等鉴权头）。
+func (n Net) Log(ctx context.Context, tab any, options map[string]any) (map[string]any, error) {
+	id, err := tabString(tab)
+	if err != nil {
+		return nil, err
+	}
+	args := map[string]any{"tabId": id}
+	for k, v := range options {
+		args[k] = v
+	}
+	return n.call(ctx, "net_log", args)
+}
+
 func (n Net) Get(ctx context.Context, reqID string) (map[string]any, error) {
 	return n.call(ctx, "net_get", map[string]any{"reqId": reqID})
 }
@@ -449,6 +462,23 @@ func (d Downloads) Directory(ctx context.Context) (map[string]any, error) {
 
 func (d Downloads) SetDirectory(ctx context.Context, path string) (map[string]any, error) {
 	return d.call(ctx, "download", map[string]any{"action": "dir", "path": path})
+}
+
+// Expect 将指定标签（或环境）的下一次下载绑定到 path，不修改全局下载目录。
+func (d Downloads) Expect(ctx context.Context, path string, options map[string]any) (map[string]any, error) {
+	args := map[string]any{"action": "expect", "path": path}
+	for k, v := range options {
+		args[k] = v
+	}
+	return d.call(ctx, "download", args)
+}
+
+// Await 等待 expectId 或下载 id 完成并返回 path、bytes、md5 与 sha256。
+func (d Downloads) Await(ctx context.Context, id string, waitSeconds float64) (map[string]any, error) {
+	if waitSeconds <= 0 {
+		waitSeconds = 60
+	}
+	return d.call(ctx, "download", map[string]any{"action": "await", "id": id, "wait": waitSeconds})
 }
 
 func (d Downloads) Act(ctx context.Context, action, id string) (map[string]any, error) {

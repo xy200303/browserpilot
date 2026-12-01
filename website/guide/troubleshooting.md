@@ -35,7 +35,7 @@ description: 选择器匹配多个、等待超时、跨域 iframe、MCP 401、�
 
 ### 客户端只看到 13 个工具？
 
-这是正常的默认行为：BrowserPilot 默认开启**按需检索（`search`）**模式以节省模型上下文。让 Agent 调用 `search_tools`（例如 `{"query": "cookie"}` 或 `{"query": "captcha"}`）即可查到对应工具与完整参数定义；也可在 **设置 → 通用 → 工具列表** 切为「全部」一次暴露全部 102 个工具。
+这是正常的默认行为：BrowserPilot 默认开启**按需检索（`search`）**模式以节省模型上下文。让 Agent 调用 `search_tools`（例如 `{"query": "cookie"}` 或 `{"query": "captcha"}`）即可查到对应工具与完整参数定义；也可在 **设置 → 通用 → 工具列表** 切为「全部」一次暴露全部 105 个工具。
 
 ### `401 Unauthorized` 或连接拒绝
 

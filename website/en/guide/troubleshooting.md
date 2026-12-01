@@ -35,7 +35,7 @@ Most failures can be diagnosed immediately from the returned error message and i
 
 ### Why does my agent only see 13 tools?
 
-BrowserPilot defaults to **on-demand (`search`)** mode so 102 schemas do not bloat your model's context window. Have the agent call `search_tools` (e.g. `{"query": "cookie"}` or `{"query": "captcha"}`) to fetch any tool and its schema, or switch **Settings → General → Tool list** to **Full**.
+BrowserPilot defaults to **on-demand (`search`)** mode so 105 schemas do not bloat your model's context window. Have the agent call `search_tools` (e.g. `{"query": "cookie"}` or `{"query": "captcha"}`) to fetch any tool and its schema, or switch **Settings → General → Tool list** to **Full**.
 
 ### `401 Unauthorized` or Connection Refused
 

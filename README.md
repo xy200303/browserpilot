@@ -10,7 +10,7 @@
   <p>
     <a href="https://browser.xyun.dev/en/"><img src="https://img.shields.io/badge/Website-browser.xyun.dev-2563eb?style=flat-square" alt="Website" /></a>
     <a href="https://github.com/xy200303/browserpilot/releases/latest"><img src="https://img.shields.io/github/v/release/xy200303/browserpilot?style=flat-square&color=0f172a" alt="Release" /></a>
-    <a href="https://browser.xyun.dev/en/guide/quickstart.html"><img src="https://img.shields.io/badge/MCP-102_Tools-2563eb?style=flat-square" alt="102 MCP Tools" /></a>
+    <a href="https://browser.xyun.dev/en/guide/quickstart.html"><img src="https://img.shields.io/badge/MCP-105_Tools-2563eb?style=flat-square" alt="105 MCP Tools" /></a>
     <a href="https://browser.xyun.dev/en/guide/sdk.html"><img src="https://img.shields.io/badge/SDK-Python_%7C_TS_%7C_Go-0f172a?style=flat-square" alt="Python | TS | Go SDK" /></a>
     <img src="https://img.shields.io/badge/Platform-Win_%7C_macOS_%7C_Linux-475569?style=flat-square" alt="Windows | macOS | Linux" />
   </p>
@@ -48,7 +48,7 @@ Raw Playwright scripts struggle with expiring login dumps and mid-run 2FA prompt
 2. **Isolated Multi-Account Environments & Live Proxies**
    Each environment maps to its own persistent Chromium partition and window — closing a window keeps your logins. Configure per-environment HTTP/SOCKS proxies, PAC scripts, User-Agent, locale, timezone and WebRTC policy on the fly via `network_set`.
 3. **Four Entry Points Against One Live Window**
-   Drive the same browser over local Streamable HTTP **MCP** (exposes 13 core tools upfront + `search_tools` across all 102 tools so LLM context stays lean), Playwright-style **Python / TypeScript / Go SDKs**, or the bundled cross-platform **CLI**.
+   Drive the same browser over local Streamable HTTP **MCP** (exposes 13 core tools upfront + `search_tools` across all 105 tools so LLM context stays lean), Playwright-style **Python / TypeScript / Go SDKs**, or the bundled cross-platform **CLI**.
 4. **Explore Once, Replay as a 22-Node Workflow**
    Let an LLM figure out a new flow step-by-step, record it into a portable JSON node graph with `workflow_record`, and replay it in the main process via `workflow_run` / `workflow_batch` with **zero LLM token cost**.
 
@@ -114,7 +114,7 @@ await bp.close()
 The bundled `browserpilot` binary lives inside `resources/cli/` under the install directory (`browserpilot.exe` on Windows). Locally it reads `mcp.json` and calls `/api/*` by default (auto-starting the app if closed); pass `--api <url> --token <token>` for remote servers:
 
 ```bash
-browserpilot tools                                      # list all 102 tools
+browserpilot tools                                      # list all 105 tools
 browserpilot search screenshot                          # search tools by keyword
 browserpilot schema workflow_run                        # inspect JSON schema
 browserpilot call workflow_run --json-file task.json    # pass UTF-8 JSON arguments
@@ -127,10 +127,11 @@ browserpilot call workflow_run --json-file task.json    # pass UTF-8 JSON argume
 | Area | Highlights |
 | --- | --- |
 | **Strict Locators & Human-Like Input** | Locate by `text`, `role` + `name`, `label`, CSS, XPath or snapshot `ref`; enforces exact single-element match; pierces open Shadow DOM and cross-origin OOPIFs; drags and canvas strokes include realistic acceleration, jitter and pixel verification. |
+| **Online Doc Extraction & Authenticated Fetch** | `page_extract_doc` auto-scrolls and deduplicates virtual-scroll or Canvas online docs/sheets (Tencent Docs, Feishu/Lark, Notion) into full Markdown; `page_fetch` sends requests and local multipart files inside the tab's real session with zero plaintext Cookie exposure. |
 | **APCA Coordinate Grid & Previews** | `page_screenshot` overlays an APCA contrast-tuned 100px coordinate grid — pass `shotId` back to `page_click` to click image coordinates with zero DPR math; `window_preview` composites tab strip, overlays and popups; `screen` records headed windows to MP4. |
 | **Three-Engine Captcha Pipeline** | Geetest v4 sliders degrade automatically through built-in `cv` → `ddddocr` → `onnx` with human-like retry trajectories; OCR via `captcha_read`; arbitrary visual puzzles exported with coordinate mappings via `captcha_panel` or handed to humans. |
 | **Streaming Media Extraction** | `page_save_media` handles direct assets, Bilibili / Douyin / YouTube two-track DASH merges into MP4, and `m3u8` manifests (auto-downloading `ffmpeg` on first use), with `page_record_video` `captureStream` fallback. |
-| **HTTP Capture, Mocking & Events** | Per-tab HTTP recording and HAR export, `net_mock` response interception, and zero-drop sequenced long-poll events (`events_wait`). Cookies and bodies never leave `127.0.0.1`. |
+| **HTTP Inspection, Mocking & Downloads** | `net_log` inspects recent XHR/Fetch payloads with automatic `Cookie`/`Authorization` redaction; supports HAR export, `net_mock` response interception, concurrency-safe per-tab downloads with MD5/SHA256 (`download` `expect`/`await`), and sequenced `events_wait`. |
 | **Isolated Local Data** | Per-environment SQLite history, bookmarks, session snapshots, cookie export/import and OS-keychain-encrypted credential autofill. |
 
 ---
@@ -148,7 +149,7 @@ npm install
 npm run dev            # Electron + Vite HMR
 npm run typecheck      # Node main + Web renderer type checks
 npm run i18n:check     # Bilingual key parity check
-npm run tools:check    # 102-tool search alias validation
+npm run tools:check    # 105-tool search alias validation
 npm run cli:build      # Build Go CLI
 npm run build          # Production bundle
 npm run dist:win       # Package installer (dist:mac / dist:linux)
@@ -159,7 +160,7 @@ Preview the VitePress website and docs locally with `cd website && npm install &
 ```text
 ├── src/main/          # Electron main process: environments, locators, CDP, media, captchas
 │   ├── media/         #   video / image / audio / canvas extraction & ffmpeg muxing
-│   └── services/      #   MCP server, workflow runner, 102-tool catalog, proxy config, SQLite history
+│   └── services/      #   MCP server, workflow runner, 105-tool catalog, proxy config, SQLite history
 ├── src/preload/       # Context-isolated bridges & page signals
 ├── src/renderer/      # React 19 + Tailwind v4 UI (lazy-split across main, popup, rail, market, settings)
 ├── cli/               # Cross-platform Go CLI over the local tool catalog

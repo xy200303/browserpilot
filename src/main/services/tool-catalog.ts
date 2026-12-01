@@ -18,7 +18,20 @@ import { rememberOrphan } from './env-path'
 import { applySessionNetwork, describeNetwork, forgetNetwork, writeNetwork, type NetworkPatch } from './network-config'
 import { abortScreenRecording, screenStartWaiters, screenTimers, screenWaiters } from './screen-waiters'
 import { forgetEnvStateCache } from '../ipc/state'
-import { downloadCancel, downloadCopyLink, downloadForget, downloadOpen, downloadPause, downloadResume, downloadShow, downloadTargetDir, downloadsClear, listDownloads } from './DownloadService'
+import {
+  armDownloadExpectation,
+  awaitDownloadResult,
+  downloadCancel,
+  downloadCopyLink,
+  downloadForget,
+  downloadOpen,
+  downloadPause,
+  downloadResume,
+  downloadShow,
+  downloadTargetDir,
+  downloadsClear,
+  listDownloads
+} from './DownloadService'
 import { clearPasswords } from './PasswordService'
 import { listPasswords, passwordStorageStatus } from './PasswordService'
 import { answerPendingDialog, dialogPolicy, pendingDialog, recentDialogs, setDialogPolicy } from '../dialogs'
@@ -116,7 +129,9 @@ import {
 } from '../page'
 import { captchaPanelShot, captchaRead, detectCaptcha, solveCaptcha } from '../captcha'
 import { deleteWorkflow, exportWorkflow, findWorkflow, importWorkflow, runWorkflow, workflowParams, workflowUpdate, workflowWrite } from './RecordService'
-import { netExport, netGet, netList, netMock, netMockOff, netStart, netStop } from './NetService'
+import { netExport, netGet, netList, netLog, netMock, netMockOff, netStart, netStop } from './NetService'
+import { pageFetch, type MultipartFileInput } from './PageFetchService'
+import { extractPageDoc } from './DocExtractService'
 import { mt } from '../i18n'
 import { writeFileSync, readFileSync, statSync } from 'fs'
 
@@ -435,7 +450,9 @@ const TOOL_KEYWORDS: Record<string, string> = {
   page_drag: 'drag drop move slider captcha',
   page_inspect: 'element info identify node',
   page_save_media: 'grab extract',
-  download: 'downloads files folder destination resume cancel retry',
+  download: 'downloads files folder destination resume cancel retry captureNext checksum',
+  page_extract_doc: 'feishu lark notion yuque sheet wiki harvest fulltext',
+  page_fetch: 'ajax rest api formdata gateway cors csrf',
   page_record_video: 'capture video recording webm',
   page_draw: 'canvas paint sketch svg path',
   page_upload: 'upload attach file input',
@@ -473,6 +490,7 @@ const TOOL_KEYWORDS: Record<string, string> = {
   network_set: 'proxy ip socks http network config exit set',
   net_stop: 'stop capture network',
   net_list: 'requests list network',
+  net_log: 'xhr api inspect debug 403 gateway traffic',
   net_get: 'request body details',
   net_export: 'save traffic archive',
   net_mock: 'mock intercept fake response stub',
@@ -1397,17 +1415,59 @@ tool('page_save_media', 'Save an image, video, audio or canvas element to a loca
   return { tabId: tabRef.id, ...saved }
 })
 
-tool('download', 'Local download records and the download directory. action list lists downloads since this run (files persist), each with name, path, state, bytes, url and env; wait waits for active downloads, max 120s. action dir returns the directory, or changes it when path is given (absolute, created if missing; default restores the system folder). open, show, copy, pause, resume, cancel, retry, remove and clear act on one id from list; retry only applies to failed http or https items.', z.object({
-  action: z.enum(['list', 'dir', 'open', 'show', 'copy', 'pause', 'resume', 'cancel', 'retry', 'remove', 'clear']),
+tool('download', 'Local download records, global download folder, and concurrency-safe per-tab download capture. action expect binds the next download from tabId (or env) directly to path without changing the global folder; omit wait to get expectId immediately before clicking, or pass wait (seconds) to wait in one call. action await waits on expectId or download id and returns path, bytes, md5 and sha256. action list lists downloads; action dir reads or updates the global folder; open, show, copy, pause, resume, cancel, retry, remove and clear manage records.', z.object({
+  action: z.enum(['list', 'dir', 'expect', 'await', 'open', 'show', 'copy', 'pause', 'resume', 'cancel', 'retry', 'remove', 'clear']),
   env: env,
+  tabId: tab,
   wait: z.number().optional(),
   path: z.string().optional(),
+  urlContains: z.string().optional(),
+  overwrite: z.boolean().optional(),
   id: z.string().optional()
 }), async (args) => {
+  if (String(args.action) === 'expect') {
+    const savePath = typeof args.path === 'string' ? args.path.trim() : ''
+    if (!savePath) throw new Error('path is required for action expect (absolute file or directory path)')
+    let tabId = typeof args.tabId === 'string' && args.tabId ? args.tabId : undefined
+    let envId = typeof args.env === 'string' && args.env ? args.env : undefined
+    if (tabId || envId) {
+      const resolved = resolveTab({ tabId, env: envId }, false)
+      tabId = tabId ?? resolved.tab.id
+      envId = resolved.tab.envId
+    }
+    const waitSec = typeof args.wait === 'number' ? Number(args.wait) : 0
+    const exp = armDownloadExpectation({
+      tabId,
+      envId,
+      savePath,
+      urlContains: typeof args.urlContains === 'string' ? args.urlContains : undefined,
+      overwrite: typeof args.overwrite === 'boolean' ? args.overwrite : undefined,
+      ttlSeconds: Math.max(120, waitSec + 30)
+    })
+    if (waitSec > 0) {
+      const done = await awaitDownloadResult(exp.expectId, waitSec)
+      return { ...done }
+    }
+    return {
+      expectId: exp.expectId,
+      ...(exp.tabId ? { tabId: exp.tabId } : {}),
+      ...(exp.envId ? { env: exp.envId } : {}),
+      savePath: exp.savePath
+    }
+  }
+  if (String(args.action) === 'await') {
+    const id = typeof args.id === 'string' ? args.id.trim() : ''
+    if (!id) throw new Error(mt('main.tc.downloadId'))
+    const waitSec = typeof args.wait === 'number' ? Number(args.wait) : 60
+    const done = await awaitDownloadResult(id, waitSec)
+    return { ...done }
+  }
   if (String(args.action) === 'list') {
 
   const envId = typeof args.env === 'string' && args.env ? args.env : undefined
-  const pick = () => listDownloads().filter((item) => !envId || item.envId === envId)
+  const tabIdFilter = typeof args.tabId === 'string' && args.tabId ? args.tabId : undefined
+  const pick = () =>
+    listDownloads().filter((item) => (!envId || item.envId === envId) && (!tabIdFilter || item.tabId === tabIdFilter))
   const waitMs = Math.max(0, Math.min(120, Number(args.wait ?? 0))) * 1000
   const deadline = Date.now() + waitMs
   while (waitMs > 0 && Date.now() < deadline) {
@@ -1420,6 +1480,7 @@ tool('download', 'Local download records and the download directory. action list
       id: item.id,
       name: item.name,
       env: item.envId,
+      ...(item.tabId ? { tabId: item.tabId } : {}),
       path: item.path,
       url: item.url,
       state: item.state,
@@ -1953,6 +2014,69 @@ tool('page_source', 'Read page source. dom is the live document, response is the
   return { tabId: tabRef.id, kind, html }
 })
 
+tool('page_extract_doc', 'Extract full Markdown and tables from virtual-scroll or canvas online documents (such as Tencent Docs, online sheets and wiki pages) in one call. Auto-detects the scroll container, steps from top to bottom deduplicating blocks and tables, falls back to canvas copy when DOM is empty, and restores scroll position.', z.object({
+  ...pageArgs,
+  selector: z.string().optional(),
+  frame: z.string().optional(),
+  maxSteps: z.number().optional(),
+  settleMs: z.number().optional(),
+  includeLinks: z.boolean().optional(),
+  restoreScroll: z.boolean().optional(),
+  clipboardFallback: z.boolean().optional(),
+  savePath: z.string().optional(),
+  maxChars: z.number().optional()
+}), async (args) => {
+  const tabRef = await pageTab(args)
+  const res = await extractPageDoc(tabRef, {
+    selector: typeof args.selector === 'string' ? args.selector : undefined,
+    frame: typeof args.frame === 'string' ? args.frame : undefined,
+    maxSteps: typeof args.maxSteps === 'number' ? args.maxSteps : undefined,
+    settleMs: typeof args.settleMs === 'number' ? args.settleMs : undefined,
+    includeLinks: typeof args.includeLinks === 'boolean' ? args.includeLinks : undefined,
+    restoreScroll: typeof args.restoreScroll === 'boolean' ? args.restoreScroll : undefined,
+    clipboardFallback: typeof args.clipboardFallback === 'boolean' ? args.clipboardFallback : undefined,
+    savePath: typeof args.savePath === 'string' ? args.savePath : undefined,
+    maxChars: typeof args.maxChars === 'number' ? args.maxChars : undefined
+  })
+  return { ...res }
+})
+
+tool('page_fetch', 'Send an HTTP request from inside the real browser tab context (inheriting cookies, Origin, Referer and TLS session without exposing cookies to the caller). Supports streaming local disk files into multipart FormData via multipartFiles, JSON or form payloads, and optional binary response saving via saveTo.', z.object({
+  ...pageArgs,
+  url: z.string(),
+  method: z.string().optional(),
+  headers: z.record(z.string()).optional(),
+  json: z.unknown().optional(),
+  body: z.string().optional(),
+  form: z.record(z.union([z.string(), z.number(), z.boolean()])).optional(),
+  multipartFiles: z.array(z.object({
+    field: z.string(),
+    localPath: z.string(),
+    filename: z.string().optional(),
+    mimeType: z.string().optional()
+  })).optional(),
+  credentials: z.enum(['include', 'same-origin', 'omit']).optional(),
+  saveTo: z.string().optional(),
+  maxBytes: z.number().optional(),
+  timeout: z.number().optional()
+}), async (args) => {
+  const tabRef = await pageTab(args, false)
+  const res = await pageFetch(tabRef, {
+    url: String(args.url),
+    method: typeof args.method === 'string' ? args.method : undefined,
+    headers: args.headers as Record<string, string> | undefined,
+    json: args.json,
+    body: typeof args.body === 'string' ? args.body : undefined,
+    form: args.form as Record<string, string | number | boolean> | undefined,
+    multipartFiles: args.multipartFiles as MultipartFileInput[] | undefined,
+    credentials: args.credentials as 'include' | 'same-origin' | 'omit' | undefined,
+    saveTo: typeof args.saveTo === 'string' ? args.saveTo : undefined,
+    maxBytes: typeof args.maxBytes === 'number' ? args.maxBytes : undefined,
+    timeoutSeconds: typeof args.timeout === 'number' ? args.timeout : undefined
+  })
+  return { ...res }
+})
+
 tool('page_script', 'Run JavaScript in the page and return its value. Use it to read data or do something no dedicated tool covers. frame takes a fragment of the frame URL (for example graph.qq.com) and runs inside that iframe, cross-origin included.', z.object({
   ...pageArgs, source: z.string(), frame: z.string().optional()
 }), async (args) => {
@@ -2288,6 +2412,24 @@ tool('net_stop', 'Stop recording and detach the debugger.', z.object({ tabId: z.
 tool('net_list', 'List request summaries without bodies.', z.object({ tabId: z.string(), urlContains: z.string().optional() }), async (args) => ({
   requests: netList(String(args.tabId), args.urlContains ? String(args.urlContains) : undefined)
 }))
+
+tool('net_log', 'Inspect recent XHR and Fetch requests in this tab with auth headers and tokens automatically redacted. Returns method, url, status, request field structure and response preview. Automatically enables recording for subsequent requests if not yet active, and falls back to browser resource performance entries on first call.', z.object({
+  tabId: z.string(),
+  filter: z.string().optional(),
+  status: z.union([z.number(), z.literal('error')]).optional(),
+  types: z.array(z.string()).optional(),
+  limit: z.number().optional(),
+  autoStart: z.boolean().optional()
+}), async (args) => {
+  const result = await netLog(String(args.tabId), {
+    filter: typeof args.filter === 'string' ? args.filter : undefined,
+    status: args.status as number | 'error' | undefined,
+    types: Array.isArray(args.types) ? (args.types as string[]) : undefined,
+    limit: typeof args.limit === 'number' ? args.limit : undefined,
+    autoStart: typeof args.autoStart === 'boolean' ? args.autoStart : undefined
+  })
+  return { tabId: String(args.tabId), ...result }
+})
 
 tool('net_get', 'Return one request including its body when still kept. Local only.', z.object({ reqId: z.string() }), async (args) => {
   const item = netGet(String(args.reqId))
@@ -2680,7 +2822,9 @@ const longToolTimeouts: Array<[string, number]> = [
   ['page_save_media', 900000],
   ['page_watch', 150000],
   ['page_wait', 90000],
-  ['download', 180000],
+  ['page_fetch', 320000],
+  ['page_extract_doc', 320000],
+  ['download', 320000],
   ['captcha_solve', 240000],
   ['workflow_run', 1800000],
   ['workflow_batch', 1800000]

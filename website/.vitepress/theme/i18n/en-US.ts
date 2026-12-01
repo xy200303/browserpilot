@@ -3,20 +3,20 @@ import type { zhCN } from './zh-CN'
 
 export const enUS: MessageShape<typeof zhCN> = {
   hero: {
-    notice: { tag: 'v0.23.1', text: 'Clean /mcp & /api split: CLI and all 3 SDKs unify on /api for local auto-discovery & remote servers' },
+    notice: { tag: 'v0.23.2', text: 'New page_extract_doc for virtual/Canvas docs, in-session page_fetch uploads, redacted net_log & per-tab downloads' },
     kicker: 'LOCAL MCP · SDK · WORKFLOW ENGINE',
     title: ['The browser you are signed in to,', 'now driven by your agent.'],
     titleMobile: ['Already signed in,', 'your agent drives.'],
     sub: 'Sessions stay in isolated local environments. You sign in or pass 2FA once; your AI agent and scripts continue in that exact same window — no second headless browser, no cookie exports, instant human takeover anytime.',
     cta: {
-      download: 'Download v0.23.1',
+      download: 'Download v0.23.2',
       docs: '60s Quickstart',
       sdk: 'Explore SDKs'
     },
     promptBadge: 'Agent Setup',
     promptCopy: 'Copy Agent Prompt',
     promptCopied: 'Prompt Copied',
-    meta: ['127.0.0.1 Local Only', 'Windows · macOS · Linux', '102 Built-in Tools', 'Light & Dark Themes']
+    meta: ['127.0.0.1 Local Only', 'Windows · macOS · Linux', '105 Built-in Tools', 'Light & Dark Themes']
   },
   demo: {
     bar: 'BrowserPilot · Live Exam Run · 1280 × 800',
@@ -26,7 +26,7 @@ export const enUS: MessageShape<typeof zhCN> = {
     time: '13s · Real Window · Silent Loop'
   },
   stats: [
-    { value: '102', label: 'Built-in Tools', note: '13 core tools loaded upfront via on-demand search' },
+    { value: '105', label: 'Built-in Tools', note: '13 core tools loaded upfront via on-demand search' },
     { value: '3', label: 'Official SDKs', note: 'Python · TypeScript · Go with Playwright ergonomics' },
     { value: '22', label: 'Workflow Nodes', note: 'record once, replay locally with zero LLM tokens' },
     { value: '0', label: 'Cloud Relay', note: 'cookies and captures never leave your machine' }
@@ -78,7 +78,7 @@ export const enUS: MessageShape<typeof zhCN> = {
   workbench: {
     eyebrow: 'Four Ways to Drive',
     title: 'Prompt an AI agent or write code — <span>against the same live window</span>',
-    lead: 'MCP, official Python / TypeScript / Go SDKs and the bundled cross-platform CLI all speak to the same local endpoint and 102 tools.',
+    lead: 'MCP, official Python / TypeScript / Go SDKs and the bundled cross-platform CLI all speak to the same local endpoint and 105 tools.',
     copy: 'Copy',
     copied: 'Copied',
     install: 'Quickstart'
@@ -158,7 +158,7 @@ export const enUS: MessageShape<typeof zhCN> = {
       { src: '/shots/workflow.png', title: '22-Node Visual Canvas', desc: 'Compose navigation, clicks, loops, branches, scripts, raw CDP and captcha solvers as portable JSON.' }
     ],
     specs: [
-      { k: 'Release & Platforms', v: 'v0.23.1 · Windows x64, macOS Apple Silicon (arm64), Linux x64' },
+      { k: 'Release & Platforms', v: 'v0.23.2 · Windows x64, macOS Apple Silicon (arm64), Linux x64' },
       { k: 'Core Stack', v: 'Electron 45 · Chromium · React 19 · TypeScript 5 · Chrome DevTools Protocol' },
       { k: 'Security Boundary', v: 'MCP (/mcp) & HTTP API (/api) bind to 127.0.0.1 by default with random Bearer token and Origin validation' },
       { k: 'Resource Control', v: 'Background tab throttling & auto-hibernation (default 4 live tabs per window), configurable headless cap' },
@@ -180,7 +180,7 @@ export const enUS: MessageShape<typeof zhCN> = {
       a: 'No. launch() attaches to your running or installed BrowserPilot desktop app first so your logins and environments are right there. It only downloads a release archive on clean machines where BrowserPilot is not installed yet.'
     },
     {
-      q: 'Will 102 MCP tools bloat my LLM context window?',
+      q: 'Will 105 MCP tools bloat my LLM context window?',
       a: 'No. BrowserPilot defaults to on-demand search mode: only 13 core tools are advertised initially, while the agent queries any other tool and its schema via search_tools. You can switch back to full mode in Settings anytime.'
     },
     {
@@ -199,7 +199,7 @@ export const enUS: MessageShape<typeof zhCN> = {
   final: {
     title: 'Install once, <span>hand tedious web work to your agent</span>',
     sub: 'Open BrowserPilot, paste the setup prompt into your coding agent, or attach in three lines of Python, TypeScript or Go.',
-    download: 'Download v0.23.1',
+    download: 'Download v0.23.2',
     docs: 'Read Quickstart',
     footnote: '100% Local · Zero Cloud Upload · Windows / macOS / Linux · © 2026 BrowserPilot'
   }

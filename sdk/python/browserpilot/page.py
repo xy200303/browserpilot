@@ -801,6 +801,127 @@ class Page:
 
     # ---------- 生命周期 ----------
 
+    def fetch(
+        self,
+        url: str,
+        method: Optional[str] = None,
+        headers: Optional[Mapping[str, str]] = None,
+        json: Any = None,
+        body: Optional[str] = None,
+        form: Optional[Mapping[str, Any]] = None,
+        multipart_files: Optional[List[Mapping[str, Any]]] = None,
+        credentials: Optional[str] = None,
+        save_to: Optional[str] = None,
+        max_bytes: Optional[int] = None,
+        timeout: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """在当前标签真实浏览器上下文中代发请求（自动继承登录态与同站策略，无需暴露明文 Cookie）。
+
+        multipart_files 每项为 ``{'field': 'file', 'localPath': '/abs/path.zip'}``（或 ``local_path`` 键，自动转换）。
+        """
+        args: Dict[str, Any] = {'url': url}
+        if method is not None:
+            args['method'] = method
+        if headers is not None:
+            args['headers'] = dict(headers)
+        if json is not None:
+            args['json'] = json
+        if body is not None:
+            args['body'] = body
+        if form is not None:
+            args['form'] = dict(form)
+        if multipart_files is not None:
+            normalized_files: List[Dict[str, Any]] = []
+            for item in multipart_files:
+                entry = dict(item)
+                if 'local_path' in entry and 'localPath' not in entry:
+                    entry['localPath'] = entry.pop('local_path')
+                if 'mime_type' in entry and 'mimeType' not in entry:
+                    entry['mimeType'] = entry.pop('mime_type')
+                normalized_files.append(entry)
+            args['multipartFiles'] = normalized_files
+        if credentials is not None:
+            args['credentials'] = credentials
+        if save_to is not None:
+            args['saveTo'] = save_to
+        if max_bytes is not None:
+            args['maxBytes'] = max_bytes
+        if timeout is not None:
+            args['timeout'] = timeout
+        rpc_timeout = max(timeout + 15, 30.0) if timeout is not None else None
+        return self._raw('page_fetch', args, timeout=rpc_timeout).data
+
+    def extract_doc(
+        self,
+        selector: Optional[str] = None,
+        frame: Optional[str] = None,
+        max_steps: Optional[int] = None,
+        settle_ms: Optional[int] = None,
+        include_links: Optional[bool] = None,
+        restore_scroll: Optional[bool] = None,
+        clipboard_fallback: Optional[bool] = None,
+        save_path: Optional[str] = None,
+        max_chars: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """一键提取虚拟滚动或 Canvas 在线文档（腾讯文档、飞书文档、Notion、在线表格等）的完整 Markdown 与表格。"""
+        args: Dict[str, Any] = {}
+        if selector is not None:
+            args['selector'] = selector
+        if frame is not None:
+            args['frame'] = frame
+        if max_steps is not None:
+            args['maxSteps'] = max_steps
+        if settle_ms is not None:
+            args['settleMs'] = settle_ms
+        if include_links is not None:
+            args['includeLinks'] = include_links
+        if restore_scroll is not None:
+            args['restoreScroll'] = restore_scroll
+        if clipboard_fallback is not None:
+            args['clipboardFallback'] = clipboard_fallback
+        if save_path is not None:
+            args['savePath'] = save_path
+        if max_chars is not None:
+            args['maxChars'] = max_chars
+        return self._raw('page_extract_doc', args, timeout=320.0).data
+
+    def net_log(
+        self,
+        filter: Optional[str] = None,
+        status: Optional[Union[int, str]] = None,
+        types: Optional[List[str]] = None,
+        limit: Optional[int] = None,
+        auto_start: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        """查看当前标签最近的 XHR / Fetch 请求（敏感头自动脱敏）。"""
+        args: Dict[str, Any] = {}
+        if filter is not None:
+            args['filter'] = filter
+        if status is not None:
+            args['status'] = status
+        if types is not None:
+            args['types'] = list(types)
+        if limit is not None:
+            args['limit'] = limit
+        if auto_start is not None:
+            args['autoStart'] = auto_start
+        return self._raw('net_log', args).data
+
+    def expect_download(
+        self,
+        save_path: str,
+        url_contains: Optional[str] = None,
+        overwrite: Optional[bool] = None,
+        timeout: float = 60.0,
+    ) -> '_ExpectedDownload':
+        """Playwright 风格单次下载上下文管理器（并发安全，不改全局下载目录）：
+
+            with page.expect_download('/abs/report.xlsx') as dl:
+                page.click('导出')
+            print(dl.value['path'], dl.value['md5'])
+        """
+        return _ExpectedDownload(self, save_path, url_contains=url_contains, overwrite=overwrite, timeout=timeout)
+
     def bring_to_front(self) -> None:
         self._raw('tab_activate', {'tabId': self.id})
 
@@ -925,3 +1046,49 @@ class Page:
                     f"等了 {timeout}s，无障碍树里{'还' if state == 'gone' else '没'}出现「{name}」"
                 )
             time.sleep(poll)
+
+
+
+class _ExpectedDownload:
+    """并发安全的单次下载预约句柄：进入时向主进程预约落盘路径，退出时自动等待完成并计算校验值。"""
+
+    def __init__(
+        self,
+        page: Page,
+        save_path: str,
+        url_contains: Optional[str] = None,
+        overwrite: Optional[bool] = None,
+        timeout: float = 60.0,
+    ) -> None:
+        self._page = page
+        self._save_path = save_path
+        self._url_contains = url_contains
+        self._overwrite = overwrite
+        self._timeout = timeout
+        self.expect_id: str = ''
+        self.value: Dict[str, Any] = {}
+
+    def __enter__(self) -> '_ExpectedDownload':
+        args: Dict[str, Any] = {
+            'action': 'expect',
+            'tabId': self._page.id,
+            'env': self._page.env,
+            'path': self._save_path,
+        }
+        if self._url_contains is not None:
+            args['urlContains'] = self._url_contains
+        if self._overwrite is not None:
+            args['overwrite'] = self._overwrite
+        armed = self._page._transport.call('download', args).data
+        self.expect_id = str(armed.get('expectId') or '')
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> bool:
+        if exc_type is not None or not self.expect_id:
+            return False
+        self.value = self._page._transport.call(
+            'download',
+            {'action': 'await', 'id': self.expect_id, 'wait': self._timeout},
+            timeout=max(self._timeout + 15.0, 30.0),
+        ).data
+        return False

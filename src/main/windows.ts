@@ -21,9 +21,17 @@ import {
   type TabRuntime,
   type WindowRuntime
 } from './runtime'
-import { downloadBegin, downloadDone, downloadFail, downloadProgress, downloadTargetDir, registerSessionDownload } from './services/DownloadService'
+import {
+  consumeDownloadExpectation,
+  downloadBegin,
+  downloadDone,
+  downloadFail,
+  downloadProgress,
+  downloadTargetDir,
+  registerSessionDownload
+} from './services/DownloadService'
 import { scheduleClearEnvCache } from './services/CacheService'
-import { clearCaptures } from './services/NetService'
+import { attachPassiveNetObserver, clearCaptures } from './services/NetService'
 import { abortScreenRecording } from './services/screen-waiters'
 import { forgetDialogs, watchDialogs } from './dialogs'
 import { watchConsole, setConsoleSink } from './console-log'
@@ -153,6 +161,7 @@ export function createBrowserWindow(envId: string, headless: boolean): WindowRun
   // 代理是异步下发的，先踢一脚；第一个标签的加载会等它（networkReady）
   void ensureSessionNetwork(envId)
   configurePermissions(ses, envId)
+  attachPassiveNetObserver(ses)
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -1251,10 +1260,18 @@ function safePopupUrl(url: string): boolean {
 function watchDownloads(ses: Electron.Session, envId: string): void {
   if (watchedSessions.has(ses)) return
   watchedSessions.add(ses)
-  ses.on('will-download', (_event, item) => {
-    const dir = downloadTargetDir()
+  ses.on('will-download', (_event, item, wc) => {
+    const sourceTab = wc && !wc.isDestroyed() ? findTabByWebContentsId(wc.id) : undefined
     const rawName = basename(item.getFilename() || '').replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
     const name = rawName || mt('main.placeholder.unnamedFile')
+    const expected = consumeDownloadExpectation(sourceTab?.id, envId, item.getURL(), name)
+    if (expected) {
+      item.setSavePath(expected.targetPath)
+      const dlId = registerSessionDownload(item, expected.targetPath, envId, sourceTab?.id)
+      expected.bind(dlId)
+      return
+    }
+    const dir = downloadTargetDir()
     let target = join(dir, name)
     let n = 1
     while (existsSync(target)) {
@@ -1263,7 +1280,7 @@ function watchDownloads(ses: Electron.Session, envId: string): void {
       n += 1
     }
     item.setSavePath(target)
-    registerSessionDownload(item, target, envId)
+    registerSessionDownload(item, target, envId, sourceTab?.id)
   })
 }
 
@@ -1630,7 +1647,7 @@ export function resolveTab(args: { tabId?: string; env?: string }, create = fals
 }
 
 export function bootDefaultWindow(): void {
-  openEnvironment(DEFAULT_ENV, false)
+  openEnvironment(DEFAULT_ENV, process.env.BROWSERPILOT_HEADLESS === '1')
 }
 
 export function pageFromSender(sender: Electron.WebContents): { runtime: WindowRuntime; tab: TabRuntime } | undefined {

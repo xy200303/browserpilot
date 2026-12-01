@@ -841,3 +841,90 @@ test('本地 mcp.json 发现与远程 api + token 双模式', async () => {
     await assert.rejects(() => connect({ api: server.api, token: 'bad-token' }), TransportError)
   })
 })
+
+test('四大实战新能力：page_fetch / page_extract_doc / net_log / expectDownload', async () => {
+  await withServer(
+    {
+      handlers: {
+        ...defaults,
+        page_fetch: (args) => ({
+          ok: true,
+          status: 200,
+          httpStatus: 200,
+          httpOk: true,
+          url: args.url,
+          json: { uploaded: args.multipartFiles?.[0]?.localPath ?? null }
+        }),
+        page_extract_doc: (args) => ({
+          ok: true,
+          strategy: 'virtual_scroll',
+          steps: 6,
+          blocks: 24,
+          markdown: '# 任务书\n\n| 指标 | 目标 |\n| --- | --- |\n| 延迟 | <1ms |',
+          tables: [[['指标', '目标'], ['延迟', '<1ms']]],
+          savedPath: args.savePath
+        }),
+        net_log: (args) => ({
+          ok: true,
+          recording: true,
+          autoStarted: false,
+          entries: [
+            {
+              id: 'req-1',
+              method: 'POST',
+              url: 'https://developer.example.com/submitAcceptance',
+              status: args.status ?? 403,
+              requestHeaders: { authorization: '[REDACTED len=32]' }
+            }
+          ]
+        }),
+        download: (args) => {
+          if (args.action === 'expect') {
+            return { ok: true, expectId: 'exp-123', tabId: args.tabId, savePath: args.path }
+          }
+          if (args.action === 'await') {
+            return {
+              ok: true,
+              id: 'dl-123',
+              expectId: args.id,
+              path: 'D:\\tasks\\report.xlsx',
+              bytes: 4096,
+              md5: 'd41d8cd98f00b204e9800998ecf8427e',
+              sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+              state: 'completed'
+            }
+          }
+          return { ok: true, downloads: [] }
+        }
+      }
+    },
+    async (server) => {
+      const bp = await launch({ endpoint: server.endpoint })
+      const page = await bp.newPage()
+
+      const fetchRes = await page.fetch('https://developer.example.com/submitAcceptance', {
+        multipartFiles: [{ field: 'file', localPath: 'D:\\pkg\\submit.zip' }],
+        form: { taskId: '1001' }
+      })
+      assert.equal(fetchRes.status, 200)
+      assert.deepEqual(fetchRes.json, { uploaded: 'D:\\pkg\\submit.zip' })
+
+      const docRes = await page.extractDoc({ maxSteps: 50, savePath: 'D:\\pkg\\spec.md' })
+      assert.equal(docRes.strategy, 'virtual_scroll')
+      assert.ok(String(docRes.markdown).includes('# 任务书'))
+
+      const logRes = await bp.net.log(page, { filter: 'submitAcceptance', status: 'error' })
+      assert.equal(logRes.entries.length, 1)
+      assert.equal(logRes.entries[0].requestHeaders.authorization, '[REDACTED len=32]')
+
+      const dlRes = await page.expectDownload('D:\\tasks\\report.xlsx', {
+        trigger: () => page.click('#export-btn')
+      })
+      assert.equal(dlRes.path, 'D:\\tasks\\report.xlsx')
+      assert.equal(dlRes.bytes, 4096)
+      assert.ok(dlRes.md5)
+
+      await bp.close()
+    }
+  )
+})

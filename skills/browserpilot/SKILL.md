@@ -60,7 +60,9 @@ browserpilot call workflow_run --json-file args.json
 
 元素被固定顶栏之类的东西盖住时，`page_click` 会明确报「被挡住」，不会盲点；先 `page_scroll` 把它滚到中间再点。
 
-需要读页面上的链接、编号、订单号这类文字时，用 `page_script` 读 DOM，不要从截图里认字——大小写和形近字很容易看错。
+需要读页面上的链接、编号、订单号这类文字时，用 `page_script` 读 DOM，不要从截图里认字——大小写和形近字很容易看错。遇到腾讯文档、飞书文档、Notion、语雀这类**虚拟滚动页面或 Canvas 在线表格**（视口外 DOM 不挂载、`page_snapshot` 一次拿不全）时，直接调 `page_extract_doc`：工具会自动定位滚动容器、从头逐屏采集去重并还原滚动条（纯画布表格还会自动兜底复制并还原剪贴板），一次返回完整 `markdown`、`tables` 数组与分享夹子链接，大文档可传 `savePath` 直接存盘。
+
+需要在真实登录态下调站点接口或上传本地大文件（例如绕过复杂 CSRF 握手、跨子域网关 `403`）时，用 `page_fetch`：支持 `method`、`headers`、`json`、`form` 以及 `multipartFiles: [{ field: "file", localPath: "/abs/path.zip" }]`。文件由主进程从本机磁盘直接分块塞进页面 `FormData` 并发出，天然携带浏览器当前环境的 Cookie、`Origin` 与同站指纹，**全程不需要也不应该把 Cookie 或文件内容读进对话上下文**；二进制响应也可传 `saveTo` 直接落盘并返回 `sha256`。
 
 `page_snapshot` 返回的每行带编号（如 `[e12] button "提交"`），可以把它原样传给 `page_click` / `page_hover` / `page_type` 的 `ref`，不用记选择器；导航或重新快照后编号失效。
 
@@ -70,7 +72,7 @@ browserpilot call workflow_run --json-file args.json
 
 密码由使用者自己管：登录提交时自动记下账号密码，下次打开同站自动填入，设置 > 密码 里能看和删。没有读取明文密码的工具，也不要试图从页面里导出它；需要登录就让自动填充生效，或者让使用者接手。
 
-网页里的下载（按钮、链接触发的）会被接管到系统默认下载目录（Windows 的「下载」、macOS / Linux 的 Downloads），重名自动加序号；可以用 `download` 的 `action: dir` 改目录。点完之后用 `download` 的 `action: list` 查文件落到哪：每条给 `name`、`path`、`state`、`bytes`，加 `wait`（秒，最长 120）会等下载结束再返回，别自己 sleep。下载记录用同一个 `download` 的 action 管：open 打开文件、show 在文件夹里显示、copy 复制链接、pause / resume 暂停继续、cancel 取消、retry 重试失败的（仅 http/https）、remove 从列表移除（不删文件）、clear 清掉已结束的记录；除 clear 外都传 id。改目录用 `action: dir` 加 `path`（绝对路径，传 `default` 恢复系统下载目录；不带 `path` 只查）。`page_save_media` / `page_record_video` / 窗口录屏不给 `savePath` 时也存进这个下载目录；`savePath` 可以传文件路径，也可以传一个已存在的目录，文件会按默认命名存进去。
+网页里的下载（按钮、链接触发的）默认接管到系统下载目录（Windows 的「下载」、macOS / Linux 的 Downloads），重名自动加序号。**需要把某次下载存到指定路径时，优先用并发安全的单次预约（不要来回改全局下载目录）**：先调 `download` 传 `action: "expect"`、`tabId` 和目标绝对路径 `path`（文件或目录均可）拿到 `expectId`，再去点导出按钮，最后调 `download` 传 `action: "await"`、`id: expectId`、`wait: 60`，直接返回落盘 `path`、`bytes`、`md5` 和 `sha256`。常规列表查询用 `action: "list"`（加 `wait` 等活跃下载结束）；管理单条记录支持 `open`、`show`、`copy`、`pause`、`resume`、`cancel`、`retry`、`remove` 与 `clear`；确实要改全局目录再用 `action: "dir"` 加 `path`（传 `default` 恢复系统目录）。`page_save_media` / `page_record_video` / 窗口录屏不给 `savePath` 时也存进默认下载目录。
 
 截图默认带 100px 红色坐标网格和刻度。坐标原点跟着点击目标走，不跟着图片走：`page_screenshot` 无论整页还是元素/区域截图，刻度都是页面视口坐标，局部截图左上角角标写着裁剪起点（例如 `(424, 261)`），照着读数直接用 `x`/`y` 点网页，不用自己加偏移；`window_preview` 无论整窗还是局部截图，刻度都是应用内容区坐标、0 在内容区左上角（不含系统标题栏），局部截图同样带起点角标，给 GUI 自动化用。网格颜色按每 32px 小块的背景自动计算：亮底深线、暗底浅线，色相跟随背景并压低彩度，按 APCA 对比度保证可读；内容密集的局部截图可以传 `edgeOnly: true`，只画四边刻度、不铺满整张图。返回里的 `origin` 就是图片左上角对应的坐标。传 `grid: false` 或 `0` 关闭，传数字改间距（10–500）；网格越密数字标注自动抽稀，只看线不挤字。网格是截图后合成的，不碰页面，也不会闪。
 
@@ -82,7 +84,7 @@ browserpilot call workflow_run --json-file args.json
 
 定位器默认只查顶层文档。加 `pierce: true` 可穿透 Shadow DOM、同源 iframe，顶层查不到时还会自动查跨域 iframe（OOPIF）；穿透查到的目标会先滚进视口再点。`page_script` 的 `frame` 参数（填框架 URL 的一段，如 graph.qq.com）可以在跨域 iframe 里跑脚本；脚本报错时会直接带上页面控制台最近的错误，不用再单独调 `page_console`。`page_cdp_batch` 可以直接发 `Target.attachToTarget` 返回的会话里的命令。
 
-其它好用的新工具：`page_inspect` 带 x、y 反查坐标命中的元素（标签、id、class、类型）；`page_watch` 盯住元素等它变化；`net_mock` / `net_mock_off` 拦截请求返回假数据；`network_get` / `network_set` 读取或实时修改单套环境的代理（direct / fixed / pac）、User-Agent、语言、时区与 WebRTC 策略（无需重启）；`env_export` / `env_import` 导出导入环境登录（Cookie 文件含机密，只在本机用）；`captcha_read` 用 ddddocr 读文字验证码。工具失败时会自动附一张现场截图（errorShot）。
+其它好用的新工具：`net_log` 只读查看标签最近的 XHR / Fetch 请求（返回 `method`、`url`、`status`、请求参数结构与响应摘要，自动抹掉 `Cookie` / `Authorization` 等敏感头；若此前未开抓包会自动开启并从浏览器性能资源表兜底读取最近请求 URL，排查 `403` 或找接口路径优先用它；需要完整抓包控制还有 `net_start` / `net_list` / `net_get` / `net_stop` / `net_export`）；`page_inspect` 带 x、y 反查坐标命中的元素（标签、id、class、类型）；`page_watch` 盯住元素等它变化；`net_mock` / `net_mock_off` 拦截请求返回假数据；`network_get` / `network_set` 读取或实时修改单套环境的代理（direct / fixed / pac）、User-Agent、语言、时区与 WebRTC 策略（无需重启）；`env_export` / `env_import` 导出导入环境登录（Cookie 文件含机密，只在本机用）；`captcha_read` 用 ddddocr 读文字验证码。工具失败时会自动附一张现场截图（errorShot）。
 
 拖拽要精确距离时用 `page_drag`（起点 + `dx`/`dy`，轨迹拟人），不要用 `page_swipe`。 工作流里要沿曲线落笔用 `stroke` 节点（`locator` + `path` + `viewBox`），它发真实指针事件，画进站点的文档而不是只改屏幕像素。画板上作画用 `page_draw`：路径点数组、SVG 路径（path + viewBox + 目标区域，支持贝塞尔和椭圆弧）；目标区域优先传 `selector`，工具自己量元素矩形，path 按 viewBox 缩放、points 按元素内部坐标算，不要手抄 x/y/width/height（抄来的坐标会过期）、平滑曲线（smooth）或标准图形（shape: circle/rect/triangle/heart/star）。点可以带 `pressure`、`tiltX`、`tiltY`、`twist`，走 cdp 时按 pen 笔发。默认画完会读画布像素校验一次，返回 `check`：`empty` 表示一个点都没画上（笔没选中、颜色同背景、坐标在画布外），`wiped` 表示画上又被站点重绘抹掉（说明它只在屏幕空间，没进文档）；读不到 2D 上下文（WebGL、跨域）时 `check.supported` 为 false。不想多等这半秒就传 `verify: false`。 同一个工具给 `script` 就是海龟画图（和 Python turtle 一样）：每行一条命令，fd/bk/lt/rt/goto/penup/pendown/circle/beginfill/endfill，能填色。要连着发一组 CDP（比如按下、移动、松开的输入序列）用 `page_cdp_batch`，中间不断开调试会话。
 

@@ -1,6 +1,7 @@
+import { createHash } from 'crypto'
 import { app, clipboard, shell, type DownloadItem as ElectronDownloadItem } from 'electron'
-import { mkdirSync } from 'fs'
-import { extname } from 'path'
+import { createReadStream, existsSync, mkdirSync, statSync } from 'fs'
+import { basename, dirname, extname, isAbsolute, join } from 'path'
 import type { DownloadItem } from '@shared/types'
 import { createId } from '../ids'
 import { bridge } from '../runtime'
@@ -18,8 +19,37 @@ type Entry = {
   lastEmitAt?: number
 }
 
+export type DownloadExpectation = {
+  expectId: string
+  tabId?: string
+  envId?: string
+  savePath: string
+  urlContains?: string
+  overwrite?: boolean
+  createdAt: number
+  expiresAt: number
+  matchedAt?: number
+  downloadId?: string
+}
+
+export type CompletedDownloadSummary = {
+  id: string
+  expectId?: string
+  tabId?: string
+  env?: string
+  name: string
+  url: string
+  path: string
+  bytes: number
+  md5?: string
+  sha256?: string
+  state: DownloadItem['state']
+  error?: string
+}
+
 const entries = new Map<string, Entry>()
 const order: string[] = []
+const expectations = new Map<string, DownloadExpectation>()
 let progressTimer: ReturnType<typeof setTimeout> | null = null
 
 const DANGEROUS_OPEN_EXTS = new Set([
@@ -83,7 +113,224 @@ export function downloadTargetDir(): string {
   return dir
 }
 
-export function downloadBegin(name: string, url: string, path = '', totalBytes = 0, retry?: () => void, native?: ElectronDownloadItem, envId?: string): string {
+function pruneExpectations(): void {
+  const now = Date.now()
+  for (const [id, exp] of expectations) {
+    // 未命中且已过期，或已命中超过 10 分钟的预约记录自动回收
+    if (!exp.matchedAt && now > exp.expiresAt) {
+      expectations.delete(id)
+    } else if (exp.matchedAt && now - exp.matchedAt > 10 * 60_000) {
+      expectations.delete(id)
+    }
+  }
+}
+
+export function armDownloadExpectation(options: {
+  tabId?: string
+  envId?: string
+  savePath: string
+  urlContains?: string
+  overwrite?: boolean
+  ttlSeconds?: number
+}): DownloadExpectation {
+  pruneExpectations()
+  const cleanPath = options.savePath.trim()
+  if (!isAbsolute(cleanPath)) {
+    throw new Error(mt('main.tc.absPath', { path: cleanPath }))
+  }
+  const ttlMs = Math.max(5, Math.min(600, options.ttlSeconds ?? 120)) * 1000
+  const now = Date.now()
+  const exp: DownloadExpectation = {
+    expectId: createId('exp'),
+    tabId: options.tabId,
+    envId: options.envId,
+    savePath: cleanPath,
+    urlContains: options.urlContains?.trim() || undefined,
+    overwrite: options.overwrite,
+    createdAt: now,
+    expiresAt: now + ttlMs
+  }
+  expectations.set(exp.expectId, exp)
+  return exp
+}
+
+function resolveSaveDestination(savePath: string, suggestedName: string, overwrite?: boolean): string {
+  const safeName = basename(suggestedName || '').replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_') || mt('main.placeholder.unnamedFile')
+  const looksLikeDir =
+    /[\\/]$/.test(savePath) ||
+    (() => {
+      try {
+        return existsSync(savePath) && statSync(savePath).isDirectory()
+      } catch {
+        return false
+      }
+    })()
+
+  if (looksLikeDir) {
+    mkdirSync(savePath, { recursive: true })
+    let target = join(savePath, safeName)
+    if (overwrite) return target
+    let n = 1
+    while (existsSync(target)) {
+      const dot = safeName.lastIndexOf('.')
+      target = join(savePath, dot > 0 ? `${safeName.slice(0, dot)} (${n})${safeName.slice(dot)}` : `${safeName} (${n})`)
+      n += 1
+    }
+    return target
+  }
+
+  mkdirSync(dirname(savePath), { recursive: true })
+  if (overwrite !== false || !existsSync(savePath)) {
+    return savePath
+  }
+  const dir = dirname(savePath)
+  const base = basename(savePath)
+  let target = savePath
+  let n = 1
+  while (existsSync(target)) {
+    const dot = base.lastIndexOf('.')
+    target = join(dir, dot > 0 ? `${base.slice(0, dot)} (${n})${base.slice(dot)}` : `${base} (${n})`)
+    n += 1
+  }
+  return target
+}
+
+/**
+ * 在 Electron `will-download` 触发时按 tabId / envId 匹配单次预约路径，绝不改动全局下载目录。
+ */
+export function consumeDownloadExpectation(
+  tabId: string | undefined,
+  envId: string,
+  url: string,
+  suggestedName: string
+): { expectId: string; targetPath: string; bind: (downloadId: string) => void } | null {
+  pruneExpectations()
+  let matched: DownloadExpectation | undefined
+  for (const exp of expectations.values()) {
+    if (exp.matchedAt) continue
+    if (exp.urlContains && !url.toLowerCase().includes(exp.urlContains.toLowerCase())) continue
+    if (exp.tabId) {
+      if (tabId === exp.tabId) {
+        matched = exp
+        break
+      }
+      // 某些站点点击导出会临时打开同环境的下载子窗口（没有独立 tabId），此时按同 envId 兜底命中
+      if (!tabId && exp.envId && exp.envId === envId) {
+        matched = exp
+        break
+      }
+    } else if (!exp.envId || exp.envId === envId) {
+      matched = exp
+      break
+    }
+  }
+  if (!matched) return null
+  matched.matchedAt = Date.now()
+  const targetPath = resolveSaveDestination(matched.savePath, suggestedName, matched.overwrite)
+  return {
+    expectId: matched.expectId,
+    targetPath,
+    bind: (downloadId: string) => {
+      matched!.downloadId = downloadId
+    }
+  }
+}
+
+async function computeFileDigests(filePath: string): Promise<{ bytes: number; md5: string; sha256: string }> {
+  const bytes = statSync(filePath).size
+  const md5 = createHash('md5')
+  const sha256 = createHash('sha256')
+  await new Promise<void>((resolve, reject) => {
+    const stream = createReadStream(filePath)
+    stream.on('data', (chunk) => {
+      md5.update(chunk)
+      sha256.update(chunk)
+    })
+    stream.on('end', () => resolve())
+    stream.on('error', reject)
+  })
+  return { bytes, md5: md5.digest('hex'), sha256: sha256.digest('hex') }
+}
+
+export async function awaitDownloadResult(idOrExpectId: string, waitSeconds = 60): Promise<CompletedDownloadSummary> {
+  pruneExpectations()
+  const waitMs = Math.max(1, Math.min(300, waitSeconds)) * 1000
+  const deadline = Date.now() + waitMs
+  let expectId: string | undefined
+
+  while (Date.now() < deadline) {
+    let dlId = idOrExpectId
+    if (idOrExpectId.startsWith('exp-')) {
+      expectId = idOrExpectId
+      const exp = expectations.get(idOrExpectId)
+      if (!exp) {
+        throw new Error(`Download expectation not found or expired: ${idOrExpectId}`)
+      }
+      if (!exp.downloadId) {
+        await new Promise((resolve) => setTimeout(resolve, 150))
+        continue
+      }
+      dlId = exp.downloadId
+    }
+
+    const entry = entryOf(dlId)
+    if (!entry) {
+      throw new Error(mt('main.tc.noDownload', { id: dlId }))
+    }
+    const { item } = entry
+    if (item.state === 'progressing' || item.state === 'paused') {
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      continue
+    }
+
+    if (item.state === 'completed' && item.path && existsSync(item.path)) {
+      const digests = await computeFileDigests(item.path)
+      return {
+        id: item.id,
+        ...(expectId ? { expectId } : {}),
+        ...(item.tabId ? { tabId: item.tabId } : {}),
+        ...(item.envId ? { env: item.envId } : {}),
+        name: item.name,
+        url: item.url,
+        path: item.path,
+        bytes: digests.bytes,
+        md5: digests.md5,
+        sha256: digests.sha256,
+        state: item.state
+      }
+    }
+
+    return {
+      id: item.id,
+      ...(expectId ? { expectId } : {}),
+      ...(item.tabId ? { tabId: item.tabId } : {}),
+      ...(item.envId ? { env: item.envId } : {}),
+      name: item.name,
+      url: item.url,
+      path: item.path,
+      bytes: item.receivedBytes,
+      state: item.state,
+      ...(item.error ? { error: item.error } : {})
+    }
+  }
+
+  if (idOrExpectId.startsWith('exp-')) {
+    expectations.delete(idOrExpectId)
+    throw new Error(`Timed out after ${Math.round(waitMs / 1000)}s waiting for expected download (${idOrExpectId})`)
+  }
+  throw new Error(`Timed out after ${Math.round(waitMs / 1000)}s waiting for download ${idOrExpectId} to finish`)
+}
+
+export function downloadBegin(
+  name: string,
+  url: string,
+  path = '',
+  totalBytes = 0,
+  retry?: () => void,
+  native?: ElectronDownloadItem,
+  envId?: string,
+  tabId?: string
+): string {
   const id = createId('dl')
   entries.set(id, {
     item: {
@@ -92,6 +339,7 @@ export function downloadBegin(name: string, url: string, path = '', totalBytes =
       url,
       path,
       envId,
+      tabId,
       totalBytes,
       receivedBytes: 0,
       state: 'progressing',
@@ -108,7 +356,7 @@ export function downloadBegin(name: string, url: string, path = '', totalBytes =
     entries.delete(last)
   }
   emit()
-  emitEvent('download', { env: envId, payload: { phase: 'started', id, name, url, totalBytes } })
+  emitEvent('download', { env: envId, tabId, payload: { phase: 'started', id, name, url, path, totalBytes } })
   return id
 }
 
@@ -125,10 +373,18 @@ export function downloadDone(id: string, path: string): void {
   if (!entry) return
   entry.item.state = 'completed'
   entry.item.path = path
+  if (path && existsSync(path)) {
+    try {
+      entry.item.receivedBytes = statSync(path).size
+    } catch {
+      /* ignore */
+    }
+  }
   entry.item.doneAt = Date.now()
   emit()
   emitEvent('download', {
     env: entry.item.envId,
+    tabId: entry.item.tabId,
     payload: { phase: 'done', id, name: entry.item.name, path, bytes: entry.item.receivedBytes }
   })
 }
@@ -140,7 +396,7 @@ export function downloadFail(id: string, error: string): void {
   entry.item.error = error
   entry.item.doneAt = Date.now()
   emit()
-  emitEvent('download', { env: entry.item.envId, payload: { phase: 'failed', id, name: entry.item.name, error } })
+  emitEvent('download', { env: entry.item.envId, tabId: entry.item.tabId, payload: { phase: 'failed', id, name: entry.item.name, error } })
 }
 
 export function downloadsClear(): void {
@@ -218,7 +474,7 @@ export function downloadRetry(id: string): void {
   if (entry?.retry) entry.retry()
 }
 
-export function registerSessionDownload(item: ElectronDownloadItem, savePath: string, envId?: string): void {
+export function registerSessionDownload(item: ElectronDownloadItem, savePath: string, envId?: string, tabId?: string): string {
   const fallbackName = (() => {
     try {
       const base = decodeURIComponent(new URL(item.getURL()).pathname.split('/').filter(Boolean).pop() || '')
@@ -235,7 +491,7 @@ export function registerSessionDownload(item: ElectronDownloadItem, savePath: st
         sessionForEnv(envId || 'env-default').downloadURL(url)
       }
     : undefined
-  const id = downloadBegin(raw.includes('?') || !raw ? fallbackName : raw, url, savePath, 0, retry, item, envId)
+  const id = downloadBegin(raw.includes('?') || !raw ? fallbackName : raw, url, savePath, 0, retry, item, envId, tabId)
   const entry = entryOf(id)
   item.on('updated', (_event, state) => {
     if (!entry) return
@@ -253,4 +509,5 @@ export function registerSessionDownload(item: ElectronDownloadItem, savePath: st
       if (e && e.item.state !== 'cancelled') downloadFail(id, mt('main.downloads.cancelled'))
     } else downloadFail(id, mt('main.downloads.interrupted'))
   })
+  return id
 }

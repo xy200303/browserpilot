@@ -238,3 +238,61 @@ func TestLocalMCPFileAndRemoteAPI(t *testing.T) {
 		t.Fatalf("错误 token 应报 TransportError，实际 %v", err)
 	}
 }
+
+func TestCombatToolsFetchExtractNetLogExpectDownload(t *testing.T) {
+	fake := startFakeServer(t, fakeServerOptions{
+		Handlers: map[string]fakeHandler{
+			"tab_open": func(args map[string]any, _ []fakeCall) (map[string]any, error) {
+				return map[string]any{"tabId": "tab-1", "env": "env-default"}, nil
+			},
+			"page_click": func(args map[string]any, _ []fakeCall) (map[string]any, error) {
+				return map[string]any{"tabId": args["tabId"]}, nil
+			},
+			"page_fetch": func(args map[string]any, _ []fakeCall) (map[string]any, error) {
+				return map[string]any{"status": 200, "httpStatus": 200, "httpOk": true, "url": args["url"]}, nil
+			},
+			"page_extract_doc": func(args map[string]any, _ []fakeCall) (map[string]any, error) {
+				return map[string]any{"strategy": "virtual_scroll", "markdown": "# Spec"}, nil
+			},
+			"net_log": func(args map[string]any, _ []fakeCall) (map[string]any, error) {
+				return map[string]any{"recording": true, "entries": []any{map[string]any{"status": 403}}}, nil
+			},
+			"download": func(args map[string]any, _ []fakeCall) (map[string]any, error) {
+				if args["action"] == "expect" {
+					return map[string]any{"expectId": "exp-go-1", "savePath": args["path"]}, nil
+				}
+				return map[string]any{"id": "dl-go-1", "path": args["id"], "bytes": 1024, "md5": "m1", "sha256": "s1", "state": "completed"}, nil
+			},
+		},
+	})
+	ctx := context.Background()
+	bp, err := Launch(ctx, WithEndpoint(fake.endpoint()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bp.Close()
+	page, err := bp.NewPage(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fetchRes, err := page.Fetch(ctx, "https://example.com/upload", map[string]any{
+		"multipartFiles": []map[string]any{{"field": "file", "localPath": `D:\a.zip`}},
+	})
+	if err != nil || toInt(fetchRes["status"]) != 200 {
+		t.Fatalf("Fetch 失败：%v %#v", err, fetchRes)
+	}
+	docRes, err := page.ExtractDoc(ctx, map[string]any{"maxSteps": 30})
+	if err != nil || stringField(docRes, "markdown") != "# Spec" {
+		t.Fatalf("ExtractDoc 失败：%v %#v", err, docRes)
+	}
+	logRes, err := bp.Net().Log(ctx, page, map[string]any{"status": "error"})
+	if err != nil || len(mapList(logRes["entries"])) != 1 {
+		t.Fatalf("Net.Log 失败：%v %#v", err, logRes)
+	}
+	dlRes, err := page.ExpectDownload(ctx, `D:\report.xlsx`, func(c context.Context) error {
+		return page.Click(c, "#export")
+	}, 30)
+	if err != nil || stringField(dlRes, "md5") != "m1" {
+		t.Fatalf("ExpectDownload 失败：%v %#v", err, dlRes)
+	}
+}

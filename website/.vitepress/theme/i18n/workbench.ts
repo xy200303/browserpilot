@@ -27,7 +27,7 @@ export const WORKBENCH_ZH: WorkbenchTab[] = [
 }`,
     summary: '复制上方那句提示词发给 Claude Code、Cursor、Codex 或 Kimi Code，Agent 会自动装好 Skill 并读取本机端点完成注册。',
     points: [
-      '默认开启按需检索模式：初始只加载 13 个核心工具，其余 89 个通过 search_tools 按关键词查，省上下文',
+      '默认开启按需检索模式：初始只加载 13 个核心工具，其余 92 个通过 search_tools 按关键词查，省上下文',
       '操作中页面自动覆盖遮罩，人随时点「接管」拿回控制权；需要验证码或扫码时用 page_handoff 交接',
       '任何步骤报错自动附带现场截图 errorShot，Agent 下一轮直接看图修正定位'
     ],
@@ -58,7 +58,7 @@ with launch() as bp:
     points: [
       '默认读取本机 mcp.json 直连 127.0.0.1 /api，传 api + token 即可无缝切换远程实例',
       '内置 get_by_role / get_by_text / get_by_label、frame_locator 跨域 iframe 与 wait_for_response 网络等待',
-      '需要底层能力时直接 page.cdp(...) 或 bp.call("workflow_run", ...) 调全部 102 个工具'
+      '需要底层能力时直接 page.cdp(...) 或 bp.call("workflow_run", ...) 调全部 105 个工具'
     ],
     docLink: '/guide/sdk.html',
     docText: '阅读 Python SDK 文档'
@@ -179,7 +179,7 @@ export const WORKBENCH_EN: WorkbenchTab[] = [
 }`,
     summary: 'Paste the one-line prompt above into Claude Code, Cursor, Codex or Kimi Code. Your agent installs the skill and wires up the local MCP server automatically.',
     points: [
-      'On-demand tool mode by default: exposes 13 core tools upfront and searches the remaining 89 via search_tools to save context window',
+      'On-demand tool mode by default: exposes 13 core tools upfront and searches the remaining 92 via search_tools to save context window',
       'Live overlay while the agent drives — click Take over anytime, or let the agent call page_handoff for 2FA and SMS steps',
       'Failed calls automatically attach an errorShot so the agent can inspect the failure and adjust its locator'
     ],
@@ -210,7 +210,7 @@ with launch() as bp:
     points: [
       'Auto-discovers local mcp.json /api by default; pass api + token for remote servers',
       'First-class get_by_role / get_by_text / get_by_label, cross-origin frame_locator, and wait_for_response',
-      'Drop down to raw CDP via page.cdp(...) or call any of the 102 tools via bp.call(...)'
+      'Drop down to raw CDP via page.cdp(...) or call any of the 105 tools via bp.call(...)'
     ],
     docLink: '/en/guide/sdk.html',
     docText: 'Read Python SDK Docs'

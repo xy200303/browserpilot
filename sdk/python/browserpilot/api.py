@@ -185,6 +185,26 @@ class Net(_Api):
     def list(self, tab: TabLike, url_contains: Optional[str] = None) -> List[Dict[str, Any]]:
         return list(self._call('net_list', tabId=_tab_id(tab), urlContains=url_contains).get('requests') or [])
 
+    def log(
+        self,
+        tab: TabLike,
+        filter: Optional[str] = None,
+        status: Optional[Union[int, str]] = None,
+        types: Optional[List[str]] = None,
+        limit: Optional[int] = None,
+        auto_start: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        """只读观测最近 XHR / Fetch 请求（自动抹除 Cookie / Authorization 等鉴权头）。"""
+        return self._call(
+            'net_log',
+            tabId=_tab_id(tab),
+            filter=filter,
+            status=status,
+            types=types,
+            limit=limit,
+            autoStart=auto_start,
+        )
+
     def get(self, req_id: str) -> Dict[str, Any]:
         return self._call('net_get', reqId=req_id)
 
@@ -241,6 +261,31 @@ class Downloads(_Api):
 
     def set_directory(self, path: str) -> Dict[str, Any]:
         return self._call('download', action='dir', path=path)
+
+    def expect(
+        self,
+        path: str,
+        tab: Optional[TabLike] = None,
+        env: Optional[str] = None,
+        url_contains: Optional[str] = None,
+        overwrite: Optional[bool] = None,
+        wait: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """将指定标签（或环境）的下一次下载直接绑定到 path，不修改全局下载目录。"""
+        return self._call(
+            'download',
+            action='expect',
+            path=path,
+            tabId=_tab_id(tab) if tab is not None else None,
+            env=env,
+            urlContains=url_contains,
+            overwrite=overwrite,
+            wait=wait,
+        )
+
+    def await_result(self, id: str, wait: float = 60) -> Dict[str, Any]:
+        """等待 expectId 或下载 id 完成并返回 path、bytes、md5 与 sha256。"""
+        return self._call('download', action='await', id=id, wait=wait)
 
     def _act(self, action: str, id: Optional[str] = None) -> Dict[str, Any]:
         return self._call('download', action=action, id=id)

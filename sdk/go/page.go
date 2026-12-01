@@ -1092,6 +1092,73 @@ func (p *Page) Screenshot(ctx context.Context, opts ...ScreenshotOption) ([]byte
 
 // ---------- 生命周期 ----------
 
+// Fetch 在当前标签真实浏览器上下文中代发 HTTP 请求（自动复用登录 Cookie 与同站策略，无需暴露明文 Cookie）。
+// options 可选传 method、headers、json、body、form、multipartFiles、credentials、saveTo、maxBytes、timeout。
+func (p *Page) Fetch(ctx context.Context, url string, options map[string]any) (map[string]any, error) {
+	args := map[string]any{"url": url}
+	for k, v := range options {
+		args[k] = v
+	}
+	return p.call(ctx, "page_fetch", args, 320*time.Second)
+}
+
+// ExtractDoc 一键提取虚拟滚动或 Canvas 在线文档（腾讯文档、飞书文档、Notion、在线表格等）的完整 Markdown 与表格。
+func (p *Page) ExtractDoc(ctx context.Context, options map[string]any) (map[string]any, error) {
+	args := map[string]any{}
+	for k, v := range options {
+		args[k] = v
+	}
+	return p.call(ctx, "page_extract_doc", args, 320*time.Second)
+}
+
+// NetLog 查看当前标签最近的 XHR / Fetch 请求（敏感头自动脱敏）。
+func (p *Page) NetLog(ctx context.Context, options map[string]any) (map[string]any, error) {
+	args := map[string]any{}
+	for k, v := range options {
+		args[k] = v
+	}
+	return p.call(ctx, "net_log", args, 0)
+}
+
+// ExpectDownload 并发安全地把当前标签的下一次下载绑定到 savePath（不修改全局下载目录）：
+// 若 trigger 不为 nil，则先完成预约、执行 trigger 触发下载，再等待下载完成返回含 path/bytes/md5/sha256 的结果。
+func (p *Page) ExpectDownload(
+	ctx context.Context,
+	savePath string,
+	trigger func(context.Context) error,
+	waitSeconds float64,
+) (map[string]any, error) {
+	if waitSeconds <= 0 {
+		waitSeconds = 60
+	}
+	armed, err := p.transport.Call(ctx, "download", map[string]any{
+		"action": "expect",
+		"tabId":  p.id,
+		"env":    p.env,
+		"path":   savePath,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if trigger == nil {
+		return armed.Data, nil
+	}
+	if err := trigger(ctx); err != nil {
+		return nil, err
+	}
+	expectID := stringField(armed.Data, "expectId")
+	done, err := p.transport.CallWithTimeout(
+		ctx,
+		"download",
+		map[string]any{"action": "await", "id": expectID, "wait": waitSeconds},
+		time.Duration(waitSeconds+15)*time.Second,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return done.Data, nil
+}
+
 // BringToFront 把这个标签切到前台。
 func (p *Page) BringToFront(ctx context.Context) error {
 	_, err := p.call(ctx, "tab_activate", map[string]any{"tabId": p.id}, 0)

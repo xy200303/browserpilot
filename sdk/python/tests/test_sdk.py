@@ -1241,6 +1241,72 @@ class ClientExtrasTest(SdkTest):
         with self.assertRaises(TransportError):
             connect(api=server.api, token='wrong-token')
 
+    def test_combat_tools_fetch_extract_netlog_expect_download(self):
+        handlers = _default_handlers()
+        handlers['page_fetch'] = lambda args, _calls: {
+            'ok': True,
+            'status': 200,
+            'httpStatus': 200,
+            'httpOk': True,
+            'url': args['url'],
+            'json': {'uploaded': args['multipartFiles'][0]['localPath']},
+        }
+        handlers['page_extract_doc'] = lambda args, _calls: {
+            'ok': True,
+            'strategy': 'virtual_scroll',
+            'steps': 4,
+            'blocks': 12,
+            'markdown': '# 任务书\n\n| A | B |',
+            'tables': [[['A', 'B']]],
+        }
+        handlers['net_log'] = lambda args, _calls: {
+            'ok': True,
+            'recording': True,
+            'autoStarted': False,
+            'entries': [{'id': 'req-1', 'url': 'https://api.example.com/submit', 'status': 403}],
+        }
+
+        def fake_download(args, _calls):
+            if args.get('action') == 'expect':
+                return {'ok': True, 'expectId': 'exp-py-1', 'tabId': args.get('tabId'), 'savePath': args['path']}
+            if args.get('action') == 'await':
+                return {
+                    'ok': True,
+                    'id': 'dl-py-1',
+                    'expectId': args['id'],
+                    'path': r'D:\tasks\out.xlsx',
+                    'bytes': 2048,
+                    'md5': 'abc123',
+                    'sha256': 'def456',
+                    'state': 'completed',
+                }
+            return {'ok': True, 'downloads': []}
+
+        handlers['download'] = fake_download
+        server = self.serve(handlers=handlers)
+        bp = launch(endpoint=server.endpoint)
+        self.addCleanup(bp.close)
+        page = bp.new_page()
+
+        res = page.fetch(
+            'https://developer.example.com/submit',
+            multipart_files=[{'field': 'file', 'local_path': r'D:\pkg\a.zip'}],
+            form={'id': 7},
+        )
+        self.assertEqual(res['status'], 200)
+        self.assertEqual(res['json']['uploaded'], r'D:\pkg\a.zip')
+
+        doc = page.extract_doc(max_steps=40)
+        self.assertIn('# 任务书', doc['markdown'])
+
+        log_res = bp.net.log(page, filter='submit', status='error')
+        self.assertEqual(len(log_res['entries']), 1)
+
+        with page.expect_download(r'D:\tasks\out.xlsx') as dl:
+            page.click('#export')
+        self.assertEqual(dl.value['path'], r'D:\tasks\out.xlsx')
+        self.assertEqual(dl.value['md5'], 'abc123')
+
 
 if __name__ == '__main__':
     unittest.main()

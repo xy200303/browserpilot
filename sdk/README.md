@@ -264,9 +264,9 @@ bp.clear_cookies(name='sid', env='env-default')
 | 定位 | `locator` `xpath` `getByText` `getByRole` `getByLabel` `getByPlaceholder` `getByTestId` `frames` `frameLocator` `frame` |
 | 交互 | `click` `fill` `type` `press` `hover` `select` `scroll` `scrollTo` `upload` |
 | 等待 | `waitFor` `waitForText` `expectText` `waitForFunction` `watch` |
-| 诊断 | `find` `findStop` `inspect` `overlays` `dismissOverlays` `consoleLogs` |
+| 诊断 | `find` `findStop` `inspect` `overlays` `dismissOverlays` `consoleLogs` `netLog` |
 | 弹窗与交接 | `dialogs` `acceptDialog` `dismissDialog` `lock` `unlock` `handoff` |
-| 读取 | `count` `isVisible` `textContent` `content` `snapshot` `consoleLogs` `screenshot` |
+| 读取与代发 | `count` `isVisible` `textContent` `content` `snapshot` `extractDoc` `fetch` `expectDownload` `screenshot` |
 | 事件 | `on` `waitForResponse`（response / request / navigation / console / loading） |
 | 标签 | `bringToFront` `close` |
 
@@ -279,13 +279,15 @@ bp.clear_cookies(name='sid', env='env-default')
 | `bp.newPage({env})` / `bp.pages()` | 开标签、列标签 |
 | `bp.tab(id)` | 按标签 id 明确绑定一个 Page（别用 `bp.locator()` 猜第一页） |
 | `bp.sessions` | `list` / `save` / `restore` / `clear`：关窗口时保存的标签组 |
+| `bp.net` | `start` / `stop` / `list` / `get` / `log` / `export` / `mock`：抓包、脱敏日志观测与规则改包 |
+| `bp.downloads` | `list` / `get` / `expect` / `awaitResult` / `cancel`：下载列表与按标签预约保存路径（含 MD5/SHA256） |
 | `bp.clipboardRead()` / `clipboardWrite()` | 系统剪贴板（中文走剪贴板比逐键输入稳） |
 | `bp.permissions(env)` / `bp.passwords(env)` | 站点权限、已保存登录（只有站点和账号） |
 | `bp.cookies()` / `addCookies()` / `clearCookies()` | 导出、注入、清 cookie（按环境；`page` 上同名方法自动带 env） |
 | `bp.events()` / `bp.on(type, fn)` | 事件流（长轮询，`seq` 续传） |
 | `bp.call(tool, args)` | 直接调任意工具，不做封装 |
 
-底层 100 个工具都能从 `bp.call` / `page.call` 直接调：工作流（录制、运行、导入导出）、市场、历史、书签、下载、网络抓包、每环境代理、环境与分组管理。
+底层 105 个工具都能从 `bp.call` / `page.call` 直接调：工作流（录制、运行、导入导出）、市场、历史、书签、下载、网络抓包、在线文档提取、同站请求代发、每环境代理、环境与分组管理。
 
 ### 事件与等响应
 
@@ -360,9 +362,9 @@ node sdk/scripts/demo.mjs
 单元测试对假服务端跑，三套都不需要真机（CI 的 `sdk` job 就是这三条命令）：
 
 ```bash
-cd sdk/node   && node build.mjs && node test/sdk.test.mjs      # 49
-cd sdk/python && python -m unittest discover -s tests          # 85
-cd sdk/go     && go test ./...                                 # 92
+cd sdk/node   && node build.mjs && node test/sdk.test.mjs      # 51
+cd sdk/python && python -m unittest discover -s tests          # 87
+cd sdk/go     && go test ./...                                 # 全套通过
 ```
 
 真机冒烟对着正在运行的 BrowserPilot 跑，三个语言各一条：
@@ -382,7 +384,7 @@ cd sdk/go && go run ./cmd/smoke
 工具目录快照用脚本生成，别手改：
 
 ```bash
-node sdk/scripts/dump-tools.mjs     # → sdk/spec/tools.json（100 个工具）
+node sdk/scripts/dump-tools.mjs     # → sdk/spec/tools.json（105 个工具）
 ```
 
 发版前对齐三个语言的版本号（和根 `package.json` 同号）：

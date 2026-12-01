@@ -1,19 +1,19 @@
 export const zhCN = {
   hero: {
-    notice: { tag: 'v0.23.1', text: '/mcp 与 /api 职责分离，CLI 与三语言 SDK 统一走 /api（支持本机自动发现与远程调用）' },
+    notice: { tag: 'v0.23.2', text: '新增在线文档全文提取 page_extract_doc、同源代发上传 page_fetch、脱敏观测 net_log 与按标签预约下载' },
     kicker: 'LOCAL MCP · SDK · WORKFLOW ENGINE',
     title: ['你已经登录的浏览器，', 'Agent 接着用。'],
     titleMobile: ['你已经登录，', 'Agent 接着点。'],
     sub: '登录态留在独立的本机环境里。人在窗口里完成登录或扫码，Agent 与脚本接着操作同一扇窗口——不用另起无头浏览器，不用搬运 Cookie，人随时能一键接管。',
     cta: {
-      download: '下载桌面版 v0.23.1',
+      download: '下载桌面版 v0.23.2',
       docs: '60 秒快速接入',
       sdk: '浏览 SDK 文档'
     },
     promptBadge: 'Agent 接入',
     promptCopy: '复制接入提示词',
     promptCopied: '已复制提示词',
-    meta: ['纯本机 127.0.0.1', 'Windows · macOS · Linux', '102 个内置工具', '亮暗双主题桌面端']
+    meta: ['纯本机 127.0.0.1', 'Windows · macOS · Linux', '105 个内置工具', '亮暗双主题桌面端']
   },
   demo: {
     bar: 'BrowserPilot · 问卷星在线考试实录 · 1280 × 800',
@@ -23,7 +23,7 @@ export const zhCN = {
     time: '13s · 实机录屏 · 循环播放'
   },
   stats: [
-    { value: '102', label: '内置浏览器工具', note: '默认按需加载 13 个核心工具省上下文' },
+    { value: '105', label: '内置浏览器工具', note: '默认按需加载 13 个核心工具省上下文' },
     { value: '3', label: '官方语言 SDK', note: 'Python · TypeScript · Go，类 Playwright 手感' },
     { value: '22', label: '工作流节点类型', note: '探索一次录制成图，日常重跑零 Token 消耗' },
     { value: '0', label: '云端中转与账号托管', note: 'Cookie 与抓包只留本机，关窗不掉登录' }
@@ -75,7 +75,7 @@ export const zhCN = {
   workbench: {
     eyebrow: '四种驱动入口',
     title: '无论用 Agent 对话还是写代码，<span>连的都是同一扇窗口</span>',
-    lead: '不用在「给 AI 用」和「自己写脚本」之间二选一。MCP、三语言 SDK 与跨平台 CLI 共享同一套本机端点与 102 个底层工具。',
+    lead: '不用在「给 AI 用」和「自己写脚本」之间二选一。MCP、三语言 SDK 与跨平台 CLI 共享同一套本机端点与 105 个底层工具。',
     copy: '复制',
     copied: '已复制',
     install: '快速开始'
@@ -155,7 +155,7 @@ export const zhCN = {
       { src: '/shots/workflow.png', title: '可视化节点编辑器', desc: '22 种节点覆盖导航、点击、循环、条件判断、脚本、原生 CDP 与验证码识别，导入导出均为纯 JSON。' }
     ],
     specs: [
-      { k: '当前版本与平台', v: 'v0.23.1 · 支持 Windows x64、macOS Apple Silicon (arm64)、Linux x64' },
+      { k: '当前版本与平台', v: 'v0.23.2 · 支持 Windows x64、macOS Apple Silicon (arm64)、Linux x64' },
       { k: '技术底座', v: 'Electron 45 · Chromium · React 19 · TypeScript 5 · Chrome DevTools Protocol' },
       { k: '安全边界', v: 'MCP (/mcp) 与程序面 (/api) 默认仅监听 127.0.0.1，强制校验随机 Bearer 令牌与 Origin 头' },
       { k: '资源调度', v: '后台标签自动节流与闲置休眠（默认活跃上限 4），无头窗口并发上限可在设置调整' },
@@ -177,7 +177,7 @@ export const zhCN = {
       a: '不需要。SDK 优先连接你本机正在运行或已安装的 BrowserPilot 桌面端，直接复用里面的登录态与环境分区；只有在全新机器上完全没装桌面端时，才会按需拉取对应版本的发布包。'
     },
     {
-      q: '102 个工具全挂进 MCP 会不会把大模型上下文撑爆？',
+      q: '105 个工具全挂进 MCP 会不会把大模型上下文撑爆？',
       a: '不会。BrowserPilot 默认启用「按需检索（search）」模式，初始只向客户端暴露 13 个最核心工具，其余工具由 Agent 调 search_tools 按关键词分页检索并即时获取 Schema；你也可以在设置里随时切回全量模式。'
     },
     {
@@ -196,7 +196,7 @@ export const zhCN = {
   final: {
     title: '装好桌面端，<span>把重复的网页活交给它</span>',
     sub: '打开一次 BrowserPilot，复制提示词发给你的 Agent，或者用三行 SDK 代码连上已经登录的窗口。',
-    download: '下载最新版 v0.23.1',
+    download: '下载最新版 v0.23.2',
     docs: '阅读快速上手',
     footnote: '本机运行 · 零云端上传 · 支持 Windows / macOS / Linux · © 2026 BrowserPilot'
   }

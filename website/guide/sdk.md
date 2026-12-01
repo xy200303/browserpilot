@@ -1,6 +1,6 @@
 ---
 title: Python / TypeScript / Go SDK
-description: 用类 Playwright 风格的官方 Python、TypeScript (Node.js) 与 Go SDK 驱动本机 BrowserPilot 桌面浏览器，复用已登录环境、监听网络事件并调用全部 102 个工具。
+description: 用类 Playwright 风格的官方 Python、TypeScript (Node.js) 与 Go SDK 驱动本机 BrowserPilot 桌面浏览器，复用已登录环境、监听网络事件并调用全部 105 个工具。
 ---
 
 # Python / TypeScript / Go SDK
@@ -214,7 +214,31 @@ page.handoff("请完成手机短信验证后继续")
 metrics = page.cdp("Page.getLayoutMetrics")
 ```
 
-### 5. 直接调用全部 102 个底层工具
+### 5. 在线文档提取、真实上下文代发请求与单次下载捕获
+
+针对虚拟滚动在线文档（腾讯文档、飞书文档、在线表格）、复杂网关大文件上传、接口 `403` 排障与并发下载落盘，SDK 提供了直接封装：
+
+```python
+# 1) 一键滚屏去重提取虚拟列表 / 在线表格全文 Markdown
+doc = page.extract_doc(save_path=r"D:\workspace\spec.md")
+
+# 2) 在真实浏览器登录态下上传本机 zip（全程不暴露明文 Cookie）
+resp = page.fetch(
+    "https://developer.example.com/api/submit",
+    multipart_files=[{"field": "file", "local_path": r"D:\workspace\submit.zip"}],
+    form={"taskId": "1001"},
+)
+
+# 3) 查看脱敏后的最近 XHR / Fetch 请求（自动抹除 Cookie / Authorization）
+logs = page.net_log(filter="submit", status="error")
+
+# 4) 并发安全地把下一次点击触发的下载直接存到目标文件并校验哈希
+with page.expect_download(r"D:\workspace\report.xlsx") as dl:
+    page.get_by_role("button", name="导出").click()
+print(dl.value["path"], dl.value["md5"])
+```
+
+### 6. 直接调用全部 105 个底层工具
 
 SDK 封装层之外的工作流录制回放、极验滑块识别、流媒体下载等能力，均可通过类型化 `bp.api.*` 或原始 `bp.call(tool, args)` 调用：
 

@@ -1,6 +1,6 @@
 {
-  "appVersion": "0.23.1",
-  "count": 102,
+  "appVersion": "0.23.2",
+  "count": 105,
   "tools": [
     {
       "name": "search_tools",
@@ -1434,7 +1434,7 @@
     },
     {
       "name": "download",
-      "description": "Local download records and the download directory. action list lists downloads since this run (files persist), each with name, path, state, bytes, url and env; wait waits for active downloads, max 120s. action dir returns the directory, or changes it when path is given (absolute, created if missing; default restores the system folder). open, show, copy, pause, resume, cancel, retry, remove and clear act on one id from list; retry only applies to failed http or https items.",
+      "description": "Local download records, global download folder, and concurrency-safe per-tab download capture. action expect binds the next download from tabId (or env) directly to path without changing the global folder; omit wait to get expectId immediately before clicking, or pass wait (seconds) to wait in one call. action await waits on expectId or download id and returns path, bytes, md5 and sha256. action list lists downloads; action dir reads or updates the global folder; open, show, copy, pause, resume, cancel, retry, remove and clear manage records.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1443,6 +1443,8 @@
             "enum": [
               "list",
               "dir",
+              "expect",
+              "await",
               "open",
               "show",
               "copy",
@@ -1457,11 +1459,20 @@
           "env": {
             "type": "string"
           },
+          "tabId": {
+            "type": "string"
+          },
           "wait": {
             "type": "number"
           },
           "path": {
             "type": "string"
+          },
+          "urlContains": {
+            "type": "string"
+          },
+          "overwrite": {
+            "type": "boolean"
           },
           "id": {
             "type": "string"
@@ -2119,6 +2130,138 @@
             ]
           }
         },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "page_extract_doc",
+      "description": "Extract full Markdown and tables from virtual-scroll or canvas online documents (such as Tencent Docs, online sheets and wiki pages) in one call. Auto-detects the scroll container, steps from top to bottom deduplicating blocks and tables, falls back to canvas copy when DOM is empty, and restores scroll position.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tabId": {
+            "type": "string"
+          },
+          "env": {
+            "type": "string"
+          },
+          "selector": {
+            "type": "string"
+          },
+          "frame": {
+            "type": "string"
+          },
+          "maxSteps": {
+            "type": "number"
+          },
+          "settleMs": {
+            "type": "number"
+          },
+          "includeLinks": {
+            "type": "boolean"
+          },
+          "restoreScroll": {
+            "type": "boolean"
+          },
+          "clipboardFallback": {
+            "type": "boolean"
+          },
+          "savePath": {
+            "type": "string"
+          },
+          "maxChars": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "page_fetch",
+      "description": "Send an HTTP request from inside the real browser tab context (inheriting cookies, Origin, Referer and TLS session without exposing cookies to the caller). Supports streaming local disk files into multipart FormData via multipartFiles, JSON or form payloads, and optional binary response saving via saveTo.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tabId": {
+            "type": "string"
+          },
+          "env": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "headers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "json": {},
+          "body": {
+            "type": "string"
+          },
+          "form": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "multipartFiles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string"
+                },
+                "localPath": {
+                  "type": "string"
+                },
+                "filename": {
+                  "type": "string"
+                },
+                "mimeType": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "field",
+                "localPath"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "credentials": {
+            "type": "string",
+            "enum": [
+              "include",
+              "same-origin",
+              "omit"
+            ]
+          },
+          "saveTo": {
+            "type": "string"
+          },
+          "maxBytes": {
+            "type": "number"
+          },
+          "timeout": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "url"
+        ],
         "additionalProperties": false,
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
@@ -2819,6 +2962,49 @@
           },
           "urlContains": {
             "type": "string"
+          }
+        },
+        "required": [
+          "tabId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "net_log",
+      "description": "Inspect recent XHR and Fetch requests in this tab with auth headers and tokens automatically redacted. Returns method, url, status, request field structure and response preview. Automatically enables recording for subsequent requests if not yet active, and falls back to browser resource performance entries on first call.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tabId": {
+            "type": "string"
+          },
+          "filter": {
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "const": "error"
+              }
+            ]
+          },
+          "types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "limit": {
+            "type": "number"
+          },
+          "autoStart": {
+            "type": "boolean"
           }
         },
         "required": [

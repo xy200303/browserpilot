@@ -211,7 +211,31 @@ page.handoff("Please complete SMS verification to continue")
 metrics = page.cdp("Page.getLayoutMetrics")
 ```
 
-### 5. Calling All 102 Built-in Tools
+### 5. Virtual-Scroll Doc Extraction, In-Browser Fetch & Scoped Downloads
+
+Built-in helpers for virtualized online docs/sheets (Tencent Docs, Feishu/Lark, Notion), CSRF-safe multipart uploads, redacted XHR debugging, and concurrency-safe downloads:
+
+```python
+# 1) Harvest full Markdown & tables from virtual-scroll or canvas docs
+doc = page.extract_doc(save_path="/tmp/spec.md")
+
+# 2) Upload a local archive from inside the browser's authenticated session (zero cookie exposure)
+resp = page.fetch(
+    "https://developer.example.com/api/submit",
+    multipart_files=[{"field": "file", "local_path": "/tmp/submit.zip"}],
+    form={"taskId": "1001"},
+)
+
+# 3) Inspect recent XHR/Fetch traffic with auth headers automatically redacted
+logs = page.net_log(filter="submit", status="error")
+
+# 4) Bind the next download on this tab to an exact path with MD5/SHA-256 verification
+with page.expect_download("/tmp/report.xlsx") as dl:
+    page.get_by_role("button", name="Export").click()
+print(dl.value["path"], dl.value["md5"])
+```
+
+### 6. Calling All 105 Built-in Tools
 
 Reach workflows, Geetest captcha solvers, media extraction and more via `bp.api.*` or `bp.call(tool, args)`:
 

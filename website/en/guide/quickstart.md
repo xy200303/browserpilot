@@ -57,7 +57,7 @@ Manual Streamable HTTP configuration:
 ```
 
 ::: tip On-Demand Tool Mode Saves Context
-BrowserPilot ships **102 built-in tools**, but defaults to `search` mode: only 13 core tools are advertised upfront while the agent discovers any other tool and its schema on demand via `search_tools`. You can switch back to all tools anytime in **Settings → General → Tool list**.
+BrowserPilot ships **105 built-in tools**, but defaults to `search` mode: only 13 core tools are advertised upfront while the agent discovers any other tool and its schema on demand via `search_tools`. You can switch back to all tools anytime in **Settings → General → Tool list**.
 :::
 
 ## 4. Run Your First Task
@@ -78,7 +78,7 @@ Behind the scenes, your agent calls `tab_open`, `page_wait`, `page_script` and f
 A cross-platform `browserpilot` binary ships inside `resources/cli/` under the application directory. Add that folder to `PATH` (or invoke its full path):
 
 ```bash
-browserpilot tools                         # list all 102 tools
+browserpilot tools                         # list all 105 tools
 browserpilot search screenshot             # search tools by keyword
 browserpilot schema workflow_run           # inspect JSON schema
 browserpilot call workflow_list            # invoke a tool with no args

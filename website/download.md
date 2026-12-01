@@ -1,17 +1,17 @@
 ---
 title: 下载与数据目录
-description: 下载 BrowserPilot v0.23.1（Windows x64、macOS Apple Silicon、Linux x64），含未签名安装说明、CLI 与 SDK 集成路径及本机数据备份方式。
+description: 下载 BrowserPilot v0.23.2（Windows x64、macOS Apple Silicon、Linux x64），含未签名安装说明、CLI 与 SDK 集成路径及本机数据备份方式。
 ---
 
 # 下载与数据目录
 
-最新桌面安装包发布在 [GitHub Releases](https://github.com/xy200303/browserpilot/releases/latest)，当前版本为 **v0.23.1**。
+最新桌面安装包发布在 [GitHub Releases](https://github.com/xy200303/browserpilot/releases/latest)，当前版本为 **v0.23.2**。
 
 | 平台 | 发布文件 |
 | --- | --- |
-| Windows x64 | `BrowserPilot.Setup.0.23.1.exe`、`BrowserPilot-0.23.1-win.zip` |
-| macOS（Apple Silicon / arm64） | `BrowserPilot-0.23.1-arm64.dmg`、`BrowserPilot-0.23.1-arm64-mac.zip` |
-| Linux x64 | `BrowserPilot-0.23.1.AppImage`、`browserpilot_0.23.1_amd64.deb` |
+| Windows x64 | `BrowserPilot.Setup.0.23.2.exe`、`BrowserPilot-0.23.2-win.zip` |
+| macOS（Apple Silicon / arm64） | `BrowserPilot-0.23.2-arm64.dmg`、`BrowserPilot-0.23.2-arm64-mac.zip` |
+| Linux x64 | `BrowserPilot-0.23.2.AppImage`、`browserpilot_0.23.2_amd64.deb` |
 
 当前由 GitHub Actions 自动构建以上三个主流架构版本（暂不提供 32 位或 Intel Mac 包）。
 
@@ -45,8 +45,8 @@ CLI 位于 `/Applications/BrowserPilot.app/Contents/Resources/cli/browserpilot`�
 
 ### Linux（x64）
 
-- **AppImage**：`chmod +x BrowserPilot-0.23.1.AppImage` 后直接运行
-- **Debian / Ubuntu**：`sudo dpkg -i browserpilot_0.23.1_amd64.deb`
+- **AppImage**：`chmod +x BrowserPilot-0.23.2.AppImage` 后直接运行
+- **Debian / Ubuntu**：`sudo dpkg -i browserpilot_0.23.2_amd64.deb`
 
 注意：BrowserPilot 是桌面人机协作浏览器，运行需要图形会话（无头模式只是隐藏窗口；若在无桌面环境运行需配合 `Xvfb`）。
 

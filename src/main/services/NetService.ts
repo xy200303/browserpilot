@@ -1,9 +1,10 @@
+import type { Session } from 'electron'
 import { randomBytes } from 'crypto'
 import { mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type { CaptureInfo } from '@shared/types'
 import { createId } from '../ids'
-import { findTab } from '../runtime'
+import { findTab, findTabByWebContentsId } from '../runtime'
 import { holdDebugger, onDebuggerMessage, releaseDebugger } from './debugger'
 import { emit } from './events'
 import { mt } from '../i18n'
@@ -11,7 +12,45 @@ import { mt } from '../i18n'
 export type Capture = CaptureInfo & {
   requestHeaders: Record<string, string>
   responseHeaders?: Record<string, string>
+  postData?: string
   body?: string
+  errorText?: string
+  canceled?: boolean
+  startedAt?: number
+}
+
+export type NetLogEntry = {
+  id: string
+  method: string
+  url: string
+  status?: number
+  resourceType: string
+  mimeType?: string
+  error?: string
+  requestHeaders: Record<string, string>
+  requestBody?: {
+    format: 'json' | 'json_array' | 'form' | 'multipart' | 'raw'
+    keys?: string[]
+    count?: number
+    length: number
+    preview?: string
+  }
+  responsePreview?: string
+}
+
+export type NetLogOptions = {
+  filter?: string
+  status?: number | 'error'
+  types?: string[]
+  limit?: number
+  autoStart?: boolean
+}
+
+export type NetLogResult = {
+  recording: boolean
+  autoStarted: boolean
+  entries: NetLogEntry[]
+  recentPerformanceUrls?: Array<{ url: string; initiatorType: string; status?: number; durationMs: number }>
 }
 
 const captures = new Map<string, Capture[]>()
@@ -22,8 +61,169 @@ const mockListeners = new Map<string, () => void>()
 const requestOwners = new Map<string, { tabId: string; id: string; item: Capture }>()
 
 const MAX_CAPTURES = 400
+const MAX_PASSIVE_PER_TAB = 100
 const MAX_BODY_BYTES = 12 * 1024 * 1024
+const MAX_POST_DATA_CHARS = 16_384
 const MAX_OWNERS = 20_000
+
+const observedSessions = new WeakSet<Session>()
+const passiveCaptures = new Map<string, NetLogEntry[]>()
+const passiveInFlight = new Map<number, NetLogEntry>()
+
+function mapWebRequestType(rt?: string): string {
+  switch (rt) {
+    case 'xhr':
+      return 'XHR'
+    case 'mainFrame':
+      return 'Document'
+    case 'subFrame':
+      return 'SubDocument'
+    case 'script':
+      return 'Script'
+    case 'stylesheet':
+      return 'Stylesheet'
+    case 'image':
+      return 'Image'
+    case 'media':
+      return 'Media'
+    case 'webSocket':
+      return 'WebSocket'
+    default:
+      return rt || 'Other'
+  }
+}
+
+/** 挂载零开销只读监听：即使未提前开启 net_start，也能记录最近 XHR/Fetch 的方法、URL、状态码与脱敏请求头。 */
+export function attachPassiveNetObserver(ses: Session): void {
+  if (observedSessions.has(ses)) return
+  observedSessions.add(ses)
+
+  ses.webRequest.onSendHeaders((details) => {
+    if (!details.webContentsId || !details.url.startsWith('http')) return
+    const tab = findTabByWebContentsId(details.webContentsId)
+    if (!tab) return
+    const entry: NetLogEntry = {
+      id: createId('req'),
+      method: details.method || 'GET',
+      url: details.url,
+      resourceType: mapWebRequestType(details.resourceType),
+      requestHeaders: redactHeaders(details.requestHeaders)
+    }
+    let list = passiveCaptures.get(tab.id)
+    if (!list) {
+      list = []
+      passiveCaptures.set(tab.id, list)
+    }
+    list.unshift(entry)
+    if (list.length > MAX_PASSIVE_PER_TAB) list.length = MAX_PASSIVE_PER_TAB
+    passiveInFlight.set(details.id, entry)
+    if (passiveInFlight.size > MAX_OWNERS) {
+      const oldest = passiveInFlight.keys().next().value
+      if (oldest !== undefined) passiveInFlight.delete(oldest)
+    }
+  })
+
+  ses.webRequest.onCompleted((details) => {
+    const entry = passiveInFlight.get(details.id)
+    if (!entry) return
+    entry.status = details.statusCode
+    passiveInFlight.delete(details.id)
+  })
+
+  ses.webRequest.onErrorOccurred((details) => {
+    const entry = passiveInFlight.get(details.id)
+    if (!entry) return
+    entry.error = details.error
+    passiveInFlight.delete(details.id)
+  })
+}
+
+const SENSITIVE_HEADER_RE =
+  /(^|[-_])(cookie|set-cookie|authorization|proxy-authorization|token|csrf|xsrf|secret|apikey|api-key|password|passwd|session)($|[-_])/i
+
+const SENSITIVE_JSON_KEY_RE =
+  /"([^"]*(?:cookie|authorization|token|secret|password|passwd|api[-_]?key)[^"]*)"\s*:\s*"([^"]*)"/gi
+
+export function redactHeaders(headers?: Record<string, string>): Record<string, string> {
+  if (!headers) return {}
+  const out: Record<string, string> = {}
+  for (const [key, raw] of Object.entries(headers)) {
+    const val = String(raw ?? '')
+    if (SENSITIVE_HEADER_RE.test(key)) {
+      out[key] = `[REDACTED len=${val.length}]`
+    } else {
+      out[key] = val.length > 240 ? `${val.slice(0, 240)}...` : val
+    }
+  }
+  return out
+}
+
+export function redactSensitiveText(raw: string, maxLen = 500): string {
+  const masked = raw.replace(SENSITIVE_JSON_KEY_RE, (_all, k: string, v: string) => `"${k}":"[REDACTED len=${v.length}]"`)
+  return masked.length > maxLen ? `${masked.slice(0, maxLen)}...` : masked
+}
+
+function summarizePostData(postData?: string): NetLogEntry['requestBody'] {
+  if (!postData) return undefined
+  const length = postData.length
+  const trimmed = postData.trim()
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown
+      if (Array.isArray(parsed)) {
+        return {
+          format: 'json_array',
+          count: parsed.length,
+          length,
+          preview: redactSensitiveText(trimmed, 320)
+        }
+      }
+      if (parsed && typeof parsed === 'object') {
+        return {
+          format: 'json',
+          keys: Object.keys(parsed as Record<string, unknown>).slice(0, 40),
+          length,
+          preview: redactSensitiveText(trimmed, 320)
+        }
+      }
+    } catch {
+      /* 非完整 JSON 按原始文本摘要处理 */
+    }
+  }
+  if (/content-disposition:\s*form-data/i.test(postData)) {
+    const names = [...postData.matchAll(/\bname="([^"]+)"/gi)].map((m) => m[1])
+    return {
+      format: 'multipart',
+      keys: [...new Set(names)].slice(0, 40),
+      length
+    }
+  }
+  if (trimmed.includes('=') && !trimmed.includes('\n')) {
+    try {
+      const params = new URLSearchParams(trimmed)
+      const keys = [...new Set([...params.keys()])]
+      if (keys.length > 0) {
+        for (const k of keys) {
+          if (SENSITIVE_HEADER_RE.test(k)) params.set(k, '[REDACTED]')
+        }
+        const safeStr = params.toString()
+        return {
+          format: 'form',
+          keys: keys.slice(0, 40),
+          length,
+          preview: safeStr.length > 320 ? `${safeStr.slice(0, 320)}...` : safeStr
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return {
+    format: 'raw',
+    length,
+    preview: redactSensitiveText(trimmed, 320)
+  }
+}
 
 function listOf(tabId: string): Capture[] {
   let list = captures.get(tabId)
@@ -38,17 +238,18 @@ function trimCaptures(tabId: string): void {
   const list = captures.get(tabId)
   if (!list) return
   let bytes = 0
-  for (const item of list) bytes += item.body?.length ?? 0
+  for (const item of list) bytes += (item.body?.length ?? 0) + (item.postData?.length ?? 0)
   while (list.length > MAX_CAPTURES || (bytes > MAX_BODY_BYTES && list.length > 1)) {
     const removed = list.pop()
     if (!removed) break
-    bytes -= removed.body?.length ?? 0
+    bytes -= (removed.body?.length ?? 0) + (removed.postData?.length ?? 0)
   }
 }
 
 /** 关闭/休眠标签时释放抓包正文和请求索引，避免长会话里只增不减。 */
 export function clearCaptures(tabId: string): void {
   captures.delete(tabId)
+  passiveCaptures.delete(tabId)
   watching.delete(tabId)
   mockRules.delete(tabId)
   listeners.get(tabId)?.()
@@ -92,24 +293,130 @@ export function netStop(tabId: string): void {
 export function netList(tabId: string, urlContains?: string): CaptureInfo[] {
   return (captures.get(tabId) ?? [])
     .filter((item) => !urlContains || item.url.includes(urlContains))
-    .map(({ requestHeaders: _h, responseHeaders: _r, body: _b, ...info }) => info)
+    .map(({ requestHeaders: _h, responseHeaders: _r, postData: _p, body: _b, errorText: _e, canceled: _c, startedAt: _s, ...info }) => info)
 }
 
 export function netGet(reqId: string): Capture | undefined {
   for (const list of captures.values()) {
     const found = list.find((item) => item.id === reqId)
-    if (found) return found
+    if (found) {
+      return {
+        ...found,
+        requestHeaders: redactHeaders(found.requestHeaders),
+        ...(found.responseHeaders ? { responseHeaders: redactHeaders(found.responseHeaders) } : {})
+      }
+    }
   }
   return undefined
 }
 
+export async function netLog(tabId: string, options: NetLogOptions = {}): Promise<NetLogResult> {
+  const found = findTab(tabId)
+  if (!found?.tab.view) throw new Error(mt('main.err.noTab', { id: tabId }))
+  const wasRecording = watching.has(tabId)
+  let autoStarted = false
+  if (!wasRecording && options.autoStart !== false) {
+    await netStart(tabId)
+    autoStarted = true
+  }
+
+  const limit = Math.max(1, Math.min(100, Math.floor(options.limit ?? 30)))
+  const needle = options.filter?.trim().toLowerCase() ?? ''
+  const rawTypes = options.types?.length ? options.types.map((t) => t.toLowerCase()) : ['xhr', 'fetch']
+  const allowAllTypes = rawTypes.includes('all') || rawTypes.includes('*')
+
+  const matched = (captures.get(tabId) ?? []).filter((item) => {
+    if (!allowAllTypes && !rawTypes.includes((item.resourceType || '').toLowerCase())) return false
+    if (needle && !item.url.toLowerCase().includes(needle) && !item.method.toLowerCase().includes(needle)) return false
+    if (options.status === 'error') {
+      return (item.status !== undefined && item.status >= 400) || Boolean(item.errorText)
+    }
+    if (typeof options.status === 'number') {
+      return item.status === options.status
+    }
+    return true
+  })
+
+  const entries: NetLogEntry[] = matched.slice(0, limit).map((item) => ({
+    id: item.id,
+    method: item.method,
+    url: item.url,
+    ...(item.status !== undefined ? { status: item.status } : {}),
+    resourceType: item.resourceType,
+    ...(item.mimeType ? { mimeType: item.mimeType } : {}),
+    ...(item.errorText ? { error: item.errorText } : {}),
+    requestHeaders: redactHeaders(item.requestHeaders),
+    ...(item.postData ? { requestBody: summarizePostData(item.postData) } : {}),
+    ...(item.body ? { responsePreview: redactSensitiveText(item.body, 500) } : {})
+  }))
+
+  // 合并未开启 CDP 抓包前的轻量会话记录，保证第一次排查 403/500 时无需重放就能直接看到真实网关 URL、方法与状态码
+  if (entries.length === 0) {
+    const passiveMatched = (passiveCaptures.get(tabId) ?? []).filter((item) => {
+      if (!allowAllTypes && !rawTypes.includes((item.resourceType || '').toLowerCase())) return false
+      if (needle && !item.url.toLowerCase().includes(needle) && !item.method.toLowerCase().includes(needle)) return false
+      if (options.status === 'error') {
+        return (item.status !== undefined && item.status >= 400) || Boolean(item.error)
+      }
+      if (typeof options.status === 'number') {
+        return item.status === options.status
+      }
+      return true
+    })
+    entries.push(...passiveMatched.slice(0, limit))
+  }
+
+  let recentPerformanceUrls: NetLogResult['recentPerformanceUrls']
+  if (!wasRecording && entries.length === 0) {
+    try {
+      const wc = found.tab.view.webContents
+      if (!wc.isDestroyed()) {
+        const filterJson = JSON.stringify(needle)
+        const statusArg = JSON.stringify(options.status ?? null)
+        recentPerformanceUrls = (await wc.executeJavaScript(
+          `(() => {
+            const needle = ${filterJson};
+            const statusFilter = ${statusArg};
+            const list = (performance.getEntriesByType('resource') || [])
+              .filter((e) => e && (e.initiatorType === 'xmlhttprequest' || e.initiatorType === 'fetch'))
+              .map((e) => ({
+                url: String(e.name || ''),
+                initiatorType: String(e.initiatorType || ''),
+                status: typeof e.responseStatus === 'number' && e.responseStatus > 0 ? e.responseStatus : undefined,
+                durationMs: Math.round(Number(e.duration || 0))
+              }))
+              .filter((item) => {
+                if (needle && !item.url.toLowerCase().includes(needle)) return false;
+                if (statusFilter === 'error' && item.status !== undefined) return item.status >= 400;
+                if (typeof statusFilter === 'number' && item.status !== undefined) return item.status === statusFilter;
+                return true;
+              });
+            return list.slice(-${limit}).reverse();
+          })()`,
+          true
+        )) as NetLogResult['recentPerformanceUrls']
+      }
+    } catch {
+      /* 页面正在跳转或沙箱限制时忽略兜底性能表 */
+    }
+  }
+
+  return {
+    recording: watching.has(tabId),
+    autoStarted,
+    entries,
+    ...(recentPerformanceUrls?.length ? { recentPerformanceUrls } : {})
+  }
+}
+
 export function netExport(tabId: string, dir: string): string {
   const entries = listOf(tabId).map((item) => ({
-    startedDateTime: new Date().toISOString(),
+    startedDateTime: new Date(item.startedAt ?? Date.now()).toISOString(),
     request: {
       method: item.method,
       url: item.url,
-      headers: Object.entries(item.requestHeaders).map(([name, value]) => ({ name, value }))
+      headers: Object.entries(item.requestHeaders).map(([name, value]) => ({ name, value })),
+      ...(item.postData ? { postData: { mimeType: item.requestHeaders['content-type'] ?? item.requestHeaders['Content-Type'] ?? '', text: item.postData } } : {})
     },
     response: {
       status: item.status ?? 0,
@@ -133,7 +440,7 @@ function onMessage(tabId: string, method: string, params: unknown): void {
     type?: string
     errorText?: string
     canceled?: boolean
-    request?: { method?: string; url?: string; headers?: Record<string, string> }
+    request?: { method?: string; url?: string; headers?: Record<string, string>; postData?: string }
     response?: { status?: number; mimeType?: string; headers?: Record<string, string> }
   }
   if (method === 'Network.requestWillBeSent' && data.requestId && data.request?.url) {
@@ -144,7 +451,9 @@ function onMessage(tabId: string, method: string, params: unknown): void {
       method: data.request.method ?? 'GET',
       url: data.request.url,
       resourceType: data.type ?? 'Other',
-      requestHeaders: data.request.headers ?? {}
+      requestHeaders: data.request.headers ?? {},
+      postData: typeof data.request.postData === 'string' ? data.request.postData.slice(0, MAX_POST_DATA_CHARS) : undefined,
+      startedAt: Date.now()
     })
     trimCaptures(tabId)
     const created = list[0]
@@ -178,8 +487,14 @@ function onMessage(tabId: string, method: string, params: unknown): void {
         resourceType: item.resourceType
       }
     })
-    const mime = item.mimeType ?? ''
-    if (mime.includes('json') || mime.startsWith('text/')) {
+  }
+  if (method === 'Network.loadingFinished' && data.requestId) {
+    const owner = requestOwners.get(data.requestId)
+    if (!owner || owner.tabId !== tabId) return
+    const item = owner.item
+    const mime = (item.mimeType ?? '').toLowerCase()
+    const rt = (item.resourceType ?? '').toLowerCase()
+    if (mime.includes('json') || mime.includes('xml') || mime.startsWith('text/') || rt === 'xhr' || rt === 'fetch') {
       void pullBody(tabId, data.requestId, item)
     }
   }
@@ -187,6 +502,8 @@ function onMessage(tabId: string, method: string, params: unknown): void {
     const owner = requestOwners.get(data.requestId)
     if (!owner || owner.tabId !== tabId) return
     const item = owner.item
+    item.errorText = data.errorText ?? ''
+    item.canceled = Boolean(data.canceled)
     emit('net.failed', {
       env,
       tabId,

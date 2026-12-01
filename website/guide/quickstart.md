@@ -54,7 +54,7 @@ Linux:   ~/.config/BrowserPilot/mcp.json
 ```
 
 ::: tip 工具按需加载，不撑爆上下文
-BrowserPilot 内置 **102 个工具**，但默认开启「按需检索（`search`）」模式：初始只向模型暴露 13 个核心工具，其余工具由 Agent 调用 `search_tools` 按关键词即时检索并获取完整参数 Schema。你也可以在 **设置 → 通用 → 工具列表** 切回「全部」。
+BrowserPilot 内置 **105 个工具**，但默认开启「按需检索（`search`）」模式：初始只向模型暴露 13 个核心工具，其余工具由 Agent 调用 `search_tools` 按关键词即时检索并获取完整参数 Schema。你也可以在 **设置 → 通用 → 工具列表** 切回「全部」。
 :::
 
 ## 第四步：跑通第一个任务
@@ -97,7 +97,7 @@ page_unlock   {}
 安装包自带跨平台单文件 CLI（Windows 位于 `%LOCALAPPDATA%\Programs\BrowserPilot\resources\cli\browserpilot.exe`，macOS 位于 `/Applications/BrowserPilot.app/Contents/Resources/cli/browserpilot`，Linux 位于 `/opt/BrowserPilot/resources/cli/browserpilot`）。把它所在目录加入 `PATH` 后即可直接运行：
 
 ```bash
-browserpilot tools                         # 列出全部 102 个工具
+browserpilot tools                         # 列出全部 105 个工具
 browserpilot search 验证码                  # 按关键词搜索工具与分组
 browserpilot schema workflow_run           # 查看单个工具的参数 JSON Schema
 browserpilot call workflow_list            # 无参调用

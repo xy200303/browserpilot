@@ -21,6 +21,38 @@ const FRAME_RESOLVE_SOURCE = (selector: string): string => `(() => {
 /** 页面能订阅的事件，映射到事件总线里的 type */
 export type PageEventName = 'response' | 'request' | 'navigation' | 'console' | 'loading'
 
+export type MultipartFile = {
+  field: string
+  localPath: string
+  filename?: string
+  mimeType?: string
+}
+
+export type PageFetchOptions = {
+  method?: string
+  headers?: Record<string, string>
+  json?: unknown
+  body?: string
+  form?: Record<string, string | number | boolean>
+  multipartFiles?: MultipartFile[]
+  credentials?: 'include' | 'same-origin' | 'omit'
+  saveTo?: string
+  maxBytes?: number
+  timeout?: number
+}
+
+export type ExtractDocOptions = {
+  selector?: string
+  frame?: string
+  maxSteps?: number
+  settleMs?: number
+  includeLinks?: boolean
+  restoreScroll?: boolean
+  clipboardFallback?: boolean
+  savePath?: string
+  maxChars?: number
+}
+
 const PAGE_EVENT_TYPES: Record<PageEventName, string[]> = {
   response: ['net.response'],
   request: ['net.request'],
@@ -705,6 +737,81 @@ export class Page {
 
   async clearCookies(options: { name?: string; domain?: string; url?: string; all?: boolean } = {}): Promise<void> {
     await clearCookies(this.cookieCall, { ...options, env: this.env })
+  }
+
+  // ---------- 代发请求 / 在线文档提取 / 网络日志 / 单次下载捕获 ----------
+
+  /**
+   * 在当前标签页真实浏览器上下文中代发请求（自动复用登录 Cookie、Origin 与同站策略，无需暴露明文 Cookie）。
+   * 支持通过 `multipartFiles` 由主进程直读本机大文件塞进页面 `FormData`。
+   */
+  async fetch(url: string, options: PageFetchOptions = {}): Promise<Record<string, unknown>> {
+    const clean: Record<string, unknown> = { url }
+    for (const [k, v] of Object.entries(options)) if (v !== undefined) clean[k] = v
+    const timeout = options.timeout ? Math.max(options.timeout + 15, 30) : undefined
+    return (await this.raw('page_fetch', clean, timeout ? { timeout } : {})).data
+  }
+
+  /**
+   * 一键提取虚拟滚动或 Canvas 在线文档（腾讯文档、飞书文档、Notion、在线表格等）的完整 Markdown 与表格数组。
+   */
+  async extractDoc(options: ExtractDocOptions = {}): Promise<Record<string, unknown>> {
+    const clean: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(options)) if (v !== undefined) clean[k] = v
+    return (await this.raw('page_extract_doc', clean, { timeout: 320 })).data
+  }
+
+  /** 查看当前标签最近的 XHR / Fetch 请求摘要（敏感鉴权头自动脱敏）。 */
+  async netLog(
+    options: {
+      filter?: string
+      status?: number | 'error'
+      types?: string[]
+      limit?: number
+      autoStart?: boolean
+    } = {}
+  ): Promise<Record<string, unknown>> {
+    const clean: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(options)) if (v !== undefined) clean[k] = v
+    return (await this.raw('net_log', clean)).data
+  }
+
+  /**
+   * 并发安全地将当前标签的下一次下载绑定到 `savePath`（不修改全局下载目录）：
+   * - 传入 `trigger` 回调时会先完成预约、执行回调触发下载，再等待下载落盘并返回 `{ id, path, bytes, md5, sha256 }`；
+   * - 不传 `trigger` 时返回 `{ expectId, wait: () => Promise<...> }` 句柄。
+   */
+  async expectDownload(
+    savePath: string,
+    options: {
+      trigger?: () => Promise<unknown> | unknown
+      urlContains?: string
+      overwrite?: boolean
+      timeout?: number
+    } = {}
+  ): Promise<Record<string, unknown>> {
+    const waitSec = options.timeout ?? 60
+    const req: Record<string, unknown> = {
+      action: 'expect',
+      tabId: this.id,
+      env: this.env,
+      path: savePath
+    }
+    if (options.urlContains !== undefined) req.urlContains = options.urlContains
+    if (options.overwrite !== undefined) req.overwrite = options.overwrite
+    const armed = (await this.transport.call('download', req)).data
+    const expectId = String(armed.expectId)
+    if (options.trigger) {
+      await options.trigger()
+      return (
+        await this.transport.call(
+          'download',
+          { action: 'await', id: expectId, wait: waitSec },
+          { timeout: Math.max(waitSec + 15, 30) }
+        )
+      ).data
+    }
+    return armed
   }
 
   /** cookie 工具不认 tabId，不能走 this.call。 */

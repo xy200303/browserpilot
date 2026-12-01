@@ -205,6 +205,20 @@ export class Net extends Api {
     return ((await this.call('net_list', { tabId: tabId(tab), urlContains })).requests as Array<Record<string, unknown>>) ?? []
   }
 
+  /** 只读观测最近 XHR / Fetch 请求（自动脱敏 Cookie 与 Token；若尚未开抓包会自动开启并兜底读取浏览器资源表）。 */
+  log(
+    tab: TabLike,
+    options: {
+      filter?: string
+      status?: number | 'error'
+      types?: string[]
+      limit?: number
+      autoStart?: boolean
+    } = {}
+  ): Promise<Record<string, unknown>> {
+    return this.call('net_log', { tabId: tabId(tab), ...options })
+  }
+
   get(reqId: string): Promise<Record<string, unknown>> {
     return this.call('net_get', { reqId })
   }
@@ -258,6 +272,35 @@ export class Downloads extends Api {
 
   setDirectory(path: string): Promise<Record<string, unknown>> {
     return this.call('download', { action: 'dir', path })
+  }
+
+  /**
+   * 并发安全地将指定标签（或环境）的下一次下载绑定到 `path`（不改全局下载目录）。
+   * - 不传 `wait` 时立即返回 `{ expectId, savePath }`，随后点击导出按钮并调 `awaitResult(expectId)`；
+   * - 传 `wait`（秒）时直接阻塞等待下载完成并返回 `{ id, path, bytes, md5, sha256, state }`。
+   */
+  expect(
+    path: string,
+    options: {
+      tab?: TabLike
+      env?: string
+      urlContains?: string
+      overwrite?: boolean
+      wait?: number
+    } = {}
+  ): Promise<Record<string, unknown>> {
+    const { tab, ...rest } = options
+    return this.call('download', {
+      action: 'expect',
+      path,
+      tabId: tab === undefined ? undefined : tabId(tab),
+      ...rest
+    })
+  }
+
+  /** 等待 `expectId` 或下载 `id` 完成并返回 `{ id, path, bytes, md5, sha256, state }`。 */
+  awaitResult(id: string, wait = 60): Promise<Record<string, unknown>> {
+    return this.call('download', { action: 'await', id, wait })
   }
 
   private act(action: string, id?: string): Promise<Record<string, unknown>> {
