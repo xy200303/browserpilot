@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { zodToJsonSchema } from 'zod-to-json-schema'
 import { clipboard, nativeImage } from 'electron'
-import { envDataDir, profileRoot, sessionForEnv } from './env-path'
+import { envDataDir, isSafeEnvId, profileRoot, sessionForEnv } from './env-path'
 import { existsSync, mkdirSync } from 'fs'
 import { rm } from 'fs/promises'
 import { isAbsolute, join } from 'path'
@@ -722,6 +722,10 @@ tool('network_set', 'Change network settings for one environment. Takes effect i
 tool('env_delete', 'Close the window and clear its logins. The default environment cannot be deleted.', z.object({ env: z.string() }), async (args) => {
   const id = String(args.env)
   if (id === DEFAULT_ENV) throw new Error(mt('main.tc.defaultEnv'))
+  // env id 会拼成目录再递归删除：先确认它是合法 id 且确实是一套环境，别删到 profiles 外面去。
+  if (!isSafeEnvId(id) || !storage.envs.some((item) => item.id === id)) {
+    throw new Error(mt('main.tc.noEnv', { id }))
+  }
   const runtime = windows.get(id)
   runtime?.win.close()
   // 先把内存和历史库收拾掉：删完目录再开库会把这个环境目录又建出来
@@ -2520,6 +2524,10 @@ tool('env_import', 'Restore logins from a file written by env_export. Without en
 }), async (args) => {
   const raw = JSON.parse(readFileSync(String(args.path), 'utf8')) as { name?: string; cookies: Array<Record<string, unknown>> }
   let id = args.env ? String(args.env) : ''
+  if (id && !storage.envs.some((item) => item.id === id)) {
+    // 显式指定 env 时必须是已有环境；不传 env 才是新建。
+    throw new Error(mt('main.tc.noEnv', { id }))
+  }
   if (!id) {
     id = createId('env')
     storage.envs.push({ id, name: String(args.name || raw.name || mt('main.tc.importedEnv')), remark: '', sites: [] })
