@@ -1337,5 +1337,17 @@ class ClientExtrasTest(SdkTest):
         self.assertEqual(dl.value['md5'], 'abc123')
 
 
+class FillGuardTest(SdkTest):
+    def test_fill_rejects_nth_and_within(self):
+        server = self.serve()
+        page = self.page(server)
+        with self.assertRaises(NotFoundError):
+            page.fill(page.get_by_label('账号').nth(1), '小明')
+        with self.assertRaises(NotFoundError):
+            page.fill(page.get_by_label('账号').within('#form-a'), '小明')
+        # 必须在本地就拒掉，不能发出去写进第一个输入框。
+        self.assertEqual(server.calls, [])
+
+
 if __name__ == '__main__':
     unittest.main()
