@@ -1,6 +1,7 @@
 import { app, session, type Session } from 'electron'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
+import { mt } from '../i18n'
 
 /**
  * 环境 = 一个完整的 Chromium profile 目录：`<userData>/profiles/<envId>/`。
@@ -28,7 +29,7 @@ export function isSafeEnvId(envId: string): boolean {
 }
 
 export function assertSafeEnvId(envId: string): void {
-  if (!isSafeEnvId(envId)) throw new Error(`非法的环境 id：${envId}`)
+  if (!isSafeEnvId(envId)) throw new Error(mt('main.err.badEnvId', { id: envId }))
 }
 
 export function ensureProfileDir(envId: string): string {

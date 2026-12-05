@@ -57,6 +57,7 @@ export const zhMain = {
       mp3: 'MP3 音频'
     },
     err: {
+      badEnvId: '非法的环境 id {{id}}',
       noEnv: '没有这套环境 {{id}}',
       headlessLimit: '无头窗口已达上限 {{limit}}',
       noWorkflow: '没有这个工作流 {{id}}',
