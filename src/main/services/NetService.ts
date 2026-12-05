@@ -271,7 +271,14 @@ export async function netStart(tabId: string): Promise<void> {
   if (watching.has(tabId)) return
   const wc = found.tab.view.webContents
   const dbg = holdDebugger(wc)
-  await dbg.sendCommand('Network.enable')
+  try {
+    await dbg.sendCommand('Network.enable')
+  } catch (error) {
+    // 握手失败要把租约还回去：否则 debugger 永久挂在标签上，
+    // 后面的 net_stop 因为没进 watching 也不会 release。
+    releaseDebugger(wc)
+    throw error
+  }
   listeners.set(tabId, onDebuggerMessage(wc, (method, params) => onMessage(tabId, method, params)))
   watching.set(tabId, found.tab.envId)
 }
@@ -575,7 +582,9 @@ async function onPaused(tabId: string, wc: Electron.WebContents, params: { reque
       await wc.debugger.sendCommand('Fetch.continueRequest', { requestId: params.requestId })
     }
   } catch {
-    /* 请求已被页面取消 */
+    // 请求已经被 Fetch 域暂停：fulfill / continue 任一步失败都必须让它落地，
+    // CDP 不会超时自动放行，否则页面会一直卡在 loading。
+    await wc.debugger.sendCommand('Fetch.continueRequest', { requestId: params.requestId }).catch(() => undefined)
   }
 }
 
