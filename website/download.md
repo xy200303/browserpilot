@@ -55,7 +55,7 @@ CLI 位于 `/Applications/BrowserPilot.app/Contents/Resources/cli/browserpilot`�
 如果你使用 Python、TypeScript 或 Go 编写自动化脚本，安装对应 SDK 后首次调用 `launch()` 会**自动连接本机已安装的 BrowserPilot**（若机器上尚未安装，会自动拉取对应版本的免安装压缩包到 `~/.browserpilot/sdk/`）：
 
 ```bash
-pip install browserpilot                                  # Python
+pip install browserpilot-sdk                                  # Python
 npm install browserpilot-sdk                              # Node.js / TypeScript
 go get github.com/xy200303/browserpilot/sdk/go@latest     # Go
 ```

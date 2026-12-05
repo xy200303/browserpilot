@@ -55,7 +55,7 @@ BrowserPilot requires a graphical session (`DISPLAY` / Wayland, or `Xvfb` on hea
 When scripting in Python, TypeScript or Go, `launch()` automatically attaches to your installed BrowserPilot desktop app (or downloads a portable release archive into `~/.browserpilot/sdk/` on clean machines):
 
 ```bash
-pip install browserpilot                                  # Python
+pip install browserpilot-sdk                                  # Python
 npm install browserpilot-sdk                              # Node.js / TypeScript
 go get github.com/xy200303/browserpilot/sdk/go@latest     # Go
 ```

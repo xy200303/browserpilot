@@ -26,7 +26,7 @@ await page.getByRole('button', { name: '登录' }).click()
 ```go
 bp, err := browserpilot.Launch(ctx)
 defer bp.Close()
-page, err := bp.NewPage(ctx)
+page, err := bp.NewPage(ctx, "")
 err = page.Goto(ctx, "https://example.com")
 ```
 
@@ -70,6 +70,8 @@ go/              go get github.com/xy200303/browserpilot/sdk/go
 第 3 步用「同目录下有没有 `resources/app.asar`」确认那真是应用本体，而不是 `cli/browserpilot` 那个命令行。
 
 找路径用 `BROWSERPILOT_HOME` 可以改 `~/.browserpilot` 的位置。
+
+App 的本地 HTTP 服务默认只监听 `127.0.0.1`；要在局域网或容器里连，给 App 设 `BROWSERPILOT_HOST`。
 
 ## 3. 下载
 
@@ -143,7 +145,7 @@ Accept: application/json, text/event-stream
 
 ## 5. 版本
 
-**SDK 版本号和 App 版本号同号**：`browserpilot==0.19.*` 对应 `v0.19.0`。
+**SDK 版本号和 App 版本号同号**：`browserpilot-sdk==0.23.*` 对应 `v0.23.0`。
 
 - 已经装好的桌面版优先级更高：用户装的是 0.20，SDK 是 0.19，**用 0.20**，打一条版本不一致的警告
 - `BROWSERPILOT_STRICT_VERSION=1` 时改为报错，适合要求可复现的 CI

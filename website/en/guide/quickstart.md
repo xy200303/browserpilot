@@ -21,7 +21,7 @@ First launch opens a window for the default environment (`env-default`). Closing
 Open **Settings → General** and check:
 
 - The **MCP** toggle is enabled
-- Host is `127.0.0.1` and default port is `39221`
+- Host defaults to `127.0.0.1` (override with `BROWSERPILOT_HOST`); default port is `39221`
 - The endpoint file has been written locally:
 
 ```text

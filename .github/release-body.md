@@ -19,4 +19,4 @@ Windows、macOS 和 Linux 安装包。命令行 `browserpilot` 打进安装包�
 
 - 安装包暂未做商业代码签名（Windows SmartScreen 点「更多信息 → 仍要运行」；macOS 执行 `xattr -cr /Applications/BrowserPilot.app`）。
 - 本机数据目录格式与之前版本完全兼容，覆盖安装即可，无需手动迁移。
-- SDK 三个包（npm `browserpilot-sdk` / PyPI `browserpilot` / Go `sdk/go`）同步发布，与桌面端同号。
+- SDK 三个包（npm `browserpilot-sdk` / PyPI `browserpilot-sdk` / Go `sdk/go`）同步发布，与桌面端同号。

@@ -91,7 +91,7 @@ const saved = await page.cookies()
 await page.addCookies(saved)
 await page.clearCookies({ name: 'sid' })
 
-// 99 个工具里没被封装的，直接调
+// 105 个工具里没被封装的，直接调
 await bp.call('net_start', { tabId: page.id })
 await bp.call('workflow_run', { name: '每日签到' })
 ```
