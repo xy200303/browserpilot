@@ -12,7 +12,7 @@ description: 用类 Playwright 风格的官方 Python、TypeScript (Node.js) 与
 ::: code-group
 
 ```bash [Python]
-pip install browserpilot
+pip install browserpilot-sdk
 ```
 
 ```bash [TypeScript / Node.js]

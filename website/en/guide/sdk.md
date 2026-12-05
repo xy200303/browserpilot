@@ -12,7 +12,7 @@ The official BrowserPilot SDKs mirror Playwright's ergonomics (`launch` → `new
 ::: code-group
 
 ```bash [Python]
-pip install browserpilot
+pip install browserpilot-sdk
 ```
 
 ```bash [TypeScript / Node.js]

@@ -81,7 +81,7 @@
 SDK 默认读取本机 `mcp.json` 连接本地 `/api/*`（未打开时自动拉起桌面端，无需另装 Chromium）；若需控制远程服务器上的实例，传入 `api` 与 `token`（或设置环境变量 `BROWSERPILOT_API` + `BROWSERPILOT_TOKEN`）即可切换（完整文档见 [sdk/README.md](sdk/README.md)）：
 
 ```bash
-pip install browserpilot                                  # Python
+pip install browserpilot-sdk                                  # Python
 npm install browserpilot-sdk                              # TypeScript / Node.js
 go get github.com/xy200303/browserpilot/sdk/go@latest     # Go
 ```

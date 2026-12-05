@@ -81,7 +81,7 @@ Install the BrowserPilot skill: read https://raw.githubusercontent.com/xy200303/
 By default, `launch()` reads your local `mcp.json` and connects to `/api/*` (auto-starting BrowserPilot if closed, with no second Chromium download). Pass `api` and `token` (or `BROWSERPILOT_API` + `BROWSERPILOT_TOKEN`) to target a remote BrowserPilot server instead (full reference in [sdk/README.md](sdk/README.md)):
 
 ```bash
-pip install browserpilot                                  # Python
+pip install browserpilot-sdk                                  # Python
 npm install browserpilot-sdk                              # TypeScript / Node.js
 go get github.com/xy200303/browserpilot/sdk/go@latest     # Go
 ```

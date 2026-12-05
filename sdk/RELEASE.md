@@ -64,7 +64,7 @@ git push origin main --tags
 ## 发完怎么确认
 
 ```bash
-npm view browserpilot version
+npm view browserpilot-sdk version
 pip index versions browserpilot-sdk
 go list -m github.com/xy200303/browserpilot/sdk/go@v<version>
 ```
