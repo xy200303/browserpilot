@@ -500,6 +500,13 @@ export class StorageService {
   clearSession(envId: string): void {
     delete this.sessions[envId]
     this.saveScoped('session')
+    // saveScoped 只写还存在的 key，被删掉的那份文件不在遍历里；
+    // 不单独删掉的话，下次启动 loadSessions 又会把它读回来。
+    try {
+      unlinkSync(join(envDataDir(envId), 'session.json'))
+    } catch {
+      /* 本来就没有这份文件 */
+    }
   }
 
   /** 各目录占用（字节）：设置页的「存储」区块和诊断用，异步遍历避免阻塞主线程。 */
