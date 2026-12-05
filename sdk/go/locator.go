@@ -185,6 +185,11 @@ const (
 // page_type 只认 label / placeholder / xpath / selector；
 // role+name 的输入框，它的可访问名一般就是 label 或 placeholder，退一步用它当 label。
 func typePlan(spec LocatorSpec) (string, map[string]any, error) {
+	// page_type 没有 index / within：带了就等于「看起来收窄了，其实写进第一个匹配」。
+	if spec.Index != nil || spec.Within != "" {
+		return "", nil, newNotFoundError("fill/type 不支持 Nth()/Within()：" + describe(spec) +
+			"。page_type 只按单个定位器输入，请改成更精确的 selector 或 xpath")
+	}
 	if spec.Selector != "" {
 		args := map[string]any{"selector": spec.Selector}
 		if spec.Pierce {

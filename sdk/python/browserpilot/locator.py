@@ -170,6 +170,12 @@ def type_plan(spec: LocatorSpec) -> TypePlan:
 
     role+name 的输入框通常就是文本框，它的可访问名一般也是 label，退一步用它当 label。
     """
+    # page_type 没有 index / within：带了就等于「看起来收窄了，其实写进第一个匹配」。
+    if spec.index is not None or spec.within:
+        raise NotFoundError(
+            f'fill/type 不支持 nth()/within()：{describe(spec)}。'
+            'page_type 只按单个定位器输入，请改成更精确的 selector 或 xpath。'
+        )
     if spec.selector:
         args: Dict[str, Any] = {'selector': spec.selector}
         if spec.pierce:

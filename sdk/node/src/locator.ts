@@ -1,4 +1,5 @@
 import type { Page } from './page.js'
+import { NotFoundError } from './errors.js'
 
 /**
  * 一个定位器最终会变成工具参数。BrowserPilot 的工具不是每个都支持全部定位方式：
@@ -92,6 +93,13 @@ export type TypePlan =
  * role+name 的输入框通常是文本框，它的可访问名一般就是 label 或 placeholder，退一步用它当 label。
  */
 export function typePlan(spec: LocatorSpec, _text: string): TypePlan {
+  // page_type 没有 index / within：带了就等于「看起来收窄了，其实写进第一个匹配」。
+  if (spec.index !== undefined || spec.within) {
+    throw new NotFoundError(
+      `fill/type 不支持 nth()/within()：${describe(spec)}。` +
+        'page_type 只按单个定位器输入，请改成更精确的 selector 或 xpath。'
+    )
+  }
   if (spec.selector) {
     return { mode: 'inject', args: { selector: spec.selector, pierce: spec.pierce || undefined, frame: spec.frame || undefined } }
   }

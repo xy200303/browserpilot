@@ -928,3 +928,12 @@ test('四大实战新能力：page_fetch / page_extract_doc / net_log / expectDo
     }
   )
 })
+
+test('fill/type 拒绝 nth()/within()，不会静默写进第一个输入框', async () => {
+  await withServer({}, async (server) => {
+    const page = pageOf(server)
+    await assert.rejects(() => page.fill(page.getByLabel('账号').nth(1), '小明'), NotFoundError)
+    await assert.rejects(() => page.fill(page.getByLabel('账号').within('#form-a'), '小明'), NotFoundError)
+    assert.equal(server.calls.length, 0)
+  })
+})

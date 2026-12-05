@@ -792,3 +792,22 @@ func TestPageCaptureIsReferenceCounted(t *testing.T) {
 		return countCall(callNames(fake), "net_stop") == 1
 	}, "最后一个订阅取消后没有关抓包")
 }
+
+func TestFillRejectsNthAndWithin(t *testing.T) {
+	fake := startFakeServer(t, fakeServerOptions{})
+	page := newTestPage(fake)
+
+	if err := page.Fill(context.Background(), page.GetByLabel("账号").Nth(1), "小明"); err == nil {
+		t.Fatal("nth() 应该被拒绝")
+	} else if !IsNotFoundError(err) {
+		t.Fatalf("应该是 NotFoundError：%v", err)
+	}
+	if err := page.Fill(context.Background(), page.GetByLabel("账号").Within("#form-a"), "小明"); err == nil {
+		t.Fatal("within() 应该被拒绝")
+	} else if !IsNotFoundError(err) {
+		t.Fatalf("应该是 NotFoundError：%v", err)
+	}
+	if calls := fake.recorded(); len(calls) != 0 {
+		t.Fatalf("不该发出任何工具调用：%#v", calls)
+	}
+}
