@@ -61,6 +61,24 @@ git push origin main --tags
 
 只想验证打包而不发布，就在 GitHub 上手动触发这个工作流，`dry_run` 默认是 true。
 
+## 发布失败了怎么补
+
+两条工作流互不等待，桌面版和 SDK 谁先完成都可能。失败时按这个顺序补：
+
+```bash
+# 1. 先看是哪条挂了
+gh run list --limit 5
+
+# 2. 桌面版没出包：只重跑失败的 job（macOS 排队被取消是常见原因）
+gh run rerun <run-id> --failed
+
+# 3. 确认 Release 资产齐了，再重跑 SDK 工作流
+gh run rerun <run-id> --failed
+```
+
+`Release SDK` 的 `verify` 会先检查 `releases/tags/v<version>` 是否存在、三个平台的资产是否齐全，
+缺一个就整体失败，不会出现「SDK 发出去、桌面版 404」的脱节。
+
 ## 发完怎么确认
 
 ```bash
