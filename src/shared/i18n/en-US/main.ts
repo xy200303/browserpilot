@@ -60,6 +60,7 @@ export const enMain: MessageShape<typeof zhMain> = {
       mp3: 'MP3 audio'
     },
     err: {
+      badEnvId: 'Invalid environment id {{id}}',
       noEnv: 'No such environment {{id}}',
       headlessLimit: 'Headless window limit reached ({{limit}})',
       noWorkflow: 'No such workflow {{id}}',

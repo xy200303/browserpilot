@@ -1,6 +1,7 @@
 import { app, session, type Session } from 'electron'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
+import { mt } from '../i18n'
 
 /**
  * 环境 = 一个完整的 Chromium profile 目录：`<userData>/profiles/<envId>/`。
@@ -17,7 +18,23 @@ export function envDataDir(envId: string): string {
   return join(profileRoot(envId), 'browserpilot')
 }
 
+const ENV_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/
+
+/**
+ * env id 会直接当 `profiles/<id>` 的目录名用：只允许字母数字和连字符。
+ * `..`、`/`、`\` 这类值会让 profileRoot 拼到别的目录上。
+ */
+export function isSafeEnvId(envId: string): boolean {
+  return ENV_ID_PATTERN.test(envId)
+}
+
+export function assertSafeEnvId(envId: string): void {
+  if (!isSafeEnvId(envId)) throw new Error(mt('main.err.badEnvId', { id: envId }))
+}
+
 export function ensureProfileDir(envId: string): string {
+  // 所有取 session 的入口最后都会走到这里，是拦非法 id 最省事的一层。
+  assertSafeEnvId(envId)
   const dir = profileRoot(envId)
   mkdirSync(dir, { recursive: true })
   return dir
