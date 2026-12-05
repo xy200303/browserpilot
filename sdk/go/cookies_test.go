@@ -158,3 +158,56 @@ func TestPageCookiesBindEnvWithoutTabID(t *testing.T) {
 		t.Fatalf("Page.ClearCookies 不该带 tabId：%#v", clearCall.Args)
 	}
 }
+
+func TestClientLevelCookiesBindEnv(t *testing.T) {
+	fake := startFakeServer(t, fakeServerOptions{
+		Handlers: map[string]fakeHandler{
+			"cookie_list": func(map[string]any, []fakeCall) (map[string]any, error) {
+				return map[string]any{"ok": true, "cookies": []map[string]any{}}, nil
+			},
+			"permission_list": func(map[string]any, []fakeCall) (map[string]any, error) {
+				return map[string]any{"ok": true, "permissions": []map[string]any{}}, nil
+			},
+			"password_list": func(map[string]any, []fakeCall) (map[string]any, error) {
+				return map[string]any{"ok": true, "passwords": []map[string]any{}}, nil
+			},
+		},
+	})
+	bp, err := Launch(context.Background(), WithEndpoint(fake.endpoint()), WithEnv("env-work"))
+	if err != nil {
+		t.Fatalf("Launch 失败：%v", err)
+	}
+	defer bp.Close()
+	ctx := context.Background()
+
+	if _, err := bp.Cookies(ctx, "", ""); err != nil {
+		t.Fatalf("Cookies 失败：%v", err)
+	}
+	if got := lastRecordedCall(t, fake).Args["env"]; got != "env-work" {
+		t.Fatalf("Cookies 没绑定连接环境：%#v", got)
+	}
+	if _, err := bp.AddCookies(ctx, []map[string]any{{"name": "a", "value": "b"}}, ""); err != nil {
+		t.Fatalf("AddCookies 失败：%v", err)
+	}
+	if got := lastRecordedCall(t, fake).Args["env"]; got != "env-work" {
+		t.Fatalf("AddCookies 没绑定连接环境：%#v", got)
+	}
+	if err := bp.ClearCookies(ctx, "a", "x.test", "", false, ""); err != nil {
+		t.Fatalf("ClearCookies 失败：%v", err)
+	}
+	if got := lastRecordedCall(t, fake).Args["env"]; got != "env-work" {
+		t.Fatalf("ClearCookies 没绑定连接环境：%#v", got)
+	}
+	if _, err := bp.Permissions(ctx, ""); err != nil {
+		t.Fatalf("Permissions 失败：%v", err)
+	}
+	if got := lastRecordedCall(t, fake).Args["env"]; got != "env-work" {
+		t.Fatalf("Permissions 没绑定连接环境：%#v", got)
+	}
+	if _, err := bp.Passwords(ctx, ""); err != nil {
+		t.Fatalf("Passwords 失败：%v", err)
+	}
+	if got := lastRecordedCall(t, fake).Args["env"]; got != "env-work" {
+		t.Fatalf("Passwords 没绑定连接环境：%#v", got)
+	}
+}
