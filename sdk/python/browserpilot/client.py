@@ -198,11 +198,11 @@ class BrowserPilot:
 
     def cookies(self, env: Optional[str] = None, domain: Optional[str] = None) -> List[Dict[str, Any]]:
         """导出这套环境的 cookie（可以直接 json.dump 存起来，以后 add_cookies 注回去）。"""
-        return cookie_ops.list_cookies(self.call, env=env, domain=domain)
+        return cookie_ops.list_cookies(self.call, env=env or self.env_id, domain=domain)
 
     def add_cookies(self, cookies: Any, env: Optional[str] = None) -> int:
         """注入 cookie。传一条字典或一个列表，返回写进去的条数。"""
-        return cookie_ops.add_cookies(self.call, cookies, env=env)
+        return cookie_ops.add_cookies(self.call, cookies, env=env or self.env_id)
 
     def clear_cookies(
         self,
@@ -213,7 +213,7 @@ class BrowserPilot:
         env: Optional[str] = None,
     ) -> None:
         """删 cookie。`name` 单删；`all=True` 清空这套环境；`domain` / `url` 收窄范围。"""
-        cookie_ops.clear_cookies(self.call, name=name, domain=domain, url=url, all=all, env=env)
+        cookie_ops.clear_cookies(self.call, name=name, domain=domain, url=url, all=all, env=env or self.env_id)
 
     # ---------- 剪贴板 ----------
 
@@ -229,12 +229,12 @@ class BrowserPilot:
 
     def permissions(self, env: Optional[str] = None) -> List[Dict[str, Any]]:
         """这套环境记住的站点权限（摄像头、麦克风、通知、定位等）。"""
-        data = self.call('permission_list', {'env': env} if env else {})
+        data = self.call('permission_list', {'env': env or self.env_id})
         return list(data.get('permissions') or data.get('list') or [])
 
     def passwords(self, env: Optional[str] = None) -> List[Dict[str, Any]]:
         """已保存的登录（只有站点和账号，永远不含密码）。"""
-        data = self.call('password_list', {'env': env} if env else {})
+        data = self.call('password_list', {'env': env or self.env_id})
         return list(data.get('passwords') or data.get('list') or [])
 
     # ---------- 关闭 ----------

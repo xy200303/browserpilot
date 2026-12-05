@@ -229,6 +229,15 @@ type BrowserPilot struct {
 // EnvID 返回默认环境。
 func (bp *BrowserPilot) EnvID() string { return bp.envID }
 
+// envOr 把空 env 收敛到连接时选的环境：cookie / 权限 / 密码这些工具不传 env 时，
+// App 会落到 env-default，而不是用户 Launch 时指定的那套。
+func (bp *BrowserPilot) envOr(env string) string {
+	if env != "" {
+		return env
+	}
+	return bp.envID
+}
+
 // SDKVersion 返回本 SDK 的版本。
 func (bp *BrowserPilot) SDKVersion() string { return SDKVersion }
 

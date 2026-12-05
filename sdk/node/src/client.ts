@@ -187,7 +187,8 @@ export class BrowserPilot {
 
   /** 导出这套环境的 cookie（可以直接 JSON.stringify 存起来，以后 addCookies 注回去）。 */
   async cookies(options: { env?: string; domain?: string } = {}): Promise<Array<Record<string, unknown>>> {
-    return listCookies(this.cookieCall, options)
+    // 不传 env 时用连接时的环境，别让 App 默认落到 env-default。
+    return listCookies(this.cookieCall, { ...options, env: options.env ?? this.envId })
   }
 
   /** 注入 cookie。传一条对象或一个数组，返回写进去的条数。 */
@@ -195,13 +196,13 @@ export class BrowserPilot {
     cookies: Array<Record<string, unknown>> | Record<string, unknown>,
     options: { env?: string } = {}
   ): Promise<number> {
-    return addCookies(this.cookieCall, cookies, options)
+    return addCookies(this.cookieCall, cookies, { ...options, env: options.env ?? this.envId })
   }
 
   async clearCookies(
     options: { name?: string; domain?: string; url?: string; all?: boolean; env?: string } = {}
   ): Promise<void> {
-    await clearCookies(this.cookieCall, options)
+    await clearCookies(this.cookieCall, { ...options, env: options.env ?? this.envId })
   }
 
   // ---------- 剪贴板 ----------
@@ -221,13 +222,13 @@ export class BrowserPilot {
 
   /** 这套环境记住的站点权限（摄像头、麦克风、通知、定位等）。 */
   async permissions(env?: string): Promise<Array<Record<string, unknown>>> {
-    const data = await this.call('permission_list', env ? { env } : {})
+    const data = await this.call('permission_list', { env: env ?? this.envId })
     return ((data.permissions ?? data.list ?? []) as Array<Record<string, unknown>>)
   }
 
   /** 已保存的登录（只有站点和账号，永远不含密码）。 */
   async passwords(env?: string): Promise<Array<Record<string, unknown>>> {
-    const data = await this.call('password_list', env ? { env } : {})
+    const data = await this.call('password_list', { env: env ?? this.envId })
     return ((data.passwords ?? data.list ?? []) as Array<Record<string, unknown>>)
   }
 

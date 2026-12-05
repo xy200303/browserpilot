@@ -1194,6 +1194,35 @@ class ClientExtrasTest(SdkTest):
         bp.sessions.clear('env-default')
         self.assertEqual(server.calls[-1], {'name': 'session_clear', 'args': {'env': 'env-default'}})
 
+    def test_client_level_cookies_and_permissions_bind_env(self):
+        server = self.serve(
+            handlers={
+                'cookie_list': lambda args, calls: {
+                    'ok': True,
+                    'cookies': [
+                        {'name': 'a', 'value': 'b', 'domain': '.x.test', 'path': '/', 'secure': True}
+                    ],
+                },
+                'permission_list': lambda args, calls: {'ok': True, 'permissions': []},
+                'password_list': lambda args, calls: {'ok': True, 'passwords': []},
+            }
+        )
+        bp = launch(endpoint=server.endpoint, env='env-work')
+        bp.cookies()
+        self.assertEqual(server.calls[-1]['args'], {'env': 'env-work'})
+        bp.add_cookies({'name': 'a', 'value': 'b'})
+        self.assertEqual(server.calls[-1]['args'], {'name': 'a', 'value': 'b', 'env': 'env-work'})
+        bp.clear_cookies(name='a', domain='x.test')
+        self.assertEqual(server.calls[-1]['name'], 'cookie_remove')
+        self.assertEqual(
+            server.calls[-1]['args'],
+            {'name': 'a', 'url': 'https://x.test/', 'env': 'env-work'},
+        )
+        bp.permissions()
+        self.assertEqual(server.calls[-1]['args'], {'env': 'env-work'})
+        bp.passwords()
+        self.assertEqual(server.calls[-1]['args'], {'env': 'env-work'})
+
     def test_clipboard(self):
         server = self.serve(handlers={'clipboard_read': lambda args, calls: {'ok': True, 'text': '剪贴板内容'}})
         bp = self.bp(server)

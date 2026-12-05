@@ -325,6 +325,7 @@ func (bp *BrowserPilot) ClipboardWrite(ctx context.Context, text string) (map[st
 // Permissions 列出这套环境记住的站点权限（摄像头、麦克风、通知、位置等）和当时的决定。
 // 拿到相机打不开、通知不弹时，先看这里是不是被拒过。
 func (bp *BrowserPilot) Permissions(ctx context.Context, env string) ([]map[string]any, error) {
+	env = bp.envOr(env)
 	data, err := bp.Call(ctx, "permission_list", sessionArgs(env))
 	if err != nil {
 		return nil, err
@@ -335,6 +336,7 @@ func (bp *BrowserPilot) Permissions(ctx context.Context, env string) ([]map[stri
 // Passwords 列出这套环境保存的登录信息，只有站点和账号，不含密码。
 // 用它判断一个站点能不能自动填；真正的密码始终留在 App 里。
 func (bp *BrowserPilot) Passwords(ctx context.Context, env string) ([]map[string]any, error) {
+	env = bp.envOr(env)
 	data, err := bp.Call(ctx, "password_list", sessionArgs(env))
 	if err != nil {
 		return nil, err

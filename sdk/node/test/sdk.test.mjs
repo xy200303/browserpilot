@@ -778,6 +778,36 @@ test('会话保存 / 恢复 / 清空', async () => {
   )
 })
 
+test('客户端级 cookie / 权限 / 密码默认绑定连接时的环境', async () => {
+  await withServer(
+    {
+      handlers: {
+        ...defaults,
+        cookie_list: () => ({
+          ok: true,
+          cookies: [{ name: 'a', value: 'b', domain: '.x.test', path: '/', secure: true }]
+        }),
+        permission_list: () => ({ ok: true, permissions: [] }),
+        password_list: () => ({ ok: true, passwords: [] })
+      }
+    },
+    async (server) => {
+      const bp = await launch({ endpoint: server.endpoint, env: 'env-work' })
+      await bp.cookies()
+      assert.deepEqual(server.calls.at(-1).args, { env: 'env-work' })
+      await bp.addCookies({ name: 'a', value: 'b' })
+      assert.deepEqual(server.calls.at(-1).args, { name: 'a', value: 'b', env: 'env-work' })
+      await bp.clearCookies({ name: 'a', domain: 'x.test' })
+      assert.equal(server.calls.at(-1).name, 'cookie_remove')
+      assert.deepEqual(server.calls.at(-1).args, { name: 'a', url: 'https://x.test/', env: 'env-work' })
+      await bp.permissions()
+      assert.deepEqual(server.calls.at(-1).args, { env: 'env-work' })
+      await bp.passwords()
+      assert.deepEqual(server.calls.at(-1).args, { env: 'env-work' })
+    }
+  )
+})
+
 test('剪贴板读写', async () => {
   await withServer(
     { handlers: { ...defaults, clipboard_read: () => ({ ok: true, text: '剪贴板内容' }) } },

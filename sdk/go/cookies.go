@@ -155,17 +155,19 @@ func clearCookies(ctx context.Context, call cookieCall, name, domain, url string
 // Cookies 导出这套环境的 cookie（可以 JSON 序列化存起来，以后 AddCookies 注回去）。
 // domain 传空串就是整套环境。
 func (bp *BrowserPilot) Cookies(ctx context.Context, env, domain string) ([]map[string]any, error) {
-	return listCookies(ctx, bp.cookieCall, env, domain)
+	return listCookies(ctx, bp.cookieCall, bp.envOr(env), domain)
 }
 
 // AddCookies 把导出的 cookie 注回一套环境，返回写进去的条数。
 // 导出载荷里的 session 字段会被丢掉，空的可选字段不会发出去。
 func (bp *BrowserPilot) AddCookies(ctx context.Context, cookies []map[string]any, env string) (int, error) {
+	env = bp.envOr(env)
 	return addCookies(ctx, bp.cookieCall, cookies, env)
 }
 
 // ClearCookies 删 cookie。name 单删；all=true 清空这套环境；domain / url 收窄范围。
 func (bp *BrowserPilot) ClearCookies(ctx context.Context, name, domain, url string, all bool, env string) error {
+	env = bp.envOr(env)
 	return clearCookies(ctx, bp.cookieCall, name, domain, url, all, env)
 }
 
