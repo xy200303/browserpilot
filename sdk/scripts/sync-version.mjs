@@ -16,6 +16,8 @@ const drifted = []
 
 function replace(file, pattern, value) {
   if (!existsSync(file)) {
+    // 发版模式下允许缺文件；--check 时缺文件本身就是漂移，否则删掉文件也能"检查通过"。
+    if (checkOnly) drifted.push(`${file}：文件不存在`)
     console.log(`跳过（不存在）${file}`)
     return
   }
