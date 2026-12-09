@@ -3,6 +3,7 @@ import { Bookmark, Search, Star, Trash2 } from 'lucide-react'
 import type { UiState } from '../../shared/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { StatefulLabel } from '@/components/ui/stateful-label'
 import i18n from './i18n'
 
 function Favicon({ favicon }: { favicon?: string }) {
@@ -40,7 +41,7 @@ export function BookmarksPage({ state }: { state: UiState }) {
   }
 
   return (
-    <div className="h-full overflow-y-auto bg-bp-canvas text-foreground">
+    <div className="bp-scroll-page h-full overflow-y-auto bg-bp-canvas text-foreground">
       <div className="border-b border-border/80 bg-bp-surface/70 px-6 py-4">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -48,7 +49,7 @@ export function BookmarksPage({ state }: { state: UiState }) {
               <Bookmark className="size-4" />
             </span>
             <h1 className="text-base font-semibold">{i18n.t('bookmarks.title')}</h1>
-            <span className="rounded-full bg-secondary px-2 py-0.5 text-xs text-muted-foreground">
+            <span className="rounded-full bg-secondary px-2 py-0.5 text-xs tabular-nums text-muted-foreground">
               {i18n.t('bookmarks.count', { count: state.bookmarks.length })}
             </span>
           </div>
@@ -59,7 +60,13 @@ export function BookmarksPage({ state }: { state: UiState }) {
             disabled={state.bookmarks.length === 0}
             onClick={clear}
           >
-            {confirmClear ? i18n.t('bookmarks.confirmClear') : i18n.t('bookmarks.clear')}
+            <StatefulLabel
+              active={confirmClear ? 'confirm' : 'idle'}
+              items={[
+                { key: 'idle', content: i18n.t('bookmarks.clear') },
+                { key: 'confirm', content: i18n.t('bookmarks.confirmClear') }
+              ]}
+            />
           </Button>
         </div>
       </div>
@@ -100,6 +107,7 @@ export function BookmarksPage({ state }: { state: UiState }) {
                   title={item.url}
                   onClick={() => void window.browser.openBookmark(item.url)}
                   onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget) return
                     if (event.key === 'Enter' || event.key === ' ') {
                       event.preventDefault()
                       void window.browser.openBookmark(item.url)

@@ -146,6 +146,7 @@ function GroupForm({
 }) {
   return (
     <form
+      data-origin="center"
       className="bp-popup-shadow bp-pop-in relative z-10 grid w-80 gap-4 rounded-2xl border border-border bg-bp-elevated p-4 text-sm text-popover-foreground"
       onMouseDown={(event) => event.stopPropagation()}
       onSubmit={(event) => {
@@ -175,7 +176,17 @@ function GroupForm({
           ))}
         </div>
       )}
-      <Input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder={i18n.t('menu.group.placeholder')} />
+      <Input
+        autoFocus
+        value={name}
+        onChange={(event) => setName(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing && event.key === 'Enter') {
+            event.preventDefault()
+          }
+        }}
+        placeholder={i18n.t('menu.group.placeholder')}
+      />
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" size="sm" onClick={close}>
           {i18n.t('shell.common.cancel')}
@@ -444,7 +455,8 @@ function AnchoredMenu({
       ref={menuRef}
       role="menu"
       tabIndex={-1}
-      className="bp-popup-shadow bp-pop-in absolute z-20 max-h-[calc(100vh-16px)] overflow-y-auto rounded-xl border border-border bg-bp-elevated p-1.5 text-[13px] text-popover-foreground outline-none select-none"
+      data-origin={align === 'end' ? 'top-end' : 'top-start'}
+      className="bp-popup-shadow bp-pop-in bp-scroll-contain absolute z-20 max-h-[calc(100vh-16px)] overflow-y-auto rounded-xl border border-border bg-bp-elevated p-1.5 text-[13px] text-popover-foreground outline-none select-none"
       style={{ left: pos.left, top: pos.top, width }}
       onMouseDown={(event) => event.stopPropagation()}
       onKeyDown={(event) => {

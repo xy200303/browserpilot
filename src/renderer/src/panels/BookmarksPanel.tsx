@@ -11,6 +11,7 @@ export function BookmarksPanel({ x, y, state, close }: { x: number; y: number; s
   const { left, top } = popoverPosition(x, y, width, 8, 380, 'end')
   return (
     <div
+      data-origin="top-end"
       className="bp-popup-shadow bp-pop-in absolute z-20 overflow-hidden rounded-2xl border border-border bg-bp-elevated text-foreground"
       style={{ left, top, width }}
       onMouseDown={(event) => event.stopPropagation()}
@@ -47,7 +48,7 @@ export function BookmarksPanel({ x, y, state, close }: { x: number; y: number; s
         <span>{i18n.t('panels.bar')}</span>
       </button>
       {!folded && (
-        <div className="max-h-[52vh] overflow-y-auto p-1.5">
+        <div className="bp-scroll-contain max-h-[52vh] overflow-y-auto p-1.5">
           {state.bookmarks.length === 0 && (
             <div className="px-4 py-8 text-center">
               <Star className="mx-auto size-5 text-muted-foreground/50" />

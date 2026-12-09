@@ -131,7 +131,10 @@ export function RailApp() {
         </Button>
 
         {menu && expanded && (
-          <div className="bp-popup-shadow bp-pop-in absolute top-9 left-1.5 z-30 w-48 rounded-xl border border-border bg-bp-elevated p-1.5 text-[13px] text-popover-foreground">
+          <div
+            data-origin="top-start"
+            className="bp-popup-shadow bp-pop-in absolute top-9 left-1.5 z-30 w-48 rounded-xl border border-border bg-bp-elevated p-1.5 text-[13px] text-popover-foreground"
+          >
             <button
               type="button"
               className="flex w-full items-center rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-accent hover:text-accent-foreground"
@@ -194,7 +197,7 @@ export function RailApp() {
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-x-hidden overflow-y-auto py-1">
+      <div className="bp-scroll-contain flex min-h-0 flex-1 flex-col gap-0.5 overflow-x-hidden overflow-y-auto py-1">
         {state.groups.map((group) => {
           const tabs = state.tabs.filter((tab) => tab.groupId === group.id && !tab.pinned)
           if (!tabs.length) return null

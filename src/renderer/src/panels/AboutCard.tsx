@@ -6,7 +6,8 @@ export function AboutCard({ version, close }: { version: string; close: () => vo
     <div className="relative grid h-full w-full place-items-center" onMouseDown={(event) => event.stopPropagation()}>
       <button type="button" aria-label={i18n.t('shell.common.close')} className="absolute inset-0 bg-black/25 dark:bg-black/50" onClick={close} />
       <div
-        className="bp-popup-shadow relative grid w-84 gap-3.5 rounded-2xl border border-border bg-bp-elevated p-5 text-sm text-popover-foreground"
+        data-origin="center"
+        className="bp-popup-shadow bp-pop-in relative grid w-84 gap-3.5 rounded-2xl border border-border bg-bp-elevated p-5 text-sm text-popover-foreground"
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="flex items-center gap-3">
@@ -18,7 +19,7 @@ export function AboutCard({ version, close }: { version: string; close: () => vo
           </svg>
           <div>
             <div className="text-base font-semibold text-foreground">BrowserPilot</div>
-            <div className="mt-0.5 inline-flex rounded-md bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+            <div className="mt-0.5 inline-flex rounded-md bg-secondary px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-muted-foreground">
               {i18n.t('about.version', { version })}
             </div>
           </div>

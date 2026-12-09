@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import type { DownloadItem, UiState } from '../../shared/types'
 import { Button } from '@/components/ui/button'
+import { MiddleTruncate } from '@/components/ui/middle-truncate'
 import { Progress } from '@/components/ui/progress'
 import { TipButton } from '@/components/ui/tip-button'
 import i18n from './i18n'
@@ -76,11 +77,11 @@ function Row({ item }: { item: DownloadItem }) {
   const pct = item.totalBytes > 0 ? Math.min(100, Math.round((item.receivedBytes / item.totalBytes) * 100)) : -1
   const active = item.state === 'progressing' || item.state === 'paused'
   return (
-    <div className="flex items-start gap-3.5 rounded-2xl border border-border bg-bp-surface p-4 transition-colors hover:border-border/90">
+    <div className="flex items-start gap-3.5 rounded-2xl border border-border bg-bp-surface p-4">
       <FileBadge name={item.name} />
       <div className="grid min-w-0 flex-1 gap-1.5">
         <div className="flex items-center gap-2">
-          <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{item.name}</span>
+          <MiddleTruncate text={item.name} tailChars={14} className="min-w-0 flex-1 text-sm font-semibold text-foreground" />
           <span className="flex shrink-0 items-center gap-1">
             {item.state === 'progressing' && Boolean(item.canPause) && (
               <TipButton
@@ -163,16 +164,18 @@ function Row({ item }: { item: DownloadItem }) {
           ))}
 
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1 font-medium">
+          <span className="inline-flex items-center gap-1 font-medium tabular-nums">
             {item.state === 'progressing' && <Loader2 className="size-3 animate-spin text-bp-agent" />}
             {item.state === 'completed' && <CheckCircle2 className="size-3 text-bp-success" />}
             {(item.state === 'failed' || item.state === 'cancelled') && <XCircle className="size-3 text-destructive" />}
             {stateText(item)}
           </span>
           {item.path && (
-            <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground/85" title={item.path}>
-              {item.path}
-            </span>
+            <MiddleTruncate
+              text={item.path}
+              tailChars={22}
+              className="min-w-0 flex-1 font-mono text-[11px] text-muted-foreground/85"
+            />
           )}
         </div>
       </div>
@@ -191,7 +194,7 @@ export function DownloadsPage({ state: external }: { state?: UiState }) {
   if (!state) return <div className="h-full bg-bp-canvas" />
   const downloads = state.downloads
   return (
-    <div className="h-full overflow-y-auto bg-bp-canvas text-foreground">
+    <div className="bp-scroll-page h-full overflow-y-auto bg-bp-canvas text-foreground">
       <div className="border-b border-border/80 bg-bp-surface/70 px-6 py-4">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -200,7 +203,7 @@ export function DownloadsPage({ state: external }: { state?: UiState }) {
             </span>
             <h1 className="text-base font-semibold">{i18n.t('downloads.title')}</h1>
             {downloads.length > 0 && (
-              <span className="rounded-full bg-secondary px-2 py-0.5 font-mono text-xs text-muted-foreground">
+              <span className="rounded-full bg-secondary px-2 py-0.5 font-mono text-xs tabular-nums text-muted-foreground">
                 {downloads.length}
               </span>
             )}

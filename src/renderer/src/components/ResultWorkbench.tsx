@@ -19,6 +19,9 @@ import {
 import { useTranslation } from 'react-i18next'
 import type { ArtifactPreview, WorkflowArtifact, WorkflowLogEntry, WorkflowRunResult } from '../../../shared/types'
 import { Button } from '@/components/ui/button'
+import { MiddleTruncate } from '@/components/ui/middle-truncate'
+import { SegmentedControl, type SegmentedOption } from '@/components/ui/segmented-control'
+import { StatefulLabel } from '@/components/ui/stateful-label'
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
@@ -149,9 +152,50 @@ export function ResultWorkbench({
   const host = hostOf(result.targetUrl)
   const showInlinePrints =
     tab === 'smart' && printLogs.length > 0 && scalars.length === 0 && tables.length === 0 && blocks.length === 0 && artifacts.length === 0
+  const boxRadius = compact ? 'rounded-lg' : 'rounded-xl'
+
+  const viewOptions = useMemo(() => {
+    const opts: SegmentedOption<'smart' | 'logs' | 'json'>[] = [
+      { value: 'smart', label: t('workflow.wb.smartView') }
+    ]
+    if (logs.length > 0) {
+      opts.push({
+        value: 'logs',
+        label: (
+          <>
+            <Terminal className="size-3" />
+            <span>{t('workflow.wb.logs')}</span>
+            {printLogs.length > 0 && (
+              <span className="rounded-full bg-bp-agent/15 px-1 font-mono text-[10px] tabular-nums text-bp-agent">
+                {printLogs.length}
+              </span>
+            )}
+          </>
+        )
+      })
+    }
+    if (hasOutputs) {
+      opts.push({
+        value: 'json',
+        label: (
+          <>
+            <Code2 className="size-3" />
+            <span>JSON</span>
+          </>
+        )
+      })
+    }
+    return opts
+  }, [logs.length, printLogs.length, hasOutputs, t])
 
   return (
-    <div className="grid gap-3 rounded-2xl border border-border bg-bp-surface p-3.5 text-xs text-foreground">
+    <div
+      className={
+        compact
+          ? 'grid gap-2.5 text-xs text-foreground'
+          : 'grid gap-3 rounded-2xl border border-border bg-bp-surface p-3.5 text-xs text-foreground'
+      }
+    >
       <div className="flex flex-wrap items-center gap-2">
         {ok ? (
           <span className="inline-flex items-center gap-1 rounded-full bg-bp-success/14 px-2.5 py-0.5 text-xs font-medium text-bp-success">
@@ -179,70 +223,45 @@ export function ResultWorkbench({
         )}
 
         {duration && (
-          <span className="rounded-md bg-bp-canvas px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-muted-foreground">
+          <span
+            className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-muted-foreground ${
+              compact ? 'border border-border/70 bg-bp-surface' : 'bg-bp-canvas'
+            }`}
+          >
             {duration}
           </span>
         )}
 
         {host && (
-          <span className="rounded-md bg-bp-canvas px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+          <span
+            className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground ${
+              compact ? 'border border-border/70 bg-bp-surface' : 'bg-bp-canvas'
+            }`}
+          >
             {host}
           </span>
         )}
 
         {timestamp && (
-          <span className="font-mono text-[11px] text-muted-foreground">{new Date(timestamp).toLocaleString()}</span>
+          <span className="font-mono text-[11px] tabular-nums text-muted-foreground">{new Date(timestamp).toLocaleString()}</span>
         )}
 
         <div className="ml-auto flex items-center gap-1">
-          {(logs.length > 0 || hasOutputs) && (
-            <div className="inline-flex rounded-lg border border-border/80 bg-bp-canvas p-0.5 text-[11px]">
-              <button
-                type="button"
-                onClick={() => setTab('smart')}
-                className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
-                  tab === 'smart' ? 'bg-bp-surface text-foreground' : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {t('workflow.wb.smartView')}
-              </button>
-              {logs.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setTab('logs')}
-                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors ${
-                    tab === 'logs' ? 'bg-bp-surface text-foreground' : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  <Terminal className="size-3" />
-                  <span>{t('workflow.wb.logs')}</span>
-                  {printLogs.length > 0 && (
-                    <span className="rounded-full bg-bp-agent/15 px-1 font-mono text-[10px] text-bp-agent">
-                      {printLogs.length}
-                    </span>
-                  )}
-                </button>
-              )}
-              {hasOutputs && (
-                <button
-                  type="button"
-                  onClick={() => setTab('json')}
-                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors ${
-                    tab === 'json' ? 'bg-bp-surface text-foreground' : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  <Code2 className="size-3" />
-                  JSON
-                </button>
-              )}
-            </div>
+          {viewOptions.length > 1 && (
+            <SegmentedControl
+              size="xs"
+              surface="canvas"
+              value={tab}
+              onValueChange={setTab}
+              options={viewOptions}
+            />
           )}
         </div>
       </div>
 
       {!ok && result.error && (
         <div
-          className={`rounded-xl border px-3 py-2 text-xs leading-relaxed ${
+          className={`${boxRadius} border px-3 py-2 text-xs leading-relaxed ${
             cancelled
               ? 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300'
               : 'border-destructive/25 bg-destructive/10 text-destructive'
@@ -257,7 +276,12 @@ export function ResultWorkbench({
           {artifacts.length > 0 && (
             <div className="grid gap-2">
               {artifacts.map((artifact) => (
-                <ArtifactCard key={artifact.path} artifact={artifact} autoPreview={!compact && artifact.kind === 'csv'} />
+                <ArtifactCard
+                  key={artifact.path}
+                  artifact={artifact}
+                  autoPreview={!compact && artifact.kind === 'csv'}
+                  compact={compact}
+                />
               ))}
             </div>
           )}
@@ -265,9 +289,12 @@ export function ResultWorkbench({
           {scalars.length > 0 && (
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {scalars.map(([key, val]) => (
-                <div key={key} className="rounded-xl border border-border/75 bg-bp-canvas px-3 py-2">
+                <div
+                  key={key}
+                  className={`${boxRadius} border border-border/75 ${compact ? 'bg-bp-surface' : 'bg-bp-canvas'} px-3 py-2`}
+                >
                   <div className="truncate text-[11px] text-muted-foreground">{key}</div>
-                  <div className="mt-0.5 truncate font-mono text-[12.5px] font-semibold text-foreground">
+                  <div className="mt-0.5 truncate font-mono text-[12.5px] font-semibold tabular-nums text-foreground">
                     {typeof val === 'boolean' ? (val ? 'true' : 'false') : String(val)}
                   </div>
                 </div>
@@ -276,45 +303,40 @@ export function ResultWorkbench({
           )}
 
           {tables.map((tbl) => (
-            <div key={tbl.key} className="overflow-hidden rounded-xl border border-border/80 bg-bp-canvas">
+            <div
+              key={tbl.key}
+              className={`overflow-hidden ${boxRadius} border border-border/80 ${compact ? 'bg-bp-surface' : 'bg-bp-canvas'}`}
+            >
               <div className="flex items-center justify-between border-b border-border/70 px-3 py-1.5">
                 <span className="font-medium text-foreground">
                   {tbl.key}{' '}
-                  <span className="font-mono text-[11px] text-muted-foreground">({tbl.rows.length})</span>
+                  <span className="font-mono text-[11px] tabular-nums text-muted-foreground">({tbl.rows.length})</span>
                 </span>
-                <button
-                  type="button"
+                <CopyMiniButton
+                  copied={copied === `tbl:${tbl.key}`}
                   onClick={() =>
                     copyText(
                       `tbl:${tbl.key}`,
                       [tbl.headers.join('\t'), ...tbl.rows.map((r) => r.join('\t'))].join('\n')
                     )
                   }
-                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-bp-surface hover:text-foreground"
-                >
-                  {copied === `tbl:${tbl.key}` ? <Check className="size-3 text-bp-success" /> : <Copy className="size-3" />}
-                  {t('workflow.wb.copy')}
-                </button>
+                />
               </div>
               <DataTable headers={tbl.headers} rows={tbl.rows} />
             </div>
           ))}
 
           {blocks.map((blk) => (
-            <div key={blk.key} className="overflow-hidden rounded-xl border border-border/80 bg-bp-canvas">
+            <div
+              key={blk.key}
+              className={`overflow-hidden ${boxRadius} border border-border/80 ${compact ? 'bg-bp-surface' : 'bg-bp-canvas'}`}
+            >
               <div className="flex items-center justify-between border-b border-border/70 px-3 py-1.5">
                 <span className="font-medium text-foreground">{blk.key}</span>
-                <button
-                  type="button"
-                  onClick={() => copyText(`blk:${blk.key}`, blk.text)}
-                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-bp-surface hover:text-foreground"
-                >
-                  {copied === `blk:${blk.key}` ? <Check className="size-3 text-bp-success" /> : <Copy className="size-3" />}
-                  {t('workflow.wb.copy')}
-                </button>
+                <CopyMiniButton copied={copied === `blk:${blk.key}`} onClick={() => copyText(`blk:${blk.key}`, blk.text)} />
               </div>
               <pre
-                className={`max-h-48 overflow-auto p-3 whitespace-pre-wrap text-foreground ${
+                className={`bp-scroll-contain max-h-48 overflow-auto p-3 whitespace-pre-wrap text-foreground ${
                   blk.isCode ? 'font-mono text-[11px]' : 'text-xs leading-relaxed'
                 }`}
               >
@@ -323,9 +345,16 @@ export function ResultWorkbench({
             </div>
           ))}
 
-          {showInlinePrints && <LogConsole logs={printLogs} copied={copied === 'inline-logs'} onCopy={(txt) => copyText('inline-logs', txt)} />}
+          {showInlinePrints && (
+            <LogConsole
+              logs={printLogs}
+              copied={copied === 'inline-logs'}
+              compact={compact}
+              onCopy={(txt) => copyText('inline-logs', txt)}
+            />
+          )}
 
-          {result.screenshot && <FailureScreenshotCard path={result.screenshot} />}
+          {result.screenshot && <FailureScreenshotCard path={result.screenshot} compact={compact} />}
 
           {ok &&
             artifacts.length === 0 &&
@@ -341,46 +370,53 @@ export function ResultWorkbench({
       {tab === 'logs' && (
         <div className="grid gap-2">
           {printLogs.length > 0 && (
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setOnlyPrint(false)}
-                className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                  !onlyPrint ? 'bg-bp-agent/12 text-bp-agent' : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {t('workflow.wb.allLogs')} ({logs.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setOnlyPrint(true)}
-                className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                  onlyPrint ? 'bg-bp-agent/12 text-bp-agent' : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {t('workflow.wb.onlyPrints')} ({printLogs.length})
-              </button>
-            </div>
+            <SegmentedControl
+              size="xs"
+              surface="canvas"
+              className="w-fit"
+              value={onlyPrint ? 'prints' : 'all'}
+              onValueChange={(next) => setOnlyPrint(next === 'prints')}
+              options={[
+                {
+                  value: 'all',
+                  activeClassName: 'text-bp-agent',
+                  label: (
+                    <span className="tabular-nums">
+                      {t('workflow.wb.allLogs')} ({logs.length})
+                    </span>
+                  )
+                },
+                {
+                  value: 'prints',
+                  activeClassName: 'text-bp-agent',
+                  label: (
+                    <span className="tabular-nums">
+                      {t('workflow.wb.onlyPrints')} ({printLogs.length})
+                    </span>
+                  )
+                }
+              ]}
+            />
           )}
           <LogConsole
             logs={onlyPrint ? printLogs : logs}
             copied={copied === 'all-logs'}
+            compact={compact}
             onCopy={(txt) => copyText('all-logs', txt)}
           />
         </div>
       )}
 
       {tab === 'json' && (
-        <div className="relative overflow-hidden rounded-xl border border-border/80 bg-bp-canvas">
-          <button
-            type="button"
+        <div
+          className={`relative overflow-hidden ${boxRadius} border border-border/80 ${compact ? 'bg-bp-surface' : 'bg-bp-canvas'}`}
+        >
+          <CopyMiniButton
+            copied={copied === 'json'}
+            className="absolute top-2 right-2 border border-border/70 bg-bp-surface px-2 py-0.5"
             onClick={() => copyText('json', JSON.stringify(outputs, null, 2))}
-            className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-md border border-border/70 bg-bp-surface px-2 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
-          >
-            {copied === 'json' ? <Check className="size-3 text-bp-success" /> : <Copy className="size-3" />}
-            {t('workflow.wb.copy')}
-          </button>
-          <pre className="max-h-52 overflow-auto p-3 font-mono text-[11px] whitespace-pre-wrap text-foreground">
+          />
+          <pre className="bp-scroll-contain max-h-52 overflow-auto p-3 font-mono text-[11px] whitespace-pre-wrap text-foreground">
             {JSON.stringify(outputs, null, 2)}
           </pre>
         </div>
@@ -389,7 +425,58 @@ export function ResultWorkbench({
   )
 }
 
-function ArtifactCard({ artifact, autoPreview }: { artifact: WorkflowArtifact; autoPreview: boolean }) {
+function CopyMiniButton({
+  copied,
+  onClick,
+  className = ''
+}: {
+  copied: boolean
+  onClick: () => void
+  className?: string
+}) {
+  const { t } = useTranslation()
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-bp-surface hover:text-foreground ${className}`}
+    >
+      <StatefulLabel
+        active={copied ? 'copied' : 'idle'}
+        items={[
+          {
+            key: 'idle',
+            content: (
+              <>
+                <Copy className="size-3" />
+                {t('workflow.wb.copy')}
+              </>
+            )
+          },
+          {
+            key: 'copied',
+            content: (
+              <>
+                <Check className="size-3 text-bp-success" />
+                <span className="text-bp-success">{t('workflow.wb.copied')}</span>
+              </>
+            )
+          }
+        ]}
+      />
+    </button>
+  )
+}
+
+function ArtifactCard({
+  artifact,
+  autoPreview,
+  compact = false
+}: {
+  artifact: WorkflowArtifact
+  autoPreview: boolean
+  compact?: boolean
+}) {
   const { t } = useTranslation()
   const canPreview = artifact.kind === 'csv' || artifact.kind === 'image' || artifact.kind === 'json' || artifact.kind === 'markdown'
   const [open, setOpen] = useState(autoPreview)
@@ -410,18 +497,24 @@ function ArtifactCard({ artifact, autoPreview }: { artifact: WorkflowArtifact; a
   }, [open, canPreview, artifact.path, preview])
 
   return (
-    <div className="overflow-hidden rounded-xl border border-border/85 bg-bp-canvas">
+    <div
+      className={`overflow-hidden ${compact ? 'rounded-lg bg-bp-surface' : 'rounded-xl bg-bp-canvas'} border border-border/85`}
+    >
       <div className="flex flex-wrap items-center gap-2.5 px-3 py-2">
         <span className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-mono text-[10.5px] font-semibold ${artifactTone(artifact.kind)}`}>
           <ArtifactIcon kind={artifact.kind} />
           {artifact.ext}
         </span>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[12.5px] font-medium text-foreground" title={artifact.path}>
-            {artifact.name}
-          </div>
-          <div className="truncate font-mono text-[10.5px] text-muted-foreground">
-            {formatBytes(artifact.bytes)} · {artifact.path}
+          <MiddleTruncate
+            text={artifact.name}
+            tailChars={12}
+            title={artifact.path}
+            className="flex text-[12.5px] font-medium text-foreground"
+          />
+          <div className="flex min-w-0 items-center gap-1 font-mono text-[10.5px] tabular-nums text-muted-foreground">
+            <span className="shrink-0">{formatBytes(artifact.bytes)} ·</span>
+            <MiddleTruncate text={artifact.path} tailChars={18} className="min-w-0 flex-1" />
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
@@ -484,7 +577,7 @@ function ArtifactCard({ artifact, autoPreview }: { artifact: WorkflowArtifact; a
   )
 }
 
-function FailureScreenshotCard({ path }: { path: string }) {
+function FailureScreenshotCard({ path, compact = false }: { path: string; compact?: boolean }) {
   const { t } = useTranslation()
   const [dataUrl, setDataUrl] = useState('')
 
@@ -502,7 +595,7 @@ function FailureScreenshotCard({ path }: { path: string }) {
   }, [path])
 
   return (
-    <div className="overflow-hidden rounded-xl border border-border/80 bg-bp-canvas">
+    <div className={`overflow-hidden ${compact ? 'rounded-lg bg-bp-surface' : 'rounded-xl bg-bp-canvas'} border border-border/80`}>
       <div className="flex items-center justify-between gap-2 px-3 py-1.5">
         <span className="inline-flex min-w-0 items-center gap-1.5 truncate font-mono text-[11px] text-muted-foreground">
           <Camera className="size-3.5 shrink-0 text-amber-500" />
@@ -534,7 +627,7 @@ function FailureScreenshotCard({ path }: { path: string }) {
 function DataTable({ headers, rows }: { headers: string[]; rows: string[][] }) {
   if (!headers.length && !rows.length) return null
   return (
-    <div className="max-h-52 overflow-auto">
+    <div className="bp-scroll-contain max-h-52 overflow-auto">
       <table className="w-full border-collapse text-left text-[11.5px]">
         {headers.length > 0 && (
           <thead className="sticky top-0 bg-bp-surface text-[11px] text-muted-foreground">
@@ -566,10 +659,12 @@ function DataTable({ headers, rows }: { headers: string[]; rows: string[][] }) {
 function LogConsole({
   logs,
   copied,
+  compact = false,
   onCopy
 }: {
   logs: WorkflowLogEntry[]
   copied: boolean
+  compact?: boolean
   onCopy: (text: string) => void
 }) {
   const { t } = useTranslation()
@@ -587,22 +682,15 @@ function LogConsole({
   )
 
   return (
-    <div className="overflow-hidden rounded-xl border border-border/80 bg-bp-canvas">
+    <div className={`overflow-hidden ${compact ? 'rounded-lg bg-bp-surface' : 'rounded-xl bg-bp-canvas'} border border-border/80`}>
       <div className="flex items-center justify-between border-b border-border/70 px-3 py-1.5">
         <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
           <Terminal className="size-3.5 text-bp-agent" />
           {t('workflow.wb.logs')}
         </span>
-        <button
-          type="button"
-          onClick={() => onCopy(formatted)}
-          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-bp-surface hover:text-foreground"
-        >
-          {copied ? <Check className="size-3 text-bp-success" /> : <Copy className="size-3" />}
-          {t('workflow.wb.copy')}
-        </button>
+        <CopyMiniButton copied={copied} onClick={() => onCopy(formatted)} />
       </div>
-      <div className="grid max-h-48 gap-1 overflow-y-auto p-2.5 font-mono text-[11px]">
+      <div className="bp-scroll-contain grid max-h-48 gap-1 overflow-y-auto p-2.5 font-mono text-[11px]">
         {logs.map((entry, idx) => {
           const ts = new Date(entry.at).toTimeString().slice(0, 8)
           const tone =

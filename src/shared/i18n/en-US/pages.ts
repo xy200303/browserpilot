@@ -31,27 +31,27 @@ export const enPages: MessageShape<typeof zhPages> = {
     deleteOne: 'Delete this entry',
     refresh: 'Refresh',
     clear: 'Clear history',
-    confirmClear: 'Click again to clear this environment',
+    confirmClear: 'Click again to clear',
     placeholder: 'Search titles or addresses',
     empty: 'No history yet',
     noMatch: 'No matching entries',
-    emptyHint: 'Entries appear here after you browse.',
-    footer: 'History stays on this machine, isolated per environment, capped at 3000 entries.'
+    emptyHint: 'Visited pages appear here',
+    footer: 'History stays on this machine, isolated per environment, up to 3000 entries'
   },
   bookmarks: {
     title: 'Bookmarks',
     count: '{{count}} entries',
     clear: 'Clear bookmarks',
-    confirmClear: 'Click again to clear this environment',
+    confirmClear: 'Click again to clear',
     placeholder: 'Search bookmarks',
     empty: 'No bookmarks yet',
-    emptyHint: 'Press Ctrl+D on a page, or use the star on the right of the address bar.',
+    emptyHint: 'Press Ctrl+D or click the star in the address bar',
     noMatch: 'No matching bookmarks',
     delete: 'Delete bookmark',
-    footer: 'Bookmarks stay on this machine, isolated per environment.'
+    footer: 'Bookmarks stay on this machine, isolated per environment'
   },
   env: {
-    missing: 'This environment is gone.',
+    missing: 'Environment not found',
     edit: 'Edit environment',
     name: 'Name',
     remark: 'Note',

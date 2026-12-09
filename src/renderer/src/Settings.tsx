@@ -33,7 +33,10 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { MiddleTruncate } from '@/components/ui/middle-truncate'
+import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { StatefulLabel } from '@/components/ui/stateful-label'
 import { Switch } from '@/components/ui/switch'
 import { cn } from 'cn'
 import { envAccentColor } from './theme'
@@ -104,7 +107,7 @@ function SettingsShell({ state, initial }: { state: UiState; initial: Section })
               {count > 0 && (
                 <span
                   className={cn(
-                    'rounded-full px-1.5 py-0 font-mono text-[10px]',
+                    'rounded-full px-1.5 py-0 font-mono text-[10px] tabular-nums',
                     active ? 'bg-bp-agent/18 text-bp-agent' : 'bg-secondary text-muted-foreground'
                   )}
                 >
@@ -116,7 +119,7 @@ function SettingsShell({ state, initial }: { state: UiState; initial: Section })
         })}
       </nav>
 
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <div className="bp-scroll-page min-h-0 min-w-0 flex-1 overflow-y-auto">
         {section === 'env' && <EnvPage state={state} />}
         {section === 'net' && <Captures state={state} />}
         {section === 'general' && <General state={state} />}
@@ -197,19 +200,24 @@ function EnvPage({ state }: { state: UiState }) {
             <article
               key={item.id}
               className={cn(
-                'flex flex-col justify-between rounded-2xl border bg-bp-surface p-4 transition-colors hover:border-bp-agent/45',
+                'flex flex-col justify-between rounded-2xl border bg-bp-surface p-4',
                 isCurrent ? 'border-bp-agent/40' : 'border-border'
               )}
             >
               <div className="flex items-start gap-3">
-                <button type="button" className="border-0 bg-transparent p-0" onClick={() => setPicked(item.id)} aria-label={item.name}>
+                <button
+                  type="button"
+                  className="rounded-xl border-0 bg-transparent p-0 outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                  onClick={() => setPicked(item.id)}
+                  aria-label={item.name}
+                >
                   <EnvMark color={accent}>{item.name.slice(0, 1) || i18n.t('settings.env.initial')}</EnvMark>
                 </button>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      className="min-w-0 flex-1 truncate border-0 bg-transparent p-0 text-left text-sm font-semibold text-foreground hover:text-bp-agent"
+                      className="min-w-0 flex-1 truncate rounded-sm border-0 bg-transparent p-0 text-left text-sm font-semibold text-foreground transition-colors outline-none hover:text-bp-agent focus-visible:text-bp-agent focus-visible:ring-2 focus-visible:ring-ring/50"
                       onClick={() => setPicked(item.id)}
                     >
                       {item.name}
@@ -218,7 +226,7 @@ function EnvPage({ state }: { state: UiState }) {
                   </div>
                   <button
                     type="button"
-                    className="mt-1 line-clamp-2 w-full border-0 bg-transparent p-0 text-left text-xs leading-relaxed text-muted-foreground"
+                    className="mt-1 line-clamp-2 w-full rounded-sm border-0 bg-transparent p-0 text-left text-xs leading-relaxed text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
                     onClick={() => setPicked(item.id)}
                   >
                     {item.remark || (item.sites.length ? i18n.t('settings.env.sites', { count: item.sites.length }) : i18n.t('settings.env.noSites'))}
@@ -226,7 +234,7 @@ function EnvPage({ state }: { state: UiState }) {
                 </div>
               </div>
 
-              <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-border/60 pt-2.5">
+              <div className="mt-4 flex items-center justify-between gap-2">
                 <div className="flex min-w-0 flex-1 flex-wrap gap-1">
                   {item.sites.slice(0, 2).map((s) => (
                     <span key={s.domain} className="max-w-28 truncate rounded-md bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
@@ -480,29 +488,32 @@ function Captures({ state }: { state: UiState }) {
             className="search-field h-9 pl-9"
           />
         </div>
-        <div className="inline-flex rounded-xl border border-border/80 bg-bp-surface p-1 text-xs">
-          <button
-            type="button"
-            onClick={() => setStatusFilter('all')}
-            className={`rounded-lg px-2.5 py-1 font-medium ${statusFilter === 'all' ? 'bg-secondary text-foreground' : 'text-muted-foreground'}`}
-          >
-            {i18n.t('marketPage.all')} ({state.captures.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('ok')}
-            className={`rounded-lg px-2.5 py-1 font-mono font-medium ${statusFilter === 'ok' ? 'bg-bp-success/15 text-bp-success' : 'text-muted-foreground'}`}
-          >
-            2xx/3xx
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('err')}
-            className={`rounded-lg px-2.5 py-1 font-mono font-medium ${statusFilter === 'err' ? 'bg-destructive/15 text-destructive' : 'text-muted-foreground'}`}
-          >
-            4xx/5xx
-          </button>
-        </div>
+        <SegmentedControl
+          size="sm"
+          surface="surface"
+          value={statusFilter}
+          onValueChange={setStatusFilter}
+          options={[
+            {
+              value: 'all',
+              label: (
+                <span className="tabular-nums">
+                  {i18n.t('marketPage.all')} ({state.captures.length})
+                </span>
+              )
+            },
+            {
+              value: 'ok',
+              activeClassName: 'text-bp-success font-mono',
+              label: <span className="font-mono">2xx/3xx</span>
+            },
+            {
+              value: 'err',
+              activeClassName: 'text-destructive font-mono',
+              label: <span className="font-mono">4xx/5xx</span>
+            }
+          ]}
+        />
       </div>
 
       {filtered.length === 0 ? (
@@ -595,7 +606,13 @@ function Privacy({ state }: { state: UiState }) {
         ) : (
           <div className="mt-4 flex gap-2">
             <Button type="button" variant="destructive" size="sm" disabled={busy} onClick={() => void clear()}>
-              {busy ? i18n.t('settings.privacy.clearing') : i18n.t('settings.privacy.confirmClear')}
+              <StatefulLabel
+                active={busy ? 'busy' : 'idle'}
+                items={[
+                  { key: 'idle', content: i18n.t('settings.privacy.confirmClear') },
+                  { key: 'busy', content: i18n.t('settings.privacy.clearing') }
+                ]}
+              />
             </Button>
             <Button type="button" variant="ghost" size="sm" onClick={() => setConfirm(false)}>
               {i18n.t('shell.common.cancel')}
@@ -736,7 +753,7 @@ function Passwords({ state }: { state: UiState }) {
           <div key={item.id} className="flex items-center justify-between gap-3 px-4 py-3">
             <div className="min-w-0">
               <div className="truncate font-mono text-[13px] font-medium text-foreground">{item.origin}</div>
-              <div className="mt-0.5 truncate text-xs text-muted-foreground">
+              <div className="mt-0.5 truncate text-xs tabular-nums text-muted-foreground">
                 {item.username || i18n.t('settings.passwords.noUsername')} ·{' '}
                 {new Date(item.updatedAt).toLocaleString('zh-CN', { hour12: false })}
                 {revealed[item.id] && (
@@ -746,7 +763,13 @@ function Passwords({ state }: { state: UiState }) {
             </div>
             <div className="flex shrink-0 items-center gap-1">
               <Button variant="ghost" size="sm" onClick={() => void toggleReveal(item)}>
-                {revealed[item.id] ? i18n.t('settings.passwords.hide') : i18n.t('settings.passwords.show')}
+                <StatefulLabel
+                  active={revealed[item.id] ? 'hide' : 'show'}
+                  items={[
+                    { key: 'show', content: i18n.t('settings.passwords.show') },
+                    { key: 'hide', content: i18n.t('settings.passwords.hide') }
+                  ]}
+                />
               </Button>
               <Button
                 variant="ghost"
@@ -784,6 +807,7 @@ function General({ state }: { state: UiState }) {
   const { t } = useTranslation()
   const settings = state.settings
   const [copiedPrompt, setCopiedPrompt] = useState(false)
+  const [copiedEndpoint, setCopiedEndpoint] = useState(false)
   const currentTheme: ThemeSetting = settings.theme ?? 'auto'
 
   const copyPrompt = (): void => {
@@ -799,31 +823,43 @@ function General({ state }: { state: UiState }) {
 
       <SurfaceCard>
         <Row title={t('settings.general.theme.title')} detail={t('settings.general.theme.detail')}>
-          <div className="inline-flex rounded-xl border border-border bg-bp-canvas p-1 text-xs">
-            {(
-              [
-                { id: 'auto', icon: Monitor, label: t('settings.general.theme.auto') },
-                { id: 'light', icon: Sun, label: t('settings.general.theme.light') },
-                { id: 'dark', icon: Moon, label: t('settings.general.theme.dark') }
-              ] as const
-            ).map(({ id, icon: Icon, label }) => {
-              const active = currentTheme === id
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => void window.browser.updateSettings({ theme: id })}
-                  className={cn(
-                    'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition-colors',
-                    active ? 'bg-bp-surface text-bp-agent' : 'text-muted-foreground hover:text-foreground'
-                  )}
-                >
-                  <Icon className="size-3.5" />
-                  {label}
-                </button>
-              )
-            })}
-          </div>
+          <SegmentedControl
+            size="sm"
+            value={currentTheme}
+            onValueChange={(id) => void window.browser.updateSettings({ theme: id })}
+            options={[
+              {
+                value: 'auto',
+                activeClassName: 'text-bp-agent',
+                label: (
+                  <>
+                    <Monitor className="size-3.5" />
+                    {t('settings.general.theme.auto')}
+                  </>
+                )
+              },
+              {
+                value: 'light',
+                activeClassName: 'text-bp-agent',
+                label: (
+                  <>
+                    <Sun className="size-3.5" />
+                    {t('settings.general.theme.light')}
+                  </>
+                )
+              },
+              {
+                value: 'dark',
+                activeClassName: 'text-bp-agent',
+                label: (
+                  <>
+                    <Moon className="size-3.5" />
+                    {t('settings.general.theme.dark')}
+                  </>
+                )
+              }
+            ]}
+          />
         </Row>
 
         <Row title={t('settings.general.language.title')} detail={t('settings.general.language.detail')}>
@@ -869,12 +905,11 @@ function General({ state }: { state: UiState }) {
 
         <Row title={i18n.t('settings.general.downloadDir')} detail={i18n.t('settings.general.downloadDirDetail')}>
           <div className="flex items-center gap-2">
-            <span
-              className="max-w-56 truncate rounded-md bg-secondary px-2 py-1 font-mono text-[11px] text-muted-foreground"
-              title={settings.downloadDir || i18n.t('settings.general.systemDir')}
-            >
-              {settings.downloadDir || i18n.t('settings.general.systemDir')}
-            </span>
+            <MiddleTruncate
+              text={settings.downloadDir || i18n.t('settings.general.systemDir')}
+              tailChars={16}
+              className="max-w-56 rounded-md bg-secondary px-2 py-1 font-mono text-[11px] text-muted-foreground"
+            />
             <Button variant="outline" size="sm" onClick={() => void window.browser.pickDownloadDir()}>
               {i18n.t('settings.general.choose')}
             </Button>
@@ -905,9 +940,30 @@ function General({ state }: { state: UiState }) {
 
       <SurfaceCard>
         <Row title={i18n.t('settings.general.connect')} detail={i18n.t('settings.general.connectDetail')}>
-          <Button variant={copiedPrompt ? 'secondary' : 'default'} size="sm" className="gap-1.5" onClick={copyPrompt}>
-            {copiedPrompt ? <Check className="size-3.5 text-bp-success" /> : <Bot className="size-3.5" />}
-            {copiedPrompt ? i18n.t('market.copiedPrompt') : i18n.t('settings.general.copyPrompt')}
+          <Button variant={copiedPrompt ? 'secondary' : 'default'} size="sm" onClick={copyPrompt}>
+            <StatefulLabel
+              active={copiedPrompt ? 'copied' : 'idle'}
+              items={[
+                {
+                  key: 'idle',
+                  content: (
+                    <>
+                      <Bot className="size-3.5" />
+                      {i18n.t('settings.general.copyPrompt')}
+                    </>
+                  )
+                },
+                {
+                  key: 'copied',
+                  content: (
+                    <>
+                      <Check className="size-3.5 text-bp-success" />
+                      {i18n.t('settings.general.copiedPromptShort')}
+                    </>
+                  )
+                }
+              ]}
+            />
           </Button>
         </Row>
 
@@ -952,9 +1008,14 @@ function General({ state }: { state: UiState }) {
                 variant="outline"
                 size="icon"
                 className="shrink-0"
-                onClick={() => void navigator.clipboard?.writeText(`http://127.0.0.1:${settings.port}/mcp`)}
+                title={i18n.t('workflow.wb.copy')}
+                onClick={() => {
+                  void navigator.clipboard?.writeText(`http://127.0.0.1:${settings.port}/mcp`)
+                  setCopiedEndpoint(true)
+                  setTimeout(() => setCopiedEndpoint(false), 1600)
+                }}
               >
-                <Copy className="size-3.5" />
+                {copiedEndpoint ? <Check className="size-3.5 text-bp-success" /> : <Copy className="size-3.5" />}
               </Button>
             </div>
           </Field>
@@ -1043,6 +1104,7 @@ function NumberFieldInput({
       onChange={(event) => setDraft(event.target.value)}
       onBlur={commit}
       onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return
         if (event.key === 'Enter') {
           event.currentTarget.blur()
         }
@@ -1054,6 +1116,7 @@ function NumberFieldInput({
 function StorageCard() {
   const { t } = useTranslation()
   const [usage, setUsage] = useState<Record<string, number> | null>(null)
+  const [cleaning, setCleaning] = useState(false)
   const [notice, setNotice] = useState('')
   const refresh = async (): Promise<void> => {
     setUsage(await window.browser.dataUsage())
@@ -1086,17 +1149,29 @@ function StorageCard() {
           <Button
             variant="outline"
             size="sm"
+            disabled={cleaning}
             onClick={async () => {
-              const result = await window.browser.pruneData()
-              await refresh()
-              setNotice(
-                result.files
-                  ? t('settings.general.storage.freed', { files: result.files, mb: Math.max(1, Math.round(result.bytes / 1024 / 1024)) })
-                  : t('settings.general.storage.nothing')
-              )
+              setCleaning(true)
+              try {
+                const result = await window.browser.pruneData()
+                await refresh()
+                setNotice(
+                  result.files
+                    ? t('settings.general.storage.freed', { files: result.files, mb: Math.max(1, Math.round(result.bytes / 1024 / 1024)) })
+                    : t('settings.general.storage.nothing')
+                )
+              } finally {
+                setCleaning(false)
+              }
             }}
           >
-            {t('settings.general.storage.clean')}
+            <StatefulLabel
+              active={cleaning ? 'busy' : 'idle'}
+              items={[
+                { key: 'idle', content: t('settings.general.storage.clean') },
+                { key: 'busy', content: t('settings.general.storage.cleaning') }
+              ]}
+            />
           </Button>
         </div>
         <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-5">

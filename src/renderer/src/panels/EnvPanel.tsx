@@ -3,6 +3,7 @@ import { Check, ExternalLink, Plus } from 'lucide-react'
 import type { UiState } from '../../../shared/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { StatefulLabel } from '@/components/ui/stateful-label'
 import { popoverPosition } from './position'
 import { envAccentColor } from '../theme'
 import i18n from '../i18n'
@@ -45,6 +46,7 @@ export function EnvPanel({ x, y, envId, state, close }: { x: number; y: number; 
 
   return (
     <div
+      data-origin={align === 'end' ? 'top-end' : 'top-start'}
       className="bp-popup-shadow bp-pop-in absolute z-20 overflow-hidden rounded-2xl border border-border bg-bp-elevated text-foreground"
       style={{ left, top, width }}
       onMouseDown={(event) => event.stopPropagation()}
@@ -75,7 +77,13 @@ export function EnvPanel({ x, y, envId, state, close }: { x: number; y: number; 
             {i18n.t('shell.common.cancel')}
           </Button>
           <Button type="submit" size="sm" className="h-7 text-xs" disabled={!name.trim() || saving}>
-            {saving ? i18n.t('env.saving') : i18n.t('env.save')}
+            <StatefulLabel
+              active={saving ? 'saving' : 'idle'}
+              items={[
+                { key: 'idle', content: i18n.t('env.save') },
+                { key: 'saving', content: i18n.t('env.saving') }
+              ]}
+            />
           </Button>
         </div>
       </form>
@@ -95,7 +103,7 @@ export function EnvPanel({ x, y, envId, state, close }: { x: number; y: number; 
             {i18n.t('menu.newEnv')}
           </button>
         </div>
-        <div className="grid max-h-36 gap-0.5 overflow-y-auto">
+        <div className="bp-scroll-contain grid max-h-36 gap-0.5 overflow-y-auto">
           <div className="flex items-center gap-2 rounded-lg bg-bp-surface px-2 py-1.5 text-xs font-medium">
             <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: accent }} />
             <span className="min-w-0 flex-1 truncate">{env.name}</span>

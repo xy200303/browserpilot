@@ -114,6 +114,7 @@ export type BrowserApi = {
   pickDownloadDir: () => Promise<{ canceled: boolean; dir?: string }>
   exportWorkflow: (id: string) => Promise<{ canceled: boolean; path?: string; name?: string }>
   importWorkflow: () => Promise<{ canceled: boolean; workflow?: string; name?: string }>
+  importWorkflowBytes: (input: { bytes: Uint8Array; name?: string }) => Promise<{ workflow: string; name: string }>
   deleteWorkflow: (id: string) => Promise<{ id: string; slug?: string; name: string }>
   listRuns: (id?: string) => Promise<RunLog[]>
   openMarket: () => Promise<void>

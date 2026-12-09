@@ -57,6 +57,7 @@
 }
 
 :root {
+  color-scheme: light;
   --radius: 0.625rem;
   --background: #ffffff;
   --foreground: #0f172a;
@@ -109,6 +110,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   --background: #131720;
   --foreground: #e6ecf5;
   --card: #1a1f2b;
@@ -245,6 +247,14 @@ html.page #root {
   box-shadow: var(--bp-elevation-popup);
 }
 
+.bp-scroll-page {
+  scrollbar-gutter: stable;
+}
+
+.bp-scroll-contain {
+  overscroll-behavior: contain;
+}
+
 [data-slot='input'],
 [data-slot='select-trigger'],
 [data-slot='textarea'] {
@@ -311,7 +321,18 @@ html.page #root {
 @keyframes bp-pop-enter {
   0% {
     opacity: 0;
-    transform: translate3d(0, -4px, 0);
+    transform: translate3d(0, -6px, 0) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes bp-dialog-enter {
+  0% {
+    opacity: 0;
+    transform: scale(0.96);
   }
   100% {
     opacity: 1;
@@ -324,12 +345,31 @@ html.page #root {
 }
 
 .bp-pop-in {
-  animation: bp-pop-enter 0.13s cubic-bezier(0.16, 1, 0.3, 1) both;
+  transform-origin: top center;
+  animation: bp-pop-enter 0.18s cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+.bp-pop-in[data-origin='top-end'] {
+  transform-origin: top right;
+}
+
+.bp-pop-in[data-origin='top-start'] {
+  transform-origin: top left;
+}
+
+.bp-pop-in[data-origin='center'] {
+  transform-origin: center;
+  animation-name: bp-dialog-enter;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .bp-pulse,
   .bp-pop-in {
-    animation: none;
+    animation: none !important;
+  }
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
   }
 }

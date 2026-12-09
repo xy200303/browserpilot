@@ -11,7 +11,7 @@ export const zhSettings = {
     },
     general: {
       title: '通用',
-      detail: '这些选项保存在本机，改完即生效。',
+      detail: '配置保存在本机，修改后立即生效',
       language: {
         title: '界面语言',
         detail: '只影响界面。工具描述和报错走模型侧，始终是英文，避免同一份提示词随语言翻倍。',
@@ -19,7 +19,7 @@ export const zhSettings = {
       },
       theme: {
         title: '外观主题',
-        detail: '切换浅色或深色界面，默认跟随系统外观。',
+        detail: '切换浅色、深色或跟随系统外观',
         auto: '跟随系统',
         light: '浅色',
         dark: '深色'
@@ -48,6 +48,7 @@ export const zhSettings = {
         title: '磁盘占用',
         detail: '截图保留最近 120 张且不超过 80MB（14 天），运行记录和媒体的旧文件保留 30 天。清理只动缓存和这些可再生成文件，不碰登录、导出和下载。',
         clean: '清理',
+        cleaning: '清理中…',
         freed: '已删除 {{files}} 个文件，释放约 {{mb}} MB',
         nothing: '没有需要清理的文件',
         screenshots: '截图',
@@ -57,8 +58,9 @@ export const zhSettings = {
         cache: '应用缓存'
       },
       connect: '接入 Agent',
-      connectDetail: '复制一段提示词给 Agent：里面带 MCP 地址和口令、skill 和命令行工具的安装方法。',
+      connectDetail: '复制一段提示词给 Agent：包含 MCP 地址与口令、Skill 与命令行工具安装方式',
       copyPrompt: '复制提示词',
+      copiedPromptShort: '已复制提示词',
       mcp: 'MCP',
       mcpDetail: '只听 127.0.0.1。关掉后再打开会换一次端口上的服务。',
       field: {
@@ -93,7 +95,7 @@ export const zhSettings = {
       save: '保存',
       delete: '删除',
       websites: '网站',
-      noSitesDetail: '还没有打开过的网站。',
+      noSitesDetail: '还没有打开过的网站',
       cookieOn: 'Cookie 还在',
       cookieOff: '没有 Cookie',
       deleteTitle: '删除环境',
@@ -113,7 +115,7 @@ export const zhSettings = {
     },
     privacy: {
       title: '隐私与数据',
-      scope: '只影响当前环境「{{env}}」。',
+      scope: '仅作用于当前环境「{{env}}」',
       clearTitle: '清除浏览数据',
       history: '浏览历史',
       cookies: 'Cookie 与站点数据',
@@ -121,11 +123,11 @@ export const zhSettings = {
       clearSelected: '清除所选数据',
       clearing: '正在清除…',
       confirmClear: '确认清除',
-      cleared: '已清除所选数据。',
-      clearHint: '清除 Cookie 会让这个环境里的网站退出登录；缓存清了以后页面需要重新加载。',
+      cleared: '已清除所选数据',
+      clearHint: '清除 Cookie 会让当前环境里的网站退出登录；清除缓存后页面将重新加载',
       permissions: '站点权限',
       clearAll: '清除全部',
-      none: '还没有记住的站点权限。',
+      none: '暂无已保存的站点权限',
       allow: '允许',
       deny: '拒绝',
       revoke: '撤销',

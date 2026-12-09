@@ -13,7 +13,7 @@ export const enSettings: MessageShape<typeof zhSettings> = {
     },
     general: {
       title: 'General',
-      detail: 'Stored on this machine. Changes apply immediately.',
+      detail: 'Stored locally and applied immediately',
       language: {
         title: 'Language',
         detail: 'Interface only. Tool descriptions and errors stay in English so the same prompt is not doubled per language.',
@@ -21,7 +21,7 @@ export const enSettings: MessageShape<typeof zhSettings> = {
       },
       theme: {
         title: 'Appearance',
-        detail: 'Choose light or dark chrome, or follow your system appearance.',
+        detail: 'Switch between light, dark, or system appearance',
         auto: 'System',
         light: 'Light',
         dark: 'Dark'
@@ -50,6 +50,7 @@ export const enSettings: MessageShape<typeof zhSettings> = {
         title: 'Disk usage',
         detail: 'Screenshots keep the newest 120 and at most 80MB for 14 days; old runs and media keep 30 days. Cleanup only touches caches and regenerable files, never logins, exports or downloads.',
         clean: 'Clean up',
+        cleaning: 'Cleaning…',
         freed: 'Deleted {{files}} files, about {{mb}} MB freed',
         nothing: 'Nothing to clean',
         screenshots: 'Screenshots',
@@ -59,8 +60,9 @@ export const enSettings: MessageShape<typeof zhSettings> = {
         cache: 'App cache'
       },
       connect: 'Connect an agent',
-      connectDetail: 'Copy a prompt for another agent: MCP address and token, skill and CLI installation.',
+      connectDetail: 'Copy a prompt for an agent with MCP endpoint, token, skill, and CLI setup',
       copyPrompt: 'Copy prompt',
+      copiedPromptShort: 'Prompt copied',
       mcp: 'MCP',
       mcpDetail: 'Listens on 127.0.0.1 only. Turning it off and on again restarts the service on the port.',
       field: {
@@ -95,7 +97,7 @@ export const enSettings: MessageShape<typeof zhSettings> = {
       save: 'Save',
       delete: 'Delete',
       websites: 'Sites',
-      noSitesDetail: 'No sites opened yet.',
+      noSitesDetail: 'No sites opened yet',
       cookieOn: 'Cookies kept',
       cookieOff: 'No cookies',
       deleteTitle: 'Delete environment',
@@ -115,7 +117,7 @@ export const enSettings: MessageShape<typeof zhSettings> = {
     },
     privacy: {
       title: 'Privacy and data',
-      scope: 'Applies to environment "{{env}}" only.',
+      scope: 'Applies only to environment "{{env}}"',
       clearTitle: 'Clear browsing data',
       history: 'Browsing history',
       cookies: 'Cookies and site data',
@@ -123,11 +125,11 @@ export const enSettings: MessageShape<typeof zhSettings> = {
       clearSelected: 'Clear selected data',
       clearing: 'Clearing…',
       confirmClear: 'Confirm clear',
-      cleared: 'Selected data cleared.',
-      clearHint: 'Clearing cookies signs sites out of this environment; clearing cache makes pages reload.',
+      cleared: 'Selected data cleared',
+      clearHint: 'Clearing cookies signs sites out of this environment; clearing cache reloads open pages',
       permissions: 'Site permissions',
       clearAll: 'Clear all',
-      none: 'No site permissions remembered.',
+      none: 'No saved site permissions',
       allow: 'Allow',
       deny: 'Deny',
       revoke: 'Revoke',

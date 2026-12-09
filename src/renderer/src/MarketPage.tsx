@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, Briefcase, ChartColumn, Download, Globe, Play, Plus, Search, Trash2, Type, Upload, Workflow, X } from 'lucide-react'
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { ArrowLeft, Briefcase, ChartColumn, Download, FileArchive, Globe, Play, Plus, Search, Trash2, Type, Upload, Workflow, X } from 'lucide-react'
 import { Dialog } from 'radix-ui'
 import type { UiState } from '../../shared/types'
 import { formatMatchSummary } from '../../shared/workflow-match'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { SegmentedControl } from '@/components/ui/segmented-control'
+import { StatefulLabel } from '@/components/ui/stateful-label'
 import { WorkflowUse } from './Market'
 import { WorkflowMark } from './WorkflowMark'
 import i18n from './i18n'
@@ -162,6 +164,30 @@ export function MarketPage({ state: external }: { state?: UiState }) {
       .finally(() => setBusy(''))
   }
 
+  const bringInFile = (file: File): void => {
+    if (busy) return
+    if (!/\.zip$/i.test(file.name)) {
+      setImportError(i18n.t('marketPage.onlyZipError'))
+      return
+    }
+    setBusy('local')
+    setImportError('')
+    setNotice('')
+    void file
+      .arrayBuffer()
+      .then((buf) => window.browser.importWorkflowBytes({ bytes: new Uint8Array(buf), name: file.name }))
+      .then((result) => {
+        setNotice(i18n.t('marketPage.importedNotice', { name: result.name }))
+        setImportOpen(false)
+        setInstalledOnly(true)
+        setQuery('')
+      })
+      .catch((reason: unknown) => {
+        setImportError(explain(reason, i18n.t('marketPage.importFailed')))
+      })
+      .finally(() => setBusy(''))
+  }
+
   if (savedItem) {
     return (
       <SavedDetail
@@ -203,33 +229,27 @@ export function MarketPage({ state: external }: { state?: UiState }) {
     <div ref={pageRef} className="relative flex h-full flex-col bg-bp-canvas text-foreground">
       <div className="border-b border-border/80 bg-bp-surface/70 px-6 py-4">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-3">
-          <div className="inline-flex rounded-xl border border-border/80 bg-bp-canvas p-1">
-            <button
-              type="button"
-              onClick={() => {
-                tabChosenRef.current = true
-                setInstalledOnly(false)
-              }}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                !installedOnly ? 'bg-bp-surface text-foreground' : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {i18n.t('marketPage.catalog')}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                tabChosenRef.current = true
-                setInstalledOnly(true)
-              }}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                installedOnly ? 'bg-bp-surface text-foreground' : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <span>{i18n.t('marketPage.installedOnly')}</span>
-              <span className="rounded-full bg-bp-agent/15 px-1.5 py-0 font-mono text-[10px] text-bp-agent">{saved.length}</span>
-            </button>
-          </div>
+          <SegmentedControl
+            value={installedOnly ? 'installed' : 'catalog'}
+            onValueChange={(next) => {
+              tabChosenRef.current = true
+              setInstalledOnly(next === 'installed')
+            }}
+            options={[
+              { value: 'catalog', label: i18n.t('marketPage.catalog') },
+              {
+                value: 'installed',
+                label: (
+                  <>
+                    <span>{i18n.t('marketPage.installedOnly')}</span>
+                    <span className="rounded-full bg-bp-agent/15 px-1.5 py-0 font-mono text-[10px] tabular-nums text-bp-agent">
+                      {saved.length}
+                    </span>
+                  </>
+                )
+              }
+            ]}
+          />
 
           <div className="relative min-w-52 flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -256,7 +276,7 @@ export function MarketPage({ state: external }: { state?: UiState }) {
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+      <div className="bp-scroll-page min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <div className="mx-auto max-w-5xl">
           <div className="flex flex-wrap items-center gap-1.5 pb-4">
             {categories.map((name) => {
@@ -371,11 +391,13 @@ export function MarketPage({ state: external }: { state?: UiState }) {
         <ImportDialog
           container={pageRef.current}
           open={importOpen}
-          busy={busy === 'url'}
+          busyUrl={busy === 'url'}
+          busyLocal={busy === 'local'}
           error={importError}
           onOpenChange={setImportOpen}
           onUrl={(url) => install({ url }, 'url')}
           onLocal={bringIn}
+          onDropFile={bringInFile}
         />
       )}
       {pageRef.current && (
@@ -451,9 +473,14 @@ function FlowCard({
 }) {
   const host = hostText(site)
   return (
-    <article className="group flex flex-col justify-between rounded-2xl border border-border bg-bp-surface p-4 transition-colors hover:border-bp-agent/45">
+    <article className="group flex flex-col justify-between rounded-2xl border border-border bg-bp-surface p-4">
       <div className="flex items-start gap-3">
-        <button type="button" className="border-0 bg-transparent p-0" onClick={onOpen} aria-label={name}>
+        <button
+          type="button"
+          className="rounded-xl border-0 bg-transparent p-0 outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+          onClick={onOpen}
+          aria-label={name}
+        >
           <WorkflowMark icon={icon} site={site}>
             {mark}
           </WorkflowMark>
@@ -462,13 +489,13 @@ function FlowCard({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              className="min-w-0 flex-1 truncate border-0 bg-transparent p-0 text-left text-sm font-semibold text-foreground group-hover:text-bp-agent"
+              className="min-w-0 flex-1 truncate rounded-sm border-0 bg-transparent p-0 text-left text-sm font-semibold text-foreground transition-colors outline-none hover:text-bp-agent focus-visible:text-bp-agent focus-visible:ring-2 focus-visible:ring-ring/50"
               onClick={onOpen}
             >
               {name}
             </button>
             {badge && (
-              <span className="shrink-0 rounded-md bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+              <span className="shrink-0 rounded-md bg-secondary px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">
                 {badge}
               </span>
             )}
@@ -476,7 +503,7 @@ function FlowCard({
           {host && <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">{host}</div>}
           <button
             type="button"
-            className="mt-1.5 line-clamp-2 w-full border-0 bg-transparent p-0 text-left text-xs leading-relaxed text-muted-foreground"
+            className="mt-1.5 line-clamp-2 w-full rounded-sm border-0 bg-transparent p-0 text-left text-xs leading-relaxed text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
             onClick={onOpen}
           >
             {description || i18n.t('marketPage.noDescription')}
@@ -484,31 +511,49 @@ function FlowCard({
         </div>
       </div>
 
-      <div className="mt-3.5 flex items-center justify-end gap-1.5 border-t border-border/60 pt-2.5">
-        {onInstall && (
-          <Button type="button" variant="secondary" size="xs" className="gap-1" disabled={busy} onClick={onInstall}>
-            <Plus className="size-3" />
-            {busy ? i18n.t('marketPage.installing') : i18n.t('marketPage.install')}
-          </Button>
-        )}
-        {installed && (
-          <Button type="button" variant="secondary" size="xs" className="gap-1" onClick={onOpen}>
-            <Play className="size-3 fill-current" />
-            {i18n.t('market.run')}
-          </Button>
-        )}
-        {onRemove && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            className="ml-auto text-muted-foreground hover:text-destructive"
-            title={i18n.t('marketPage.delete')}
-            onClick={onRemove}
-          >
-            <Trash2 className="size-3.5" />
-          </Button>
-        )}
+      <div className="mt-4 flex items-center justify-between gap-2">
+        <div>
+          {onRemove && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              className="text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:text-destructive focus-visible:opacity-100"
+              title={i18n.t('marketPage.delete')}
+              aria-label={i18n.t('marketPage.delete')}
+              onClick={onRemove}
+            >
+              <Trash2 className="size-3.5" />
+            </Button>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5">
+          {onInstall && (
+            <Button type="button" variant="secondary" size="xs" className="gap-1" disabled={busy} onClick={onInstall}>
+              <StatefulLabel
+                active={busy ? 'busy' : 'idle'}
+                items={[
+                  {
+                    key: 'idle',
+                    content: (
+                      <>
+                        <Plus className="size-3" />
+                        {i18n.t('marketPage.install')}
+                      </>
+                    )
+                  },
+                  { key: 'busy', content: i18n.t('marketPage.installing') }
+                ]}
+              />
+            </Button>
+          )}
+          {installed && (
+            <Button type="button" variant="secondary" size="xs" className="gap-1" onClick={onOpen}>
+              <Play className="size-3 fill-current" />
+              {i18n.t('market.run')}
+            </Button>
+          )}
+        </div>
       </div>
     </article>
   )
@@ -535,7 +580,10 @@ function DeleteDialog({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal container={container}>
         <Dialog.Overlay className="absolute inset-0 z-20 bg-black/35 dark:bg-black/55" />
-        <Dialog.Content className="bp-popup-shadow absolute top-1/2 left-1/2 z-20 w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-bp-elevated p-5 text-foreground">
+        <Dialog.Content
+          data-origin="center"
+          className="bp-popup-shadow bp-pop-in absolute top-1/2 left-1/2 z-20 w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-bp-elevated p-5 text-foreground"
+        >
           <Dialog.Title className="text-base font-semibold">{i18n.t('marketPage.deleteTitle')}</Dialog.Title>
           <Dialog.Description className="mt-2 text-xs leading-relaxed text-muted-foreground">
             {i18n.t('marketPage.deleteDetail', { name })}
@@ -546,7 +594,13 @@ function DeleteDialog({
               {i18n.t('shell.common.cancel')}
             </Button>
             <Button type="button" variant="destructive" size="sm" disabled={busy} onClick={onConfirm}>
-              {busy ? i18n.t('marketPage.deleting') : i18n.t('marketPage.delete')}
+              <StatefulLabel
+                active={busy ? 'busy' : 'idle'}
+                items={[
+                  { key: 'idle', content: i18n.t('marketPage.delete') },
+                  { key: 'busy', content: i18n.t('marketPage.deleting') }
+                ]}
+              />
             </Button>
           </div>
         </Dialog.Content>
@@ -558,41 +612,132 @@ function DeleteDialog({
 function ImportDialog({
   container,
   open,
-  busy,
+  busyUrl,
+  busyLocal,
   error,
   onOpenChange,
   onUrl,
-  onLocal
+  onLocal,
+  onDropFile
 }: {
   container: HTMLElement
   open: boolean
-  busy: boolean
+  busyUrl: boolean
+  busyLocal: boolean
   error: string
   onOpenChange: (open: boolean) => void
   onUrl: (url: string) => void
   onLocal: () => void
+  onDropFile: (file: File) => void
 }) {
   const [url, setUrl] = useState('')
+  const [dragActive, setDragActive] = useState(false)
+  const dragDepthRef = useRef(0)
+
+  useEffect(() => {
+    if (!open) {
+      dragDepthRef.current = 0
+      setDragActive(false)
+    }
+  }, [open])
+
+  const onDragEnter = (event: DragEvent<HTMLDivElement>): void => {
+    event.preventDefault()
+    event.stopPropagation()
+    dragDepthRef.current += 1
+    if (dragDepthRef.current === 1) setDragActive(true)
+  }
+
+  const onDragOver = (event: DragEvent<HTMLDivElement>): void => {
+    event.preventDefault()
+    event.stopPropagation()
+    event.dataTransfer.dropEffect = 'copy'
+  }
+
+  const onDragLeave = (event: DragEvent<HTMLDivElement>): void => {
+    event.preventDefault()
+    event.stopPropagation()
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+    if (dragDepthRef.current === 0) setDragActive(false)
+  }
+
+  const onDrop = (event: DragEvent<HTMLDivElement>): void => {
+    event.preventDefault()
+    event.stopPropagation()
+    dragDepthRef.current = 0
+    setDragActive(false)
+    const file = event.dataTransfer.files?.[0]
+    if (file) onDropFile(file)
+  }
+
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal container={container}>
         <Dialog.Overlay className="absolute inset-0 z-20 bg-black/35 dark:bg-black/55" />
-        <Dialog.Content className="bp-popup-shadow absolute top-1/2 left-1/2 z-20 w-[min(28rem,calc(100%-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-bp-elevated p-5 text-foreground">
+        <Dialog.Content
+          data-origin="center"
+          className="bp-popup-shadow bp-pop-in absolute top-1/2 left-1/2 z-20 w-[min(28rem,calc(100%-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-bp-elevated p-5 text-foreground"
+        >
           <div className="flex items-center justify-between gap-3">
-            <Dialog.Title className="text-base font-semibold">{i18n.t('marketPage.import')}</Dialog.Title>
+            <Dialog.Title className="text-base font-semibold">{i18n.t('marketPage.importTitle')}</Dialog.Title>
             <Dialog.Close
-              className="grid size-7 place-items-center rounded-lg text-muted-foreground hover:bg-bp-surface-hover hover:text-foreground"
+              className="grid size-7 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-bp-surface-hover hover:text-foreground"
               aria-label={i18n.t('shell.common.close')}
             >
               <X className="size-4" />
             </Dialog.Close>
           </div>
           <Dialog.Description className="mt-1 text-xs text-muted-foreground">{i18n.t('marketPage.importDetail')}</Dialog.Description>
+
+          <div className="mt-4 grid gap-1.5">
+            <Label className="text-xs text-muted-foreground">{i18n.t('marketPage.importLocal')}</Label>
+            <div
+              role="button"
+              tabIndex={busyLocal ? -1 : 0}
+              aria-disabled={busyLocal}
+              onClick={() => {
+                if (!busyLocal) onLocal()
+              }}
+              onKeyDown={(event) => {
+                if (busyLocal) return
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault()
+                  onLocal()
+                }
+              }}
+              onDragEnter={onDragEnter}
+              onDragOver={onDragOver}
+              onDragLeave={onDragLeave}
+              onDrop={onDrop}
+              className={`grid cursor-pointer place-items-center gap-1.5 rounded-xl border-[1.5px] border-dashed px-4 py-6 text-center transition-colors outline-none select-none focus-visible:border-bp-agent focus-visible:ring-3 focus-visible:ring-bp-agent/15 ${
+                dragActive
+                  ? 'border-bp-agent bg-bp-agent/10 text-bp-agent'
+                  : 'border-border bg-bp-canvas/70 hover:border-bp-agent/60 hover:bg-bp-surface-hover/70'
+              } ${busyLocal ? 'pointer-events-none opacity-60' : ''}`}
+            >
+              <span
+                className={`grid size-9 place-items-center rounded-xl transition-colors ${
+                  dragActive ? 'bg-bp-agent/18 text-bp-agent' : 'bg-bp-surface text-bp-agent shadow-2xs'
+                }`}
+              >
+                <FileArchive className="size-4" />
+              </span>
+              <span className="text-xs font-medium text-foreground">
+                {busyLocal
+                  ? i18n.t('marketPage.importing')
+                  : dragActive
+                    ? i18n.t('marketPage.dropActive')
+                    : i18n.t('marketPage.dropIdle')}
+              </span>
+              <span className="font-mono text-[11px] text-muted-foreground">{i18n.t('marketPage.dropFormat')}</span>
+            </div>
+          </div>
+
           <form
-            className="mt-4 grid gap-2"
+            className="mt-4 grid gap-1.5"
             onSubmit={(event) => {
               event.preventDefault()
-              if (!url.trim()) return
+              if (!url.trim() || busyUrl) return
               onUrl(url.trim())
             }}
           >
@@ -601,20 +746,26 @@ function ImportDialog({
               <Input
                 value={url}
                 onChange={(event) => setUrl(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing && event.key === 'Enter') {
+                    event.preventDefault()
+                  }
+                }}
                 placeholder={i18n.t('marketPage.importUrlPlaceholder')}
                 className="search-field min-w-0 flex-1"
               />
-              <Button type="submit" size="sm" disabled={busy}>
-                {busy ? i18n.t('marketPage.importing') : i18n.t('marketPage.import')}
+              <Button type="submit" variant="secondary" size="sm" disabled={busyUrl || !url.trim()}>
+                <StatefulLabel
+                  active={busyUrl ? 'busy' : 'idle'}
+                  items={[
+                    { key: 'idle', content: i18n.t('marketPage.install') },
+                    { key: 'busy', content: i18n.t('marketPage.installing') }
+                  ]}
+                />
               </Button>
             </div>
           </form>
-          <div className="mt-4 grid gap-2">
-            <Label className="text-xs text-muted-foreground">{i18n.t('marketPage.importLocal')}</Label>
-            <Button type="button" variant="outline" size="sm" onClick={onLocal}>
-              {i18n.t('marketPage.pickJson')}
-            </Button>
-          </div>
+
           {error && <p className="mt-3 text-xs text-destructive">{error}</p>}
         </Dialog.Content>
       </Dialog.Portal>
@@ -643,7 +794,7 @@ function MarketDetail({
 }) {
   const source = markSource(item, installed)
   return (
-    <div className="h-full overflow-y-auto bg-bp-canvas text-foreground">
+    <div className="bp-scroll-page h-full overflow-y-auto bg-bp-canvas text-foreground">
       <div className="border-b border-border/80 bg-bp-surface/70 px-6 py-3">
         <div className="mx-auto max-w-3xl">
           <Button type="button" variant="ghost" size="sm" className="gap-1.5" onClick={onBack}>
@@ -669,7 +820,13 @@ function MarketDetail({
             {!installed && (
               <div className="mt-4">
                 <Button type="button" size="sm" disabled={busy} onClick={onInstall}>
-                  {busy ? i18n.t('marketPage.installing') : i18n.t('marketPage.install')}
+                  <StatefulLabel
+                    active={busy ? 'busy' : 'idle'}
+                    items={[
+                      { key: 'idle', content: i18n.t('marketPage.install') },
+                      { key: 'busy', content: i18n.t('marketPage.installing') }
+                    ]}
+                  />
                 </Button>
               </div>
             )}
@@ -706,7 +863,7 @@ function SavedDetail({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   return (
-    <div ref={rootRef} className="relative h-full overflow-y-auto bg-bp-canvas text-foreground">
+    <div ref={rootRef} className="bp-scroll-page relative h-full overflow-y-auto bg-bp-canvas text-foreground">
       <div className="border-b border-border/80 bg-bp-surface/70 px-6 py-3">
         <div className="mx-auto max-w-3xl">
           <Button type="button" variant="ghost" size="sm" className="gap-1.5" onClick={onBack}>

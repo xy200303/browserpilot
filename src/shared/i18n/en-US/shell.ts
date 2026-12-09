@@ -57,17 +57,17 @@ export const enShell: MessageShape<typeof zhShell> = {
       retry: 'Retry',
       back: 'Go back',
       hint: {
-        offline: 'Check the cable, Wi-Fi or proxy settings, then retry.',
-        notFound: 'Check the address, or whether the domain still exists.',
-        refused: 'The server refused the connection. The service may be down or on another port.',
-        timeout: 'The server did not answer in time. Try again later.',
-        cert: 'The certificate could not be verified. Do not enter passwords or payment details here.',
-        changed: 'The network changed. Retrying usually helps.',
-        fallback: 'The page failed to load. Retry or go back.'
+        offline: 'Check your network connection or proxy settings and try again',
+        notFound: 'Check the URL spelling or confirm the domain still exists',
+        refused: 'The target server refused the connection — check whether the service is running',
+        timeout: 'The server took too long to respond — try again shortly',
+        cert: 'The site certificate could not be verified. Do not enter passwords or payment details here.',
+        changed: 'Your network connection changed — retrying usually resolves it',
+        fallback: 'The page failed to load — try again or go back'
       }
     },
     workflow: {
-      missing: 'No such plugin.'
+      missing: 'Plugin not found'
     },
     common: {
       close: 'Close',

@@ -28,27 +28,27 @@ export const zhPages = {
     deleteOne: '删除这条记录',
     refresh: '刷新',
     clear: '清空历史',
-    confirmClear: '确认清空这个环境',
+    confirmClear: '再次点击清空',
     placeholder: '搜索标题或网址',
     empty: '还没有历史记录',
     noMatch: '没有匹配的记录',
-    emptyHint: '打开网页后，记录会出现在这里。',
-    footer: '历史记录只保存在本机，按环境隔离；最多保留 3000 条。'
+    emptyHint: '浏览过的网页会显示在这里',
+    footer: '历史记录仅保存在本机，按环境隔离，最多保留 3000 条'
   },
   bookmarks: {
     title: '书签',
     count: '{{count}} 条',
     clear: '清空书签',
-    confirmClear: '确认清空这个环境',
+    confirmClear: '再次点击清空',
     placeholder: '搜索书签',
     empty: '还没有书签',
-    emptyHint: '在网页上按 Ctrl+D，或点地址栏右侧的星标。',
+    emptyHint: '按 Ctrl+D 或点击地址栏右侧星标即可收藏网页',
     noMatch: '没有匹配的书签',
     delete: '删除书签',
-    footer: '书签只保存在本机，按环境隔离。'
+    footer: '书签仅保存在本机，按环境隔离'
   },
   env: {
-    missing: '找不到这套环境。',
+    missing: '未找到该环境',
     edit: '编辑环境',
     name: '名称',
     remark: '备注',
