@@ -9,8 +9,19 @@
 export { launch, connect, findInstalled, BrowserPilot, Environment, DEFAULT_ENV } from './client.js'
 
 // 按用途分组的工具入口（沿一层薄封装，底层还是 bp.call）
-export { Bookmarks, Downloads, Environments, Groups, History, Net, Network, Sessions, Settings, Tabs, Workflows } from './api.js'
+export { Bookmarks, Downloads, Environments, Groups, History, Net, Network, Plugins, Sessions, Settings, Tabs } from './api.js'
 export type { LaunchOptions, ConnectOptions } from './client.js'
+export type {
+  PluginParamType,
+  PluginParam,
+  PluginTargetMode,
+  PluginManifest,
+  PluginPage,
+  PluginExecOptions,
+  PluginBpApi,
+  PluginOutputApi,
+  PluginContext
+} from './plugin.js'
 
 export { Page } from './page.js'
 export type {

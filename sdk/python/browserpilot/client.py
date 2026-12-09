@@ -16,7 +16,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional
 
 from .errors import BrowserPilotError, InstallError, NotFoundError, TransportError
 from . import cookies as cookie_ops
-from .api import Bookmarks, Downloads, Environments, Groups, History, Net, Network, Sessions, Settings, Tabs, Workflows
+from .api import Bookmarks, Downloads, Environments, Groups, History, Net, Network, Plugins, Sessions, Settings, Tabs
 from .install import APP_VERSION, SDK_VERSION, AppLocation, ensure_app, locate_app
 from .locator import Locator
 from .page import Page
@@ -105,7 +105,7 @@ class BrowserPilot:
         self.tabs = Tabs(self)
         self.groups = Groups(self)
         self.settings = Settings(self)
-        self.workflow = Workflows(self)
+        self.plugin = Plugins(self)
         self.net = Net(self)
         self.history = History(self)
         self.bookmarks = Bookmarks(self)

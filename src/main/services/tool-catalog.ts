@@ -5,14 +5,14 @@ import { envDataDir, isSafeEnvId, profileRoot, sessionForEnv } from './env-path'
 import { existsSync, mkdirSync } from 'fs'
 import { rm } from 'fs/promises'
 import { isAbsolute, join } from 'path'
-import { DEFAULT_ENV, type ActVia, type Control, type Locator, type ToolSchemaMeta, type WorkflowApp, type WorkflowTargetMode } from '@shared/types'
-import { formatMatchSummary, inferScriptWorkflowSpec, isHttpWebUrl, urlMatchesAny } from '@shared/workflow-match'
+import { DEFAULT_ENV, type ActVia, type Control, type Locator } from '@shared/types'
+import { formatMatchSummary, inferPluginSpec, isHttpWebUrl, urlMatchesAny } from '@shared/workflow-match'
 import { searchEngines } from '@shared/types'
 import { createId } from '../ids'
 import { applyMainLanguage } from '../i18n'
 import { bridge, publicControl, windows, type TabRuntime } from '../runtime'
 import { storage } from './store'
-import { listWorkflows } from './workflow-store'
+import { listPlugins } from './plugin-store'
 import { latestSeq, waitEvents } from './events'
 import { closeHistory, queryHistory } from './history-store'
 import { rememberOrphan } from './env-path'
@@ -129,20 +129,18 @@ import {
   waitForLocator,
   waitForStable
 } from '../page'
-import { captchaPanelShot, captchaRead, detectCaptcha, solveCaptcha } from '../captcha'
 import {
-  cancelWorkflowRun,
-  deleteWorkflow,
-  exportWorkflow,
-  findWorkflow,
-  importWorkflow,
-  listActiveWorkflowRuns,
-  runWorkflow,
-  workflowParams,
-  workflowUpdate,
-  workflowWrite
+  cancelPluginRun,
+  deletePlugin,
+  exportPlugin,
+  findPlugin,
+  installPluginFile,
+  listActivePluginRuns,
+  runPlugin,
+  workflowParams
 } from './RecordService'
-import { recordedCallsToWorkflowJs, toolCallToJsStep } from './workflow-codegen'
+import { installMarketUrl } from './MarketService'
+import { recordedCallsToPluginProject, writePluginScaffoldDir } from './workflow-codegen'
 import { netExport, netGet, netList, netLog, netMock, netMockOff, netStart, netStop } from './NetService'
 import { pageFetch, type MultipartFileInput } from './PageFetchService'
 import { extractPageDoc } from './DocExtractService'
@@ -222,7 +220,6 @@ const RECORDABLE = new Set([
   'page_fetch',
   'page_extract_doc',
   'page_save_media',
-  'captcha_solve',
   'page_handoff'
 ])
 
@@ -337,10 +334,9 @@ const TOOL_GROUPS: Array<[string, string]> = [
   ['page_', 'Page'],
   ['screen', 'Recording'],
   ['screen_', 'Recording'],
-  ['workflow_', 'Workflows'],
+  ['plugin_', 'Plugins'],
   ['net_', 'Network'],
   ['events_', 'Events'],
-  ['captcha_', 'Captcha'],
   ['bookmark_', 'Bookmarks'],
   ['history_', 'History'],
   ['session_', 'Sessions'],
@@ -398,7 +394,7 @@ const TOOL_KEYWORDS: Record<string, string> = {
   page_key: 'hotkey shortcut keyboard enter escape',
   page_scroll: 'wheel down up scroll page',
   page_swipe: 'swipe slider pan touch',
-  page_drag: 'drag drop move slider captcha',
+  page_drag: 'drag drop move slider handle offset',
   page_inspect: 'element info identify node',
   page_save_media: 'grab extract',
   download: 'downloads files folder destination resume cancel retry captureNext checksum',
@@ -422,21 +418,14 @@ const TOOL_KEYWORDS: Record<string, string> = {
   page_source: 'markup view-source',
   page_script: 'javascript eval execute js',
   page_cdp_batch: 'devtools protocol raw commands',
-  captcha_panel: 'captcha image crop coordinates',
-  captcha_detect: 'measure offset',
-  captcha_read: 'ocr characters text',
-  captcha_solve: 'slider captcha drag bypass auto',
-  workflow_record: 'record macro capture steps codegen',
-  workflow_write: 'author workflow userscript js macro',
-  workflow_update: 'edit patch workflow script',
-  workflow_get: 'inspect view userscript definition',
-  workflow_list: 'catalog macros',
-  workflow_run: 'play execute macro',
-  workflow_cancel: 'abort kill halt',
-  workflow_batch: 'bulk rows csv batch',
-  workflow_export: 'share backup',
-  workflow_delete: 'remove workflow',
-  workflow_import: 'load restore',
+  plugin_record: 'capture macro codegen scaffold',
+  plugin_install: 'import load deploy bundle',
+  plugin_list: 'catalog workflow macros packages',
+  plugin_run: 'play invoke workflow macro',
+  plugin_cancel: 'abort kill halt terminate',
+  plugin_batch: 'bulk csv parallel queue',
+  plugin_export: 'share backup pack archive',
+  plugin_delete: 'remove drop purge',
   net_start: 'network capture http requests har',
   events_wait: 'block wait subscribe notify stream change after action',
   network_get: 'proxy ip socks http network config exit',
@@ -1279,7 +1268,7 @@ tool('page_swipe', 'Press, drag and release: sliders or horizontal panning. Use 
   return { tabId: tabRef.id }
 })
 
-tool('page_drag', 'Drag from a point or element by dx and dy with a human-like track (acceleration, jitter, slight overshoot). Use it for slider captchas and precise distances instead of page_swipe. Start from x and y (viewport CSS pixels, or image pixels with shotWidth, shotHeight and shotId) or from xpath or selector. toSelector or toText drags onto another element. via defaults to cdp.', z.object({
+tool('page_drag', 'Drag from a point or element by dx and dy with a human-like track (acceleration, jitter, slight overshoot). Use it for sliders, canvas handles and precise distances instead of page_swipe. Start from x and y (viewport CSS pixels, or image pixels with shotWidth, shotHeight and shotId) or from xpath or selector. toSelector or toText drags onto another element. via defaults to cdp.', z.object({
   ...pageArgs,
   ...locateFields,
   x: z.union([z.number(), z.string()]).optional(),
@@ -2078,48 +2067,14 @@ tool('page_cdp_batch', 'Run CDP commands in order on one debugger session withou
   return { tabId: tabRef.id, results }
 })
 
-tool('captcha_panel', 'Screenshot just the captcha area and return path, pixel size, viewport CSS rect and scale. The agent reads the image, works out click points or drag distance, converts through mapping and acts with page_click or page_drag. Works for any captcha type and is the fallback when captcha_solve cannot recognise it.', z.object(pageArgs), async (args) => {
-  const tabRef = await pageTab(args)
-  const panel = await captchaPanelShot(tabRef)
-  return { tabId: tabRef.id, ...panel }
-})
-
-tool('captcha_detect', 'Detect the captcha target. Currently geetest-slide (Geetest v4 slider); type auto detects it. Returns distance (drag distance in viewport CSS pixels), knob center, engine and confidence. mark true saves the gap drawn on the background image. engine picks cv (built-in, no dependencies, best on Geetest), ddddocr (local Python), onnx (models/geetest-slide.onnx) or auto.', z.object({
-  ...pageArgs,
-  type: z.string().default('auto'),
-  engine: z.enum(['auto', 'ddddocr', 'onnx', 'cv']).default('auto'),
-  mark: z.boolean().optional()
-}), async (args) => {
-  const tabRef = await pageTab(args)
-  const target = await detectCaptcha(tabRef, String(args.type || 'auto'), Boolean(args.mark), args.engine as 'auto' | 'ddddocr' | 'onnx' | 'cv')
-  return { tabId: tabRef.id, ...target }
-})
-
-tool('captcha_read', 'OCR a captcha area with ddddocr and return text plus the image path. Works for alphanumeric captchas. Requires local Python with ddddocr installed.', z.object(pageArgs), async (args) => {
-  const tabRef = await pageTab(args)
-  const result = await captchaRead(tabRef)
-  return { tabId: tabRef.id, ...result }
-})
-
-tool('captcha_solve', 'Recognise and drag a slider captcha in one call: detect, human-like drag, verify. retries (default 2) re-detects after the captcha refreshes. engine is cv, ddddocr, onnx or auto. Returns solved, attempts and the distance of each try.', z.object({
-  ...pageArgs,
-  type: z.string().default('auto'),
-  engine: z.enum(['auto', 'ddddocr', 'onnx', 'cv']).default('auto'),
-  retries: z.number().optional(),
-  via: z.enum(['cdp', 'native', 'pointer']).optional()
-}), async (args) => {
-  const tabRef = await pageTab(args)
-  const result = await solveCaptcha(tabRef, String(args.type || 'auto'), gestureVia(args.via), Math.max(0, Math.min(5, Number(args.retries ?? 2))), args.engine as 'auto' | 'ddddocr' | 'onnx' | 'cv')
-  return { tabId: tabRef.id, ...result }
-})
-
 const recordingCall = z.object({
   action: z.enum(['start', 'stop']),
   name: z.string().optional(),
-  description: z.string().optional()
+  description: z.string().optional(),
+  outDir: z.string().optional()
 })
 
-tool('workflow_record', 'Record the next tool calls directly into a Workflow 2.0 JavaScript module (Playwright-style page.* codegen). action start begins, action stop ends; with name it saves the .js workflow, otherwise returns the generated code.', recordingCall, async (args) => {
+tool('plugin_record', 'Record atomic tool calls and emit a standard TypeScript plugin project (manifest.json + src/index.ts). action start begins, action stop ends; optional outDir scaffolds a full buildable TS project.', recordingCall, async (args) => {
   if (String(args.action) === 'start') {
     recording = { startedAt: Date.now(), calls: [] }
     return { recording: true, startedAt: recording.startedAt }
@@ -2127,222 +2082,104 @@ tool('workflow_record', 'Record the next tool calls directly into a Workflow 2.0
   if (!recording) throw new Error(mt('main.tc.notRecording'))
   const calls = recording.calls
   recording = null
-  const name = typeof args.name === 'string' && args.name.trim() ? args.name.trim() : 'Recorded Workflow'
-  const generated = recordedCallsToWorkflowJs({
+  const name = typeof args.name === 'string' && args.name.trim() ? args.name.trim() : 'Recorded Plugin'
+  const generated = recordedCallsToPluginProject({
     name,
     description: args.description ? String(args.description) : mt('main.tc.recordDesc', { count: calls.length }),
     calls
   })
-  if (typeof args.name === 'string' && args.name.trim()) {
-    const saved = workflowWrite({ code: generated.code })
-    bridge.broadcast()
-    return {
-      calls: calls.length,
-      steps: generated.steps,
-      skipped: generated.skipped,
-      workflow: saved.id,
-      slug: saved.slug,
-      name: saved.meta.name,
-      code: saved.code
-    }
-  }
+  const outDir = typeof args.outDir === 'string' && args.outDir.trim()
+    ? writePluginScaffoldDir(args.outDir.trim(), generated.manifest, generated.sourceTs)
+    : undefined
   return {
     calls: calls.length,
     steps: generated.steps,
     skipped: generated.skipped,
-    code: generated.code
+    manifest: generated.manifest,
+    sourceTs: generated.sourceTs,
+    ...(outDir ? { projectDir: outDir } : {})
   }
 })
 
-const paramDefSchema = z.object({
-  name: z.string(),
-  label: z.string().optional(),
-  description: z.string().optional(),
-  type: z.enum(['text', 'number', 'time', 'time-range', 'select', 'checkbox']).optional(),
-  default: z.union([z.string(), z.number(), z.boolean()]).optional(),
-  required: z.boolean().optional(),
-  options: z.array(z.string()).optional()
-})
-
-const legacyGraphSchema = z.object({
-  nodes: z.array(z.object({
-    id: z.string(),
-    data: z.object({ type: z.string(), title: z.string().optional() }).passthrough(),
-    position: z.object({ x: z.number(), y: z.number() }).optional()
-  }).passthrough()).min(1),
-  edges: z.array(z.object({
-    id: z.string().optional(),
-    source: z.string(),
-    target: z.string(),
-    sourceHandle: z.string().optional(),
-    targetHandle: z.string().optional()
-  }).passthrough())
-})
-
-tool('workflow_write', 'Create or replace a Workflow 2.0 JavaScript module (`export const meta = {...}; export default async function run({ page, bp, inputs, step, output, console }) {...}`). Pass `code` directly (recommended), or pass `name` + `body` (+ optional `matches`, `targetMode`, `params`), or legacy `{ app, workflow }` JSON.', z.object({
-  code: z.string().optional(),
-  slug: z.string().optional(),
-  name: z.string().optional(),
-  description: z.string().optional(),
-  icon: z.string().optional(),
-  matches: z.array(z.string()).optional(),
-  targetMode: z.enum(['auto', 'new-tab', 'active-page', 'pure']).optional(),
-  params: z.array(paramDefSchema).optional(),
-  body: z.string().optional(),
-  app: z.object({
-    name: z.string(),
-    description: z.string().optional(),
-    icon: z.string().optional(),
-    mode: z.literal('workflow').optional(),
-    matches: z.array(z.string()).optional(),
-    targetMode: z.enum(['auto', 'new-tab', 'active-page', 'pure']).optional()
-  }).optional(),
-  workflow: z.object({
-    environment_variables: z.array(z.object({ name: z.string(), value: z.string() })).optional(),
-    conversation_variables: z.array(z.unknown()).optional(),
-    graph: legacyGraphSchema
-  }).optional()
+tool('plugin_install', 'Install or hot-upgrade a compiled .zip plugin package (manifest.json + dist/index.js + optional assets/) from a local file path or remote URL.', z.object({
+  path: z.string().optional(),
+  url: z.string().optional(),
+  slug: z.string().optional()
 }), async (args) => {
-  let saved
-  if (typeof args.code === 'string' && args.code.trim()) {
-    saved = workflowWrite({ code: args.code, slug: typeof args.slug === 'string' ? args.slug : undefined })
-  } else if (args.app && args.workflow) {
-    saved = workflowWrite(
-      {
-        app: args.app as WorkflowApp['app'],
-        workflow: {
-          environment_variables: (args.workflow as { environment_variables?: { name: string; value: string }[] }).environment_variables ?? [],
-          conversation_variables: [],
-          graph: (args.workflow as { graph: WorkflowApp['workflow']['graph'] }).graph
-        }
-      },
-      { slug: typeof args.slug === 'string' ? args.slug : undefined }
-    )
-  } else {
-    saved = workflowWrite({
-      name: String(args.name || ''),
-      description: typeof args.description === 'string' ? args.description : undefined,
-      icon: typeof args.icon === 'string' ? args.icon : undefined,
-      matches: Array.isArray(args.matches) ? (args.matches as string[]) : undefined,
-      targetMode: args.targetMode as WorkflowTargetMode | undefined,
-      params: Array.isArray(args.params) ? args.params : undefined,
-      body: typeof args.body === 'string' ? args.body : undefined,
-      slug: typeof args.slug === 'string' ? args.slug : undefined
-    })
+  const localPath = typeof args.path === 'string' ? args.path.trim() : ''
+  const remoteUrl = typeof args.url === 'string' ? args.url.trim() : ''
+  const slug = typeof args.slug === 'string' && args.slug.trim() ? args.slug.trim() : undefined
+  if (!localPath && !remoteUrl) throw new Error(mt('main.wf.zipSourceRequired'))
+  if (remoteUrl) {
+    const installed = await installMarketUrl(remoteUrl, slug)
+    const doc = findPlugin(installed.workflow)
+    bridge.broadcast()
+    return {
+      plugin: doc.id,
+      slug: doc.slug,
+      name: doc.manifest.name,
+      version: doc.manifest.version,
+      dir: doc.dir
+    }
   }
+  const saved = installPluginFile(localPath, slug)
   bridge.broadcast()
-  const spec = inferScriptWorkflowSpec({
-    code: saved.code,
-    declaredMatches: saved.meta.matches,
-    declaredTargetMode: saved.meta.targetMode
+  const spec = inferPluginSpec({
+    declaredMatches: saved.manifest.matches,
+    declaredTargetMode: saved.manifest.targetMode
   })
   return {
-    workflow: saved.id,
+    plugin: saved.id,
     slug: saved.slug,
-    name: saved.meta.name,
+    name: saved.manifest.name,
+    version: saved.manifest.version,
     params: workflowParams(saved),
     matches: spec.matches,
     targetMode: spec.targetMode,
-    steps: saved.steps.length
+    assetCount: saved.assetCount,
+    dir: saved.dir
   }
 })
 
-tool('workflow_get', 'Read the JavaScript source code, meta header and step outline of a saved workflow.', z.object({
-  name: z.string().optional(),
-  workflow: z.string().optional()
-}), async (args) => {
-  const key = String(args.name || args.workflow || '')
-  if (!key) throw new Error(mt('main.tc.workflowKey'))
-  const doc = findWorkflow(key)
-  const spec = inferScriptWorkflowSpec({
-    code: doc.code,
-    declaredMatches: doc.meta.matches,
-    declaredTargetMode: doc.meta.targetMode
-  })
-  return {
-    workflow: doc.id,
-    slug: doc.slug,
-    name: doc.meta.name,
-    description: doc.meta.description,
-    matches: spec.matches,
-    targetMode: spec.targetMode,
-    params: doc.meta.params,
-    steps: doc.steps,
-    code: doc.code
-  }
-})
-
-tool('workflow_update', 'Update an existing workflow JavaScript code or patch its meta fields (rename, description, matches, targetMode).', z.object({
-  name: z.string().optional(),
-  workflow: z.string().optional(),
-  code: z.string().optional(),
-  description: z.string().optional(),
-  rename: z.string().optional(),
-  matches: z.array(z.string()).optional(),
-  targetMode: z.enum(['auto', 'new-tab', 'active-page', 'pure']).optional()
-}), async (args) => {
-  const key = String(args.name || args.workflow || '')
-  if (!key) throw new Error(mt('main.tc.workflowKey'))
-  const saved = workflowUpdate(key, {
-    code: typeof args.code === 'string' ? args.code : undefined,
-    description: typeof args.description === 'string' ? args.description : undefined,
-    rename: typeof args.rename === 'string' ? args.rename : undefined,
-    matches: Array.isArray(args.matches) ? (args.matches as string[]) : undefined,
-    targetMode: args.targetMode as WorkflowTargetMode | undefined
-  })
-  bridge.broadcast()
-  const spec = inferScriptWorkflowSpec({
-    code: saved.code,
-    declaredMatches: saved.meta.matches,
-    declaredTargetMode: saved.meta.targetMode
-  })
-  return {
-    workflow: saved.id,
-    slug: saved.slug,
-    name: saved.meta.name,
-    matches: spec.matches,
-    targetMode: spec.targetMode,
-    steps: saved.steps.length
-  }
-})
-
-tool('workflow_list', 'List saved workflows, their parameter names, URL match patterns, target modes and step counts.', z.object({}), async () => ({
-  workflows: listWorkflows().map((item) => {
-    const spec = inferScriptWorkflowSpec({
-      code: item.code,
-      declaredMatches: item.meta.matches,
-      declaredTargetMode: item.meta.targetMode
+tool('plugin_list', 'List installed .zip plugins, their manifest metadata, parameter schemas and URL match rules.', z.object({}), async () => ({
+  plugins: listPlugins().map((item) => {
+    const spec = inferPluginSpec({
+      declaredMatches: item.manifest.matches,
+      declaredTargetMode: item.manifest.targetMode
     })
     return {
       id: item.id,
       slug: item.slug,
-      name: item.meta.name,
-      remark: item.meta.description,
+      name: item.manifest.name,
+      version: item.manifest.version,
+      author: item.manifest.author,
+      category: item.manifest.category,
+      remark: item.manifest.description,
       params: workflowParams(item),
       matches: spec.matches,
       targetMode: spec.targetMode,
-      steps: item.steps.length
+      assetCount: item.assetCount,
+      dir: item.dir
     }
   }),
-  activeRuns: listActiveWorkflowRuns()
+  activeRuns: listActivePluginRuns()
 }))
 
-tool('workflow_run', 'Run a workflow script by name, slug or id with inputs in one call. Optional url opens a new tab at that address first; newTab runs in a fresh tab without overwriting existing tabs.', z.object({
+tool('plugin_run', 'Execute an installed plugin by name, slug or id with inputs in one call. Optional url opens a new tab first; newTab runs in a fresh tab.', z.object({
   name: z.string().optional(),
-  workflow: z.string().optional(),
+  plugin: z.string().optional(),
   inputs: z.record(z.unknown()).optional(),
   url: z.string().optional(),
   newTab: z.boolean().optional(),
   tabId: tab,
   env: env
 }), async (args) => {
-  const key = String(args.name || args.workflow || '')
+  const key = String(args.plugin || args.name || '')
   if (!key) throw new Error(mt('main.tc.workflowKey'))
-  const doc = findWorkflow(key)
-  const spec = inferScriptWorkflowSpec({
-    code: doc.code,
-    declaredMatches: doc.meta.matches,
-    declaredTargetMode: doc.meta.targetMode
+  const doc = findPlugin(key)
+  const spec = inferPluginSpec({
+    declaredMatches: doc.manifest.matches,
+    declaredTargetMode: doc.manifest.targetMode
   })
   const envId = args.env ? String(args.env) : DEFAULT_ENV
   const rawInputs = (args.inputs as Record<string, unknown>) ?? {}
@@ -2352,7 +2189,7 @@ tool('workflow_run', 'Run a workflow script by name, slug or id with inputs in o
       envId,
       groupId: null,
       kind: 'page',
-      title: doc.meta.name,
+      title: doc.manifest.name,
       url: '',
       loading: false,
       progress: 0,
@@ -2361,7 +2198,7 @@ tool('workflow_run', 'Run a workflow script by name, slug or id with inputs in o
       userTookOver: false,
       refs: new Map()
     }
-    return runWorkflow(stub, doc, rawInputs, { pure: true })
+    return runPlugin(stub, doc, rawInputs, { pure: true })
   }
   if (typeof args.url === 'string' && args.url.trim()) {
     const targetUrl = normalizeUrl(args.url.trim())
@@ -2371,46 +2208,45 @@ tool('workflow_run', 'Run a workflow script by name, slug or id with inputs in o
     const win = openEnvironment(envId, windows.get(envId)?.headless ?? false)
     const fresh = addTab(win, targetUrl, null, null, false)
     await settleNavigation(fresh).catch(() => undefined)
-    return runWorkflow(fresh, doc, rawInputs)
+    return runPlugin(fresh, doc, rawInputs)
   }
   if (args.newTab || (!args.tabId && spec.targetMode === 'new-tab')) {
     const win = openEnvironment(envId, windows.get(envId)?.headless ?? false)
     const fresh = addTab(win, 'about:blank', null, null, false)
-    return runWorkflow(fresh, doc, rawInputs)
+    return runPlugin(fresh, doc, rawInputs)
   }
   const resolved = resolveTab({ tabId: args.tabId ? String(args.tabId) : undefined, env: args.env ? String(args.env) : undefined }, true)
   if (spec.isSiteSpecific && isHttpWebUrl(resolved.tab.url) && !urlMatchesAny(resolved.tab.url, spec.matches)) {
     throw new Error(mt('main.wf.urlNotMatched', { patterns: formatMatchSummary(spec.matches) }))
   }
-  return runWorkflow(resolved.tab, doc, rawInputs)
+  return runPlugin(resolved.tab, doc, rawInputs)
 })
 
-tool('workflow_cancel', 'Stop a running workflow by runId, workflow, tabId or env.', z.object({
+tool('plugin_cancel', 'Stop a running plugin execution by runId, plugin, tabId or env.', z.object({
   runId: z.string().optional(),
-  workflow: z.string().optional(),
+  plugin: z.string().optional(),
   tabId: tab,
   env: env
 }), async (args) => {
-  const wfKey = typeof args.workflow === 'string' && args.workflow.trim() ? findWorkflow(args.workflow.trim()).id : undefined
-  return cancelWorkflowRun({
+  const plgKey = typeof args.plugin === 'string' && args.plugin.trim() ? findPlugin(args.plugin.trim()).id : undefined
+  return cancelPluginRun({
     runId: typeof args.runId === 'string' ? args.runId : undefined,
-    workflowId: wfKey,
+    pluginId: plgKey,
     tabId: typeof args.tabId === 'string' ? args.tabId : undefined,
     envId: typeof args.env === 'string' ? args.env : undefined
   })
 })
 
-tool('workflow_batch', 'Run a workflow once per input row in one environment, one row at a time, up to 3 concurrent.', z.object({
-  workflow: z.string(),
+tool('plugin_batch', 'Execute an installed plugin once per input row in one environment.', z.object({
+  plugin: z.string(),
   rows: z.array(z.record(z.string())),
   concurrency: z.number().optional(),
   env: env,
   tabId: tab
 }), async (args) => {
-  const app = findWorkflow(String(args.workflow))
+  const appItem = findPlugin(String(args.plugin))
   const rows = args.rows as Record<string, string>[]
   if (!rows.length) return { results: [] }
-  // 同一环境窗口同一时刻只有一个活跃视图可收坐标交互，窗口内串行复用标签，跑完清理新建的工作标签
   const cap = storage.settings.batchConcurrency
   const requested = Math.max(1, Math.min(cap, Number(args.concurrency ?? 1)))
   const concurrency = Math.min(requested, 1, rows.length)
@@ -2423,14 +2259,14 @@ tool('workflow_batch', 'Run a workflow once per input row in one environment, on
       while (cursor < rows.length) {
         const index = cursor
         cursor += 1
-        results[index] = await runWorkflow(workerTab, app, rows[index])
+        results[index] = await runPlugin(workerTab, appItem, rows[index])
       }
     } finally {
       if (workerIndex > 0) {
         try {
           closeTab(resolved.win, workerTab.id)
         } catch {
-          /* 标签已关闭 */
+          /* already closed */
         }
       }
     }
@@ -2439,33 +2275,27 @@ tool('workflow_batch', 'Run a workflow once per input row in one environment, on
   return { results }
 })
 
-tool('workflow_export', 'Export a workflow to a JSON file and return its local path.', z.object({
+tool('plugin_export', 'Export an installed plugin back to a .zip archive file and return its local path.', z.object({
   name: z.string().optional(),
-  workflow: z.string().optional()
+  plugin: z.string().optional(),
+  dest: z.string().optional()
 }), async (args) => {
-  const key = String(args.name || args.workflow || '')
+  const key = String(args.plugin || args.name || '')
   if (!key) throw new Error(mt('main.tc.workflowKey'))
-  return { path: exportWorkflow(key) }
+  const dest = typeof args.dest === 'string' && args.dest.trim() ? args.dest.trim() : undefined
+  return { path: exportPlugin(key, dest) }
 })
 
-tool('workflow_delete', 'Delete a saved workflow from this machine. Copies in the market can be installed again.', z.object({
+tool('plugin_delete', 'Uninstall a plugin from this machine.', z.object({
   name: z.string().optional(),
-  workflow: z.string().optional()
+  plugin: z.string().optional()
 }), async (args) => {
-  const key = String(args.name || args.workflow || '')
+  const key = String(args.plugin || args.name || '')
   if (!key) throw new Error(mt('main.tc.workflowKey'))
-  const removed = deleteWorkflow(key)
+  const removed = deletePlugin(key)
   closeWorkflowPages(removed.id)
   bridge.broadcast()
   return removed
-})
-
-tool('workflow_import', 'Import a workflow from a local .js or legacy .json file. Same name overwrites, the id stays.', z.object({
-  path: z.string()
-}), async (args) => {
-  const saved = importWorkflow(String(args.path))
-  bridge.broadcast()
-  return { workflow: saved.id, slug: saved.slug, name: saved.meta.name, steps: saved.steps.length }
 })
 
 tool('net_start', 'Start recording HTTP for this tab. Request headers may contain cookies; everything stays local.', z.object({ tabId: z.string() }), async (args) => {
@@ -2915,20 +2745,6 @@ export function listToolMeta(): { name: string; description: string; inputSchema
   }))
 }
 
-export function listFullToolCatalogWithGroup(): ToolSchemaMeta[] {
-  return tools.map((item) => ({
-    name: item.name,
-    group: groupOf(item.name),
-    description: item.description,
-    inputSchema: (zodToJsonSchema(item.schema, { target: 'jsonSchema7' }) as Record<string, unknown>) ?? {}
-  }))
-}
-
-export function generateToolJsSnippet(toolName: string, args: Record<string, unknown>): string {
-  const res = toolCallToJsStep({ tool: toolName, args })
-  return res.line ?? `await bp.call(${JSON.stringify(toolName)}, ${JSON.stringify(args)})`
-}
-
 const longToolTimeouts: Array<[string, number]> = [
   ['page_record_video', 3700000],
   ['screen', 3700000],
@@ -2938,9 +2754,8 @@ const longToolTimeouts: Array<[string, number]> = [
   ['page_fetch', 320000],
   ['page_extract_doc', 320000],
   ['download', 320000],
-  ['captcha_solve', 240000],
-  ['workflow_run', 1800000],
-  ['workflow_batch', 1800000]
+  ['plugin_run', 1800000],
+  ['plugin_batch', 1800000]
 ]
 for (const [name, ms] of longToolTimeouts) toolTimeouts.set(name, ms)
 
@@ -2990,7 +2805,7 @@ export async function callTool(name: string, raw: unknown): Promise<ToolResult> 
     const timeoutMs = toolTimeouts.get(name) ?? DEFAULT_TOOL_TIMEOUT
     const data = await withTimeout(item.run(args), timeoutMs, mt('main.tc.toolTimeout', { name, seconds: Math.round(timeoutMs / 1000) }))
     if (recording && Date.now() - recording.startedAt > MAX_RECORDING_AGE_MS) recording = null
-    if (recording && name !== 'workflow_record' && RECORDABLE.has(name) && recording.calls.length < MAX_RECORDED_CALLS) {
+    if (recording && name !== 'plugin_record' && RECORDABLE.has(name) && recording.calls.length < MAX_RECORDED_CALLS) {
       recording.calls.push({ tool: name, args })
     }
     const tabId = typeof data.tabId === 'string' ? data.tabId : typeof args.tabId === 'string' ? args.tabId : undefined

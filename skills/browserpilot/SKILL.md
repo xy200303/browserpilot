@@ -1,8 +1,8 @@
 ---
 name: browserpilot
 description: >-
-  通过 BrowserPilot 操作本机浏览器：环境、标签、点击、工作流和工作流市场。
-  用户要求打开网页、沿用已登录的环境、执行或编写工作流、从 GitHub 下载工作流时使用。
+  通过 BrowserPilot 操作本机浏览器：环境、标签、点击、插件（.zip）和插件市场。
+  用户要求打开网页、沿用已登录的环境、执行或开发插件、安装插件包时使用。
 ---
 
 # BrowserPilot
@@ -25,9 +25,9 @@ MCP 不可用时，直接运行 `browserpilot`（支持 Windows / macOS / Linux�
 
 ```text
 browserpilot tools
-browserpilot schema workflow_run
-browserpilot call workflow_list
-browserpilot call workflow_run --json-file args.json
+browserpilot schema plugin_run
+browserpilot call plugin_list
+browserpilot call plugin_run --json-file args.json
 ```
 
 中文参数写进 UTF-8 的 JSON 文件，用 `--json-file`（例如 `workflow_run` 的文件结构为 `{"name": "工作流名称", "inputs": {"关键词": "..."}}`）。不要在命令行里手写带中文的 `--json`。
@@ -66,7 +66,7 @@ browserpilot call workflow_run --json-file args.json
 
 `page_snapshot` 返回的每行带编号（如 `[e12] button "提交"`），可以把它原样传给 `page_click` / `page_hover` / `page_type` 的 `ref`，不用记选择器；导航或重新快照后编号失效。
 
-定位优先用 `text`（页面上可见的文字，默认包含匹配，`textMatch: "exact"` 精确匹配），或用 `role` + `name`（可访问角色和名称，`nameMatch: "exact"`）；也可以用 `xpath` 或 `selector`。`within` 把搜索限制在某个 CSS 容器里（支持 `:has-text("...")`，例如 `.row:has-text("订单 123")`），`index` 取第几个匹配（从 0 开始），适合“这一行里的删除按钮”“第 3 个卡片”。`offsetX` / `offsetY` 相对元素中心偏移。点击、输入、粘贴、选择必须恰好匹配一个元素。匹配到多个就停，不取第一条。画布上没有稳定节点时，`page_click` 用 `x` 和 `y`；按截图点坐标时，最省事的是把 `page_screenshot` 返回的 `shotId` 原样传给 `page_click` / `page_hover` / `page_type` 的 `shotId`，`x`、`y` 直接用图片像素（整页和局部截图都会自动换算，不要自己除 DPR）；也可以把返回的 `width`、`height` 传给 `shotWidth`、`shotHeight` 手动换算；按 `captcha_panel` 这类裁剪图点坐标时，再带上 `shotX`、`shotY`（rect 前两个值）和 `shotScale`（scale）。`page_click` 加 `button: "right"` 是右键。`page_inspect` 识别元素类型（video/image/canvas/audio/link/input/text）和地址；`page_save_media` 抓媒体文件：直链直接下，B站这类 MSE 流媒体自动抓 DASH 轨（没有 ffmpeg 会自动装到用户目录 tools/，其它平台的 m3u8/mpd 清单也交给 ffmpeg 拉）；`page_record_video` 是最后的兜底——把正在播放的视频用 captureStream 实时录成 webm，任何能播的站都行，代价是要播完。
+定位优先用 `text`（页面上可见的文字，默认包含匹配，`textMatch: "exact"` 精确匹配），或用 `role` + `name`（可访问角色和名称，`nameMatch: "exact"`）；也可以用 `xpath` 或 `selector`。`within` 把搜索限制在某个 CSS 容器里（支持 `:has-text("...")`，例如 `.row:has-text("订单 123")`），`index` 取第几个匹配（从 0 开始），适合“这一行里的删除按钮”“第 3 个卡片”。`offsetX` / `offsetY` 相对元素中心偏移。点击、输入、粘贴、选择必须恰好匹配一个元素。匹配到多个就停，不取第一条。画布上没有稳定节点时，`page_click` 用 `x` 和 `y`；按截图点坐标时，最省事的是把 `page_screenshot` 返回的 `shotId` 原样传给 `page_click` / `page_hover` / `page_type` 的 `shotId`，`x`、`y` 直接用图片像素（整页和局部截图都会自动换算，不要自己除 DPR）；也可以把返回的 `width`、`height` 传给 `shotWidth`、`shotHeight` 手动换算；对局部裁剪图还可以带上 `shotX`、`shotY` 和 `shotScale`。`page_click` 加 `button: "right"` 是右键。`page_inspect` 识别元素类型（video/image/canvas/audio/link/input/text）和地址；`page_save_media` 抓媒体文件：直链直接下，B站这类 MSE 流媒体自动抓 DASH 轨（没有 ffmpeg 会自动装到用户目录 tools/，其它平台的 m3u8/mpd 清单也交给 ffmpeg 拉）；`page_record_video` 是最后的兜底——把正在播放的视频用 captureStream 实时录成 webm，任何能播的站都行，代价是要播完。
 
 书签、历史、会话、Cookie 都能用工具直接管，不用去点界面：`bookmark_list` / `bookmark_add`（同网址再传就改标题）/ `bookmark_remove`（id、url 或 all）；`history_list` / `history_remove`（导航会自动记录，不用手动加）；`session_list` / `session_save` / `session_restore` / `session_clear`（会话就是关窗口时保存的标签组）；`cookie_list` / `cookie_set` / `cookie_remove`（按域名或 url + name）。这些数据都按环境隔离，传 `env` 指定，不传就是默认环境。Cookie 值里可能有登录令牌，别贴进对话里。
 
@@ -84,7 +84,7 @@ browserpilot call workflow_run --json-file args.json
 
 定位器默认只查顶层文档。加 `pierce: true` 可穿透 Shadow DOM、同源 iframe，顶层查不到时还会自动查跨域 iframe（OOPIF）；穿透查到的目标会先滚进视口再点。`page_script` 的 `frame` 参数（填框架 URL 的一段，如 graph.qq.com）可以在跨域 iframe 里跑脚本；脚本报错时会直接带上页面控制台最近的错误，不用再单独调 `page_console`。`page_cdp_batch` 可以直接发 `Target.attachToTarget` 返回的会话里的命令。
 
-其它好用的新工具：`net_log` 只读查看标签最近的 XHR / Fetch 请求（返回 `method`、`url`、`status`、请求参数结构与响应摘要，自动抹掉 `Cookie` / `Authorization` 等敏感头；若此前未开抓包会自动开启并从浏览器性能资源表兜底读取最近请求 URL，排查 `403` 或找接口路径优先用它；需要完整抓包控制还有 `net_start` / `net_list` / `net_get` / `net_stop` / `net_export`）；`page_inspect` 带 x、y 反查坐标命中的元素（标签、id、class、类型）；`page_watch` 盯住元素等它变化；`net_mock` / `net_mock_off` 拦截请求返回假数据；`network_get` / `network_set` 读取或实时修改单套环境的代理（direct / fixed / pac）、User-Agent、语言、时区与 WebRTC 策略（无需重启）；`env_export` / `env_import` 导出导入环境登录（Cookie 文件含机密，只在本机用）；`captcha_read` 用 ddddocr 读文字验证码。工具失败时会自动附一张现场截图（errorShot）。
+其它好用的新工具：`net_log` 只读查看标签最近的 XHR / Fetch 请求（返回 `method`、`url`、`status`、请求参数结构与响应摘要，自动抹掉 `Cookie` / `Authorization` 等敏感头；若此前未开抓包会自动开启并从浏览器性能资源表兜底读取最近请求 URL，排查 `403` 或找接口路径优先用它；需要完整抓包控制还有 `net_start` / `net_list` / `net_get` / `net_stop` / `net_export`）；`page_inspect` 带 x、y 反查坐标命中的元素（标签、id、class、类型）；`page_watch` 盯住元素等它变化；`net_mock` / `net_mock_off` 拦截请求返回假数据；`network_get` / `network_set` 读取或实时修改单套环境的代理（direct / fixed / pac）、User-Agent、语言、时区与 WebRTC 策略（无需重启）；`env_export` / `env_import` 导出导入环境登录（Cookie 文件含机密，只在本机用）。工具失败时会自动附一张现场截图（errorShot）。
 
 拖拽要精确距离时用 `page_drag`（起点 + `dx`/`dy`，轨迹拟人），不要用 `page_swipe`。 工作流里要沿曲线落笔用 `stroke` 节点（`locator` + `path` + `viewBox`），它发真实指针事件，画进站点的文档而不是只改屏幕像素。画板上作画用 `page_draw`：路径点数组、SVG 路径（path + viewBox + 目标区域，支持贝塞尔和椭圆弧）；目标区域优先传 `selector`，工具自己量元素矩形，path 按 viewBox 缩放、points 按元素内部坐标算，不要手抄 x/y/width/height（抄来的坐标会过期）、平滑曲线（smooth）或标准图形（shape: circle/rect/triangle/heart/star）。点可以带 `pressure`、`tiltX`、`tiltY`、`twist`，走 cdp 时按 pen 笔发。默认画完会读画布像素校验一次，返回 `check`：`empty` 表示一个点都没画上（笔没选中、颜色同背景、坐标在画布外），`wiped` 表示画上又被站点重绘抹掉（说明它只在屏幕空间，没进文档）；读不到 2D 上下文（WebGL、跨域）时 `check.supported` 为 false。不想多等这半秒就传 `verify: false`。 同一个工具给 `script` 就是海龟画图（和 Python turtle 一样）：每行一条命令，fd/bk/lt/rt/goto/penup/pendown/circle/beginfill/endfill，能填色。要连着发一组 CDP（比如按下、移动、松开的输入序列）用 `page_cdp_batch`，中间不断开调试会话。
 
@@ -98,8 +98,6 @@ browserpilot call workflow_run --json-file args.json
 
 工具默认 90 秒超时，录屏、保存媒体、工作流等长任务单独放行；超时提示会指向 `page_dialog` 和 `page_navigate`。
 
-验证码：滑块用 `captcha_detect` / `captcha_solve`（识别、拖拽、结果检查一次完成，`engine` 可选 cv / ddddocr / onnx，默认 auto）。工作流里有 `captcha` 节点，可以把「过验证码」编进任何流程；市场里的「极验滑块验证码」工作流装好后，在任何网站遇到极验弹窗直接 `workflow_run` 按名称跑，不用 inputs。其它类型（图标点选、五子棋、交换消除等）用 `captcha_panel` 把验证码区域截成图，你自己读图算出点击位置或移动方向，按返回的 `mapping` 把图上传像素换算成 CSS 坐标（page_click/page_drag 带 shotX/shotY/shotScale 直接换算），再用 `page_click` 或 `page_drag` 操作。点选类点完要按面板上的确认按钮（OK）；五子棋和交换消除是「点一下起点、再点一下目标」，不是拖拽。操作完用同样的截图确认结果，失败就重新截新题目再来。文字验证码用 `captcha_read`（ddddocr）。
+一次任务用已经打开的环境和标签。遇到需要人工确认、登录或人机验证的环节，调用 `page_handoff` 交由使用者在浏览器界面直接完成，完成后调用 `page_unlock` 恢复，遮罩不要留着。
 
-一次任务用已经打开的环境和标签。做完调用 `page_unlock`，遮罩不要留着。需要人接手时用 `page_handoff`。
-
-工作流（Workflow 2.0）采用单文件 JavaScript 模块（`export const meta = { name, matches, targetMode, params }` + `export default async function run({ page, bp, inputs, step, output, console })`）：`page` 直接提供与 Node SDK 同构的完整定位与浏览器能力（`goto`、`click`、`fill`、`getByRole`、`getByText`、`getByLabel`、`frameLocator`、`fetch`、`extractDoc`、`netLog`、`expectDownload`、`drag`、`draw`、`saveMedia`、`solveCaptcha`、`handoff`），`bp.call(tool, args)` 可直调全部 100+ 底层工具，`bp.run(slug, inputs)` 可嵌套复用子工作流，`output.csv/json/text` 输出文件产物。用 `workflow_list` 查看、`workflow_get` 读取脚本源码、`workflow_write` / `workflow_update` 编写或修改 `.js` 工作流、`workflow_run` 一次跑完、`workflow_cancel` 实时停止。现场试通的步骤想沉淀为脚本，用 `workflow_record`（`action=start` 开始、`action=stop` 直接生成 `page.*` JS 代码并可加 `name` 存盘）。
+插件（Plugin `.zip`）采用标准 TypeScript 工程编译打包机制（与谷歌 Chrome 的 `.crx`「扩展」区分开）：源码侧是标准 TS/npm 项目（`package.json` + `tsconfig.json` + `manifest.json` + `src/index.ts` + 可选 `assets/`，可自由引入第三方 npm 库或随包携带模型/辅助脚本），编译打包为 `.zip`（内含 `manifest.json`、`dist/index.js` 与可选 `assets/`）后通过 `plugin_install`（传本地 `path` 或远程 `url`）一键安装或热更新到 BrowserPilot；没有源码工程则作为只读成品包分发。插件运行时接收 `{ page, bp, inputs, manifest, step, output, console }`：`page` 提供与 Node SDK 同构的完整定位与浏览器原子能力，`bp.call(tool, args)` 可直调全部 100+ 底层原子工具，`bp.run(slug, inputs)` 可嵌套调用其他插件，`bp.asset(relPath)` 读取 `assets/` 下的资源真实路径，`bp.exec(cmd, args)` 调用外部辅助脚本/工具，`output.csv/json/text/file` 输出结构化产物。用 `plugin_list` 查看已安装插件、`plugin_run` / `plugin_batch` 执行、`plugin_cancel` 实时停止、`plugin_export` 导出 `.zip`、`plugin_delete` 卸载。现场试通的原子操作想沉淀为插件项目，用 `plugin_record`（`action=start` 开始、`action=stop` 加 `outDir` 直接生成完整可编译的标准 TS 插件工程目录，参考仓库 `examples/plugin-template/`）。

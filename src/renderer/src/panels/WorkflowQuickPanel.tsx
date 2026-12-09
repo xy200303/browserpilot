@@ -76,7 +76,7 @@ export function WorkflowQuickPanel({
         ? ({ mode: 'pure', background: true } as const)
         : wf.targetMode === 'new-tab'
           ? ({ mode: 'new-tab', background: true } as const)
-          : ({ mode: 'tab', tabId: activeTab?.id, background: false } as const)
+          : ({ mode: 'tab', currentTab: true, tabId: activeTab?.id, background: false } as const)
 
     void window.browser
       .runWorkflow({ workflow: wf.id, inputs: {}, target })

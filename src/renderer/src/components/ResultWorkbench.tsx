@@ -14,7 +14,6 @@ import {
   Image as ImageIcon,
   Square,
   Terminal,
-  Workflow,
   XCircle
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -85,14 +84,12 @@ export function ResultWorkbench({
   result,
   workflowName,
   timestamp,
-  compact = false,
-  onOpenCanvas
+  compact = false
 }: {
   result: WorkflowRunResult
   workflowName?: string
   timestamp?: number
   compact?: boolean
-  onOpenCanvas?: () => void
 }) {
   const { t } = useTranslation()
   const [tab, setTab] = useState<'smart' | 'logs' | 'json'>('smart')
@@ -239,13 +236,6 @@ export function ResultWorkbench({
                 </button>
               )}
             </div>
-          )}
-
-          {onOpenCanvas && (
-            <Button type="button" variant="ghost" size="xs" className="gap-1 text-xs" onClick={onOpenCanvas}>
-              <Workflow className="size-3" />
-              {t('marketPage.openCanvas')}
-            </Button>
           )}
         </div>
       </div>

@@ -23,17 +23,14 @@ import {
 } from 'lucide-react'
 import type { TabInfo, UiState } from '../../shared/types'
 import { useTranslation } from 'react-i18next'
-import { workflowPage } from '../../shared/market'
 import { Button } from '@/components/ui/button'
 import { TipButton } from '@/components/ui/tip-button'
 import { Input } from '@/components/ui/input'
 import { AddressBar } from './AddressBar'
 import { envAccentColor } from './theme'
 
-// 页面按需加载：工作流编辑器带着 @xyflow（约 360KB），不该在启动时就解析
 const MarketPage = lazy(() => import('./MarketPage').then((mod) => ({ default: mod.MarketPage })))
 const SettingsPage = lazy(() => import('./Settings').then((mod) => ({ default: mod.SettingsPage })))
-const WorkflowEditor = lazy(() => import('./Workflow').then((mod) => ({ default: mod.WorkflowEditor })))
 const DownloadsPage = lazy(() => import('./DownloadsPage').then((mod) => ({ default: mod.DownloadsPage })))
 const RunsPage = lazy(() => import('./RunsPage').then((mod) => ({ default: mod.RunsPage })))
 const HistoryPage = lazy(() => import('./HistoryPage').then((mod) => ({ default: mod.HistoryPage })))
@@ -656,34 +653,14 @@ function PageSurface({
             </div>
           )}
           {active?.kind === 'workflow' && (
-            <div className="absolute inset-0 flex overflow-hidden bg-bp-canvas p-3">
-              <div className="min-h-0 min-w-0 flex-1">
-                <WorkflowPage key={reloadKey} state={state} tab={active} />
-              </div>
+            <div className="absolute inset-0 overflow-hidden bg-bp-canvas">
+              <MarketPage key={reloadKey} state={state} />
             </div>
           )}
         </Suspense>
       </div>
     </div>
   )
-}
-
-function WorkflowPage({ state, tab }: { state: UiState; tab: TabInfo }) {
-  const { t } = useTranslation()
-  const workflow = state.workflows.find((item) => workflowPage(item.id) === tab.url)
-  if (!workflow) {
-    return (
-      <div className="grid content-start gap-3 p-4">
-        <p className="text-sm text-muted-foreground">{t('shell.workflow.missing')}</p>
-        <div>
-          <Button type="button" size="sm" onClick={() => void window.browser.closeTab(tab.id)}>
-            {t('shell.common.close')}
-          </Button>
-        </div>
-      </div>
-    )
-  }
-  return <WorkflowEditor workflow={workflow} state={state} onBack={() => void window.browser.closeTab(tab.id)} />
 }
 
 export function TabGlyph({ tab }: { tab: TabInfo }) {

@@ -1,11 +1,11 @@
 import { clipboard, dialog, ipcMain, nativeTheme } from 'electron'
 import { copyFile, unlink, appendFile, writeFile } from 'fs/promises'
 import { join } from 'path'
-import { DEFAULT_ENV, type Settings, type WorkflowParam, type WorkflowRunTarget, type WorkflowTargetMode } from '@shared/types'
-import { formatMatchSummary, inferScriptWorkflowSpec, isHttpWebUrl, urlMatchesAny } from '@shared/workflow-match'
+import { DEFAULT_ENV, type Settings, type WorkflowParam, type WorkflowRunTarget } from '@shared/types'
+import { formatMatchSummary, inferPluginSpec, isHttpWebUrl, urlMatchesAny } from '@shared/workflow-match'
 import { searchEngines } from '@shared/types'
 import { storage } from './services/store'
-import { findWorkflow as findStoredWorkflow } from './services/workflow-store'
+import { findPlugin as findStoredPlugin } from './services/plugin-store'
 import { buildEnvPrompt, buildTabPrompt } from './services/PromptService'
 import {
   cancelWorkflowRun,
@@ -14,9 +14,7 @@ import {
   findWorkflow,
   importWorkflow,
   runWorkflow,
-  workflowCreateBlank,
-  workflowParams,
-  workflowUpdate
+  workflowParams
 } from './services/RecordService'
 import { openArtifactFile, previewArtifact, revealArtifactFile } from './services/ArtifactService'
 import { installMarketFile, installMarketUrl, listMarket } from './services/MarketService'
@@ -45,7 +43,6 @@ import {
   openDownloadsPage,
   openRunsPage,
   openSettingsPage,
-  openWorkflowPage,
   pageFromSender,
   setBounds,
   shareControl,
@@ -269,38 +266,30 @@ export function wireIpc(): void {
 
   ipcMain.handle('workflow:export', async (event, id: string) => {
     const runtime = windowFromSender(event.sender)
-    const appItem = findStoredWorkflow(id)
+    const appItem = findStoredPlugin(id)
     if (!appItem) throw new Error(mt('main.err.noWorkflow', { id }))
     const options = {
       title: mt('main.dialog.exportWorkflow'),
-      defaultPath: `${appItem.meta.name}.js`,
-      filters: [{ name: mt('main.dialog.workflowJs'), extensions: ['js'] }]
+      defaultPath: `${appItem.manifest.name}.zip`,
+      filters: [{ name: mt('main.dialog.workflowFiles'), extensions: ['zip'] }]
     }
     const picked = runtime ? await dialog.showSaveDialog(runtime.win, options) : await dialog.showSaveDialog(options)
     if (picked.canceled || !picked.filePath) return { canceled: true }
-    return { canceled: false, path: exportWorkflow(id, picked.filePath), name: appItem.meta.name }
+    return { canceled: false, path: exportWorkflow(id, picked.filePath), name: appItem.manifest.name }
   })
 
   ipcMain.handle('workflow:import', async (event) => {
     const runtime = windowFromSender(event.sender)
     const options = {
       title: mt('main.dialog.importWorkflow'),
-      filters: [{ name: mt('main.dialog.workflowFiles'), extensions: ['js', 'mjs', 'json'] }],
+      filters: [{ name: mt('main.dialog.workflowFiles'), extensions: ['zip'] }],
       properties: ['openFile'] as 'openFile'[]
     }
     const picked = runtime ? await dialog.showOpenDialog(runtime.win, options) : await dialog.showOpenDialog(options)
     if (picked.canceled || !picked.filePaths[0]) return { canceled: true }
     const saved = importWorkflow(picked.filePaths[0])
     broadcast()
-    return { canceled: false, workflow: saved.id, name: saved.meta.name }
-  })
-
-  ipcMain.handle('workflow:create', (event, baseName?: string) => {
-    const runtime = windowFromSender(event.sender)
-    const created = workflowCreateBlank(typeof baseName === 'string' ? baseName : undefined)
-    if (runtime) openWorkflowPage(runtime, created.id)
-    broadcast()
-    return { id: created.id, slug: created.slug, name: created.meta.name }
+    return { canceled: false, workflow: saved.id, name: saved.manifest.name }
   })
 
   ipcMain.handle('workflow:delete', (_event, id: string) => {
@@ -308,11 +297,6 @@ export function wireIpc(): void {
     closeWorkflowPages(removed.id)
     broadcast()
     return removed
-  })
-
-  ipcMain.handle('workflow:open', (event, id: string) => {
-    const runtime = windowFromSender(event.sender)
-    if (runtime) openWorkflowPage(runtime, id)
   })
 
   ipcMain.handle('market:open', (event) => {
@@ -334,10 +318,9 @@ export function wireIpc(): void {
       const runtime = windowFromSender(event.sender)
       const envId = runtime?.envId || DEFAULT_ENV
       const appItem = findWorkflow(input.workflow)
-      const spec = inferScriptWorkflowSpec({
-        code: appItem.code,
-        declaredMatches: appItem.meta.matches,
-        declaredTargetMode: appItem.meta.targetMode
+      const spec = inferPluginSpec({
+        declaredMatches: appItem.manifest.matches,
+        declaredTargetMode: appItem.manifest.targetMode
       })
       const requestedMode = input.target?.mode
       const mode =
@@ -354,7 +337,7 @@ export function wireIpc(): void {
           envId,
           groupId: null,
           kind: 'page',
-          title: appItem.meta.name,
+          title: appItem.manifest.name,
           url: '',
           loading: false,
           progress: 0,
@@ -383,13 +366,21 @@ export function wireIpc(): void {
       } else if (mode === 'new-tab') {
         targetTab = addTab(win, 'about:blank', null, null, focusTarget)
       } else {
-        if (input.target?.tabId) {
+        if (input.target?.currentTab) {
+          targetTab = win.tabs.find((t) => t.id === win.activeTabId && t.kind === 'page')
+        } else if (input.target?.tabId) {
           targetTab = win.tabs.find((t) => t.id === input.target?.tabId && t.kind === 'page')
           if (!targetTab) throw new Error(mt('main.err.noTab', { id: input.target.tabId }))
         } else {
           const candidates = win.tabs
             .filter((t) => t.kind === 'page' && isHttpWebUrl(t.url))
-            .sort((a, b) => (b.lastActiveAt ?? 0) - (a.lastActiveAt ?? 0))
+            .sort((a, b) => {
+              const aActive = a.id === win.activeTabId
+              const bActive = b.id === win.activeTabId
+              if (aActive !== bActive) return aActive ? -1 : 1
+              if (Boolean(a.hibernated) !== Boolean(b.hibernated)) return a.hibernated ? 1 : -1
+              return (b.lastActiveAt ?? 0) - (a.lastActiveAt ?? 0)
+            })
           targetTab =
             (spec.matches.length > 0 ? candidates.find((t) => urlMatchesAny(t.url, spec.matches)) : candidates[0]) ??
             undefined
@@ -409,7 +400,7 @@ export function wireIpc(): void {
           restoreTabView(targetTab)
           await settleNavigation(targetTab).catch(() => undefined)
         }
-        if (focusTarget && runtime && win.envId === runtime.envId) {
+        if (focusTarget && runtime && win.envId === runtime.envId && runtime.activeTabId !== targetTab.id) {
           activateTab(runtime, targetTab.id)
         }
       }
@@ -443,8 +434,8 @@ export function wireIpc(): void {
     const appItem = findWorkflow(id)
     const params = workflowParams(appItem)
     const lines = [
-      mt('main.agent.runInstalled', { name: appItem.meta.name }),
-      mt('main.agent.runHint', { name: appItem.meta.name }),
+      mt('main.agent.runInstalled', { name: appItem.manifest.name }),
+      mt('main.agent.runHint', { name: appItem.manifest.name }),
       params.length
         ? mt('main.agent.inputs', { list: params.map((item) => `${item.name} (${paramHint(item)}): `).join('\n') })
         : mt('main.agent.noParams'),
@@ -452,29 +443,6 @@ export function wireIpc(): void {
     ]
     clipboard.writeText(lines.join('\n'))
     return { copied: true }
-  })
-
-  ipcMain.handle('workflow:update', (_event, input: {
-    workflow: string
-    code?: string
-    description?: string
-    rename?: string
-    matches?: string[]
-    targetMode?: WorkflowTargetMode
-    params?: WorkflowParam[]
-  }) => {
-    workflowUpdate(input.workflow, input)
-    broadcast()
-  })
-
-  ipcMain.handle('tools:catalog', async () => {
-    const mod = await import('./services/tool-catalog')
-    return mod.listFullToolCatalogWithGroup()
-  })
-
-  ipcMain.handle('tools:snippet', async (_event, input: { tool: string; args?: Record<string, unknown> }) => {
-    const mod = await import('./services/tool-catalog')
-    return { code: mod.generateToolJsSnippet(String(input.tool || ''), input.args ?? {}) }
   })
 
   ipcMain.handle('menu:devtools', (event) => {

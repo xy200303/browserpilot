@@ -115,18 +115,14 @@ export function RunsPage({ state: external, tabUrl }: { state?: UiState; tabUrl?
           </div>
         )}
 
-        {visible.map((run) => {
-          const canOpenFlow = workflowNames.has(run.workflowId)
-          return (
-            <ResultWorkbench
-              key={run.id}
-              result={{ ...run, runId: run.id, workflow: run.workflowId }}
-              workflowName={nameOf(run.workflowId)}
-              timestamp={run.at}
-              onOpenCanvas={canOpenFlow ? () => void window.browser.openWorkflow(run.workflowId) : undefined}
-            />
-          )
-        })}
+        {visible.map((run) => (
+          <ResultWorkbench
+            key={run.id}
+            result={{ ...run, runId: run.id, workflow: run.workflowId }}
+            workflowName={nameOf(run.workflowId)}
+            timestamp={run.at}
+          />
+        ))}
       </div>
     </div>
   )

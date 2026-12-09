@@ -88,11 +88,8 @@
         "to": "skills"
       },
       {
-        "from": "resources/captcha",
-        "to": "captcha",
-        "filter": [
-          "*.py"
-        ]
+        "from": "market",
+        "to": "market"
       },
       {
         "from": "build/icon.png",

@@ -7,12 +7,9 @@ import type {
   PasswordEntry,
   Settings,
   SuggestPayload,
-  ToolSchemaMeta,
   UiState,
-  WorkflowParam,
   WorkflowRunResult,
-  WorkflowRunTarget,
-  WorkflowTargetMode
+  WorkflowRunTarget
 } from '../shared/types'
 
 const api = {
@@ -129,9 +126,7 @@ const api = {
   pickDownloadDir: (): Promise<{ canceled: boolean; dir?: string }> => ipcRenderer.invoke('settings:pickDownloadDir'),
   exportWorkflow: (id: string): Promise<{ canceled: boolean; path?: string; name?: string }> => ipcRenderer.invoke('workflow:export', id),
   importWorkflow: (): Promise<{ canceled: boolean; workflow?: string; name?: string }> => ipcRenderer.invoke('workflow:import'),
-  createWorkflow: (baseName?: string): Promise<{ id: string; slug: string; name: string }> => ipcRenderer.invoke('workflow:create', baseName),
   deleteWorkflow: (id: string): Promise<{ id: string; slug?: string; name: string }> => ipcRenderer.invoke('workflow:delete', id),
-  openWorkflow: (id: string): Promise<void> => ipcRenderer.invoke('workflow:open', id),
   listRuns: (id?: string): Promise<unknown[]> => ipcRenderer.invoke('workflow:runs', id),
   openMarket: (): Promise<void> => ipcRenderer.invoke('market:open'),
   listMarket: (): Promise<{ items: { slug: string; name: string; description: string; author: string; category: string; site: string; icon: string; file: string }[]; source: string }> => ipcRenderer.invoke('market:list'),
@@ -147,18 +142,6 @@ const api = {
   openArtifact: (filePath: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('artifact:open', filePath),
   showArtifact: (filePath: string): Promise<{ ok: boolean }> => ipcRenderer.invoke('artifact:show', filePath),
   copyAgentPrompt: (id: string): Promise<{ copied: boolean }> => ipcRenderer.invoke('workflow:agent', id),
-  updateWorkflow: (input: {
-    workflow: string
-    code?: string
-    description?: string
-    rename?: string
-    matches?: string[]
-    targetMode?: WorkflowTargetMode
-    params?: WorkflowParam[]
-  }): Promise<void> => ipcRenderer.invoke('workflow:update', input),
-  listToolSchemas: (): Promise<ToolSchemaMeta[]> => ipcRenderer.invoke('tools:catalog'),
-  buildToolSnippet: (input: { tool: string; args?: Record<string, unknown> }): Promise<{ code: string }> =>
-    ipcRenderer.invoke('tools:snippet', input),
   find: (text: string): Promise<void> => ipcRenderer.invoke('find:query', text),
   stopFind: (): Promise<void> => ipcRenderer.invoke('find:stop'),
   onScreenStart: (callback: () => void): (() => void) => {

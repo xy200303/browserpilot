@@ -110,34 +110,24 @@ def main() -> int:
         assert any('London' in line for line in results), results
         assert any('Tokyo' in line for line in results), results
 
-        # ---------- 4. 工作流：录制 + 批量 ----------
-        show('工作流录制与批量')
-        name = f'showcase-flow-{int(time.time()) % 10000}'
-        bp.workflow.record('start', name)
+        # ---------- 4. 插件：录制导出标准 TS 工程 + 运行预置插件 ----------
+        show('插件录制与运行')
+        name = f'showcase-plugin-{int(time.time()) % 10000}'
+        bp.plugin.record('start', name=name)
         page.goto('data:text/html,<title>recorded</title><p id=v>42</p>')
         page.evaluate("document.getElementById('v').textContent")
-        bp.workflow.record('stop', name)
-        saved = [w.get('name') for w in bp.workflow.list()]
-        print('已保存的工作流:', saved)
-        assert name in saved, saved
-
-        one = bp.workflow.run(name)
-        print('跑一遍:', {k: one.get(k) for k in ('ok', 'title', 'workflow') if k in one})
-        assert one.get('ok') is True, one
-
-        batch = bp.call('workflow_batch', {'workflow': name, 'rows': [{}, {}], 'concurrency': 2})
-        ran = batch.get('runs') or batch.get('results') or []
-        print('批量两行:', len(ran), '行，成功', sum(1 for item in ran if item.get('ok')))
-        assert len(ran) == 2, batch
+        recorded = bp.plugin.record('stop', name=name)
+        assert 'manifest' in recorded and 'sourceTs' in recorded, recorded
+        saved = [w.get('slug') for w in bp.plugin.list()]
+        print('已安装的插件:', saved)
+        if 'page-title' in saved:
+            one = bp.plugin.run('page-title', tab_id=page.tab_id)
+            print('跑一遍:', {k: one.get(k) for k in ('ok', 'title', 'plugin') if k in one})
+            assert one.get('ok') is True, one
 
         print('\n全部演示通过')
         return 0
     finally:
-        if name:
-            try:
-                bp.workflow.delete(name)
-            except Exception:
-                pass
         for env_id in created:
             try:
                 bp.call('env_delete', {'env': env_id}, timeout=30)

@@ -23,7 +23,12 @@ export function PopupApp() {
     void window.browser.getState().then(setState)
     void window.browser.currentLayer().then(setLayer)
     const offState = window.browser.onState(setState)
-    const offLayer = window.browser.onLayer(setLayer)
+    const offLayer = window.browser.onLayer((nextLayer) => {
+      setLayer(nextLayer)
+      if (nextLayer) {
+        void window.browser.getState().then(setState)
+      }
+    })
     const offSuggest = window.browser.onSuggestData(setSuggestData)
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return
