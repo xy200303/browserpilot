@@ -119,7 +119,7 @@ async function collectLayers(runtime: WindowRuntime): Promise<Layer[]> {
   if (rail && !rail.webContents.isDestroyed() && storage.settings.tabLayout === 'left' && !runtime.headless) {
     const rect = viewRect(rail)
     if (rect.width > 0 && rect.height > 0) {
-      layers.push({ name: 'rail', image: atCssSize(await captureWebContents(rail.webContents, false), rect.width, rect.height), rect })
+      layers.push({ name: 'rail', image: atCssSize(await captureWebContents(rail.webContents, true), rect.width, rect.height), rect })
     }
   }
 

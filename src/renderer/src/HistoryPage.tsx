@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
-import { Clock3, History, Search, Trash2 } from 'lucide-react'
+import { Clock3, History, RotateCw, Search, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { HistoryEntry } from '../../shared/types'
 import { Button } from '@/components/ui/button'
@@ -35,23 +35,32 @@ function timeLabel(timestamp: number): string {
   return getTimeFormatter(i18n.language || 'zh-CN').format(timestamp)
 }
 
+function domainOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return ''
+  }
+}
+
 function Favicon({ entry }: { entry: HistoryEntry }) {
   const [broken, setBroken] = useState(false)
   if (entry.favicon && !broken) {
-    return <img src={entry.favicon} alt="" className="h-4 w-4 shrink-0 rounded-sm object-cover" onError={() => setBroken(true)} />
+    return <img src={entry.favicon} alt="" className="size-4 shrink-0 rounded-[4px] object-cover" onError={() => setBroken(true)} />
   }
-  return <Clock3 size={16} className="shrink-0 text-neutral-400" />
+  return <Clock3 className="size-4 shrink-0 text-muted-foreground" />
 }
 
 function Row({ entry, remove }: { entry: HistoryEntry; remove: (id: string) => void }) {
   const open = (): void => {
     void window.browser.openHistory(entry.url)
   }
+  const host = domainOf(entry.url)
   return (
     <div
       role="button"
       tabIndex={0}
-      className="group flex cursor-default items-start gap-3 px-3 py-2.5 outline-none hover:bg-neutral-50 focus-visible:bg-neutral-50"
+      className="group flex cursor-default items-center gap-3 px-4 py-2.5 outline-none transition-colors hover:bg-bp-surface-hover focus-visible:bg-bp-surface-hover"
       onClick={open}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
@@ -61,24 +70,31 @@ function Row({ entry, remove }: { entry: HistoryEntry; remove: (id: string) => v
       }}
       title={entry.url}
     >
-      <span className="mt-0.5"><Favicon entry={entry} /></span>
+      <Favicon entry={entry} />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm text-neutral-900">{entry.title || entry.url}</span>
-        <span className="mt-0.5 block truncate text-xs text-neutral-400">{entry.url}</span>
+        <span className="flex items-center gap-2">
+          <span className="truncate text-[13px] font-medium text-foreground">{entry.title || entry.url}</span>
+          {host && (
+            <span className="hidden shrink-0 rounded-md bg-secondary px-1.5 py-0 font-mono text-[10.5px] text-muted-foreground sm:inline-block">
+              {host}
+            </span>
+          )}
+        </span>
+        <span className="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground">{entry.url}</span>
       </span>
-      <span className="shrink-0 pt-0.5 text-xs tabular-nums text-neutral-400">{timeLabel(entry.visitedAt)}</span>
+      <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{timeLabel(entry.visitedAt)}</span>
       <Button
         type="button"
         variant="ghost"
-        size="icon-sm"
-        className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+        size="icon-xs"
+        className="text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:text-destructive"
         title={i18n.t('history.deleteOne')}
         onClick={(event) => {
           event.stopPropagation()
           remove(entry.id)
         }}
       >
-        <Trash2 />
+        <Trash2 className="size-3.5" />
       </Button>
     </div>
   )
@@ -168,16 +184,23 @@ export function HistoryPage() {
   }
 
   return (
-    <div className="h-full overflow-auto bg-neutral-50 p-6">
-      <div className="mx-auto grid max-w-3xl gap-4">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <History size={18} className="text-neutral-500" />
-            <h1 className="text-lg font-semibold">{i18n.t('history.title')}</h1>
-            <span className="text-xs text-neutral-400">{i18n.t('history.count', { count: items.length })}</span>
+    <div className="h-full overflow-y-auto bg-bp-canvas text-foreground">
+      <div className="border-b border-border/80 bg-bp-surface/70 px-6 py-4">
+        <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="grid size-8 place-items-center rounded-xl bg-bp-agent/12 text-bp-agent">
+              <History className="size-4" />
+            </span>
+            <h1 className="text-base font-semibold">{i18n.t('history.title')}</h1>
+            <span className="rounded-full bg-secondary px-2 py-0.5 text-xs text-muted-foreground">
+              {i18n.t('history.count', { count: items.length })}
+            </span>
           </div>
           <div className="flex items-center gap-2">
-            <Button type="button" variant="ghost" size="sm" onClick={load}>{i18n.t('history.refresh')}</Button>
+            <Button type="button" variant="ghost" size="sm" className="gap-1.5" onClick={load}>
+              <RotateCw className="size-3.5" />
+              {i18n.t('history.refresh')}
+            </Button>
             <Button
               type="button"
               variant={confirmClear ? 'destructive' : 'outline'}
@@ -189,30 +212,38 @@ export function HistoryPage() {
             </Button>
           </div>
         </div>
+      </div>
 
+      <div className="mx-auto grid max-w-3xl gap-4 px-6 py-6">
         <div className="relative">
-          <Search size={15} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-400" />
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={i18n.t('history.placeholder')}
-            className="bg-white pl-8"
+            className="search-field h-9 pl-9"
           />
         </div>
 
         {loaded && filtered.length === 0 && (
-          <div className="grid place-items-center gap-2 rounded-lg border border-dashed border-neutral-200 bg-white py-16 text-center">
-            <Clock3 size={22} className="text-neutral-300" />
-            <p className="text-sm text-neutral-500">{items.length === 0 ? i18n.t('history.empty') : i18n.t('history.noMatch')}</p>
-            <p className="text-xs text-neutral-400">{i18n.t('history.emptyHint')}</p>
+          <div className="grid place-items-center gap-2 rounded-2xl border border-dashed border-border bg-bp-surface py-16 text-center">
+            <Clock3 className="size-6 text-muted-foreground/50" />
+            <p className="text-sm font-medium text-muted-foreground">
+              {items.length === 0 ? i18n.t('history.empty') : i18n.t('history.noMatch')}
+            </p>
+            <p className="text-xs text-muted-foreground/80">{i18n.t('history.emptyHint')}</p>
           </div>
         )}
 
         {groups.map(([key, entries]) => (
-          <section key={key} className="overflow-hidden rounded-lg border border-neutral-200 bg-white">
-            <h2 className="border-b border-neutral-100 bg-neutral-50 px-3 py-2 text-xs font-medium text-neutral-500">{dayLabel(key)}</h2>
-            <div className="divide-y divide-neutral-100">
-              {entries.map((entry) => <Row key={entry.id} entry={entry} remove={remove} />)}
+          <section key={key} className="overflow-hidden rounded-2xl border border-border bg-bp-surface">
+            <h2 className="border-b border-border/70 bg-bp-canvas/60 px-4 py-2 text-xs font-semibold text-muted-foreground">
+              {dayLabel(key)}
+            </h2>
+            <div className="divide-y divide-border/60">
+              {entries.map((entry) => (
+                <Row key={entry.id} entry={entry} remove={remove} />
+              ))}
             </div>
           </section>
         ))}
@@ -225,9 +256,7 @@ export function HistoryPage() {
           </div>
         )}
 
-        {items.length > 0 && (
-          <p className="pb-4 text-center text-xs text-neutral-400">{i18n.t('history.footer')}</p>
-        )}
+        {items.length > 0 && <p className="pb-4 text-center text-xs text-muted-foreground">{i18n.t('history.footer')}</p>}
       </div>
     </div>
   )

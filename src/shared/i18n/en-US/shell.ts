@@ -34,6 +34,13 @@ export const enShell: MessageShape<typeof zhShell> = {
     env: {
       editTitle: 'Edit environment name and note'
     },
+    control: {
+      agent: 'Agent is operating this tab',
+      agentShort: 'Agent',
+      handoff: 'Waiting for you',
+      handoffShort: 'Handoff',
+      handoffHint: 'Finish on the page to resume automatically'
+    },
     find: {
       placeholder: 'Find in page',
       action: 'Find',

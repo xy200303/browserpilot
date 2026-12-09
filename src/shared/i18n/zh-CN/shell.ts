@@ -31,6 +31,13 @@ export const zhShell = {
     env: {
       editTitle: '编辑环境名称和备注'
     },
+    control: {
+      agent: 'Agent 正在操作此标签',
+      agentShort: 'Agent 控屏',
+      handoff: '等待人工处理',
+      handoffShort: '待人工',
+      handoffHint: '在页面完成操作后将自动继续'
+    },
     find: {
       placeholder: '在当前页查找',
       action: '查找',

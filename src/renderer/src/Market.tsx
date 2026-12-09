@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Activity, Bot, CheckCircle2, Play, XCircle } from 'lucide-react'
 import type { UiState, WorkflowParam } from '../../shared/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -14,6 +15,7 @@ export function WorkflowUse({ workflow }: { workflow: UiState['workflows'][numbe
   const [inputs, setInputs] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
+  const [lastResult, setLastResult] = useState<RunResult | null>(null)
   const fields = groupParams(workflow.params)
   const setValue = (name: string, value: string): void => {
     setInputs((current) => ({ ...current, [name]: value }))
@@ -21,49 +23,113 @@ export function WorkflowUse({ workflow }: { workflow: UiState['workflows'][numbe
 
   return (
     <form
-      className="grid gap-3"
+      className="grid gap-4 rounded-2xl border border-border bg-bp-surface p-4"
       onSubmit={(event) => {
         event.preventDefault()
         setBusy(true)
         setNotice('')
-        void window.browser.runWorkflow({ workflow: workflow.id, inputs }).then((result) => {
-          setNotice(summarize(result))
-        }).catch((reason: unknown) => {
-          setNotice(reason instanceof Error ? reason.message : i18n.t('market.runFailed'))
-        }).finally(() => setBusy(false))
+        setLastResult(null)
+        void window.browser
+          .runWorkflow({ workflow: workflow.id, inputs })
+          .then((result) => {
+            setLastResult(result)
+            setNotice(summarize(result))
+          })
+          .catch((reason: unknown) => {
+            const err = reason instanceof Error ? reason.message : i18n.t('market.runFailed')
+            setLastResult({ ok: false, error: err })
+            setNotice(err)
+          })
+          .finally(() => setBusy(false))
       }}
     >
       {fields.length === 0 && <p className="text-xs text-muted-foreground">{i18n.t('market.noParams')}</p>}
-      {fields.map((field) => field.kind === 'time-range'
-        ? (
-          <div key={`${field.start.name}-${field.end.name}`} className="grid gap-2 sm:grid-cols-2">
-            <TimeField label={field.start.description || field.start.name} value={inputs[field.start.name] ?? ''} onChange={(value) => setValue(field.start.name, value)} />
-            <TimeField label={field.end.description || field.end.name} value={inputs[field.end.name] ?? ''} onChange={(value) => setValue(field.end.name, value)} />
+      {fields.map((field) =>
+        field.kind === 'time-range' ? (
+          <div key={`${field.start.name}-${field.end.name}`} className="grid gap-2.5 sm:grid-cols-2">
+            <TimeField
+              label={field.start.description || field.start.name}
+              value={inputs[field.start.name] ?? ''}
+              onChange={(value) => setValue(field.start.name, value)}
+            />
+            <TimeField
+              label={field.end.description || field.end.name}
+              value={inputs[field.end.name] ?? ''}
+              onChange={(value) => setValue(field.end.name, value)}
+            />
           </div>
+        ) : (
+          <ParamField
+            key={field.param.name}
+            param={field.param}
+            value={inputs[field.param.name] ?? ''}
+            onChange={(value) => setValue(field.param.name, value)}
+          />
         )
-        : <ParamField key={field.param.name} param={field.param} value={inputs[field.param.name] ?? ''} onChange={(value) => setValue(field.param.name, value)} />)}
-      <div className="flex gap-2">
-        <Button type="submit" disabled={busy}>{busy ? i18n.t('market.running') : i18n.t('market.run')}</Button>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        <Button type="submit" size="sm" className="gap-1.5" disabled={busy}>
+          <Play className="size-3.5 fill-current" />
+          {busy ? i18n.t('market.running') : i18n.t('market.run')}
+        </Button>
         <Button
           type="button"
           variant="outline"
+          size="sm"
+          className="gap-1.5"
           onClick={() => {
-            void window.browser.copyAgentPrompt(workflow.id).then(() => setNotice(i18n.t('market.copiedPrompt'))).catch((reason: unknown) => {
-              setNotice(reason instanceof Error ? reason.message : i18n.t('market.copyFailed'))
-            })
+            void window.browser
+              .copyAgentPrompt(workflow.id)
+              .then(() => {
+                setLastResult(null)
+                setNotice(i18n.t('market.copiedPrompt'))
+              })
+              .catch((reason: unknown) => {
+                setNotice(reason instanceof Error ? reason.message : i18n.t('market.copyFailed'))
+              })
           }}
         >
+          <Bot className="size-3.5" />
           {i18n.t('market.giveToAgent')}
         </Button>
         <Button
           type="button"
           variant="outline"
+          size="sm"
+          className="gap-1.5"
           onClick={() => void window.browser.openWorkflowRuns(workflow.id)}
         >
+          <Activity className="size-3.5" />
           {i18n.t('market.runs')}
         </Button>
       </div>
-      {notice && <p className="text-xs text-muted-foreground">{notice}</p>}
+
+      {lastResult ? (
+        <div
+          className={`grid gap-2 rounded-xl border p-3 text-xs ${
+            lastResult.ok === false
+              ? 'border-destructive/30 bg-destructive/10 text-destructive'
+              : 'border-bp-success/30 bg-bp-success/10 text-foreground'
+          }`}
+        >
+          <div className="flex items-center gap-1.5 font-medium">
+            {lastResult.ok === false ? (
+              <XCircle className="size-4 shrink-0 text-destructive" />
+            ) : (
+              <CheckCircle2 className="size-4 shrink-0 text-bp-success" />
+            )}
+            <span>{lastResult.ok === false ? lastResult.error || i18n.t('market.runFailed') : i18n.t('market.runDone')}</span>
+          </div>
+          {lastResult.outputs && Object.keys(lastResult.outputs).length > 0 && (
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-lg border border-border/70 bg-bp-surface p-2.5 font-mono text-[11px] text-foreground">
+              {JSON.stringify(lastResult.outputs, null, 2)}
+            </pre>
+          )}
+        </div>
+      ) : (
+        notice && <p className="text-xs text-muted-foreground">{notice}</p>
+      )}
     </form>
   )
 }
@@ -72,7 +138,7 @@ function ParamField({ param, value, onChange }: { param: WorkflowParam; value: s
   const label = param.description || param.name
   if (param.type === 'number') {
     return (
-      <Label className="grid gap-1 text-xs text-muted-foreground">
+      <Label className="grid gap-1.5 text-xs text-muted-foreground">
         {label}
         <Input type="number" className="solid-field" value={value} onChange={(event) => onChange(event.target.value)} />
       </Label>
@@ -82,46 +148,69 @@ function ParamField({ param, value, onChange }: { param: WorkflowParam; value: s
   if (param.type === 'time-range') return <TimeRangeField label={label} value={value} onChange={onChange} />
   if (param.type === 'select' && param.options.length) {
     return (
-      <fieldset className="grid gap-2">
+      <fieldset className="grid gap-1.5">
         <legend className="text-xs text-muted-foreground">{label}</legend>
-        <div className="flex flex-wrap gap-x-4 gap-y-2">
-          {param.options.map((option) => (
-            <label key={option} className="flex items-center gap-1.5 text-sm">
-              <input type="radio" name={param.name} checked={value === option} onChange={() => onChange(option)} />
-              {option}
-            </label>
-          ))}
+        <div className="flex flex-wrap gap-1.5 pt-1">
+          {param.options.map((option) => {
+            const active = value === option
+            return (
+              <button
+                key={option}
+                type="button"
+                onClick={() => onChange(option)}
+                className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                  active
+                    ? 'border-bp-agent bg-bp-agent/12 text-bp-agent'
+                    : 'border-border bg-bp-canvas text-foreground hover:bg-bp-surface-hover'
+                }`}
+              >
+                {option}
+              </button>
+            )
+          })}
         </div>
       </fieldset>
     )
   }
   if (param.type === 'checkbox' && param.options.length) {
-    const picked = new Set(value.split(',').map((item) => item.trim()).filter(Boolean))
+    const picked = new Set(
+      value
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean)
+    )
     return (
-      <fieldset className="grid gap-2">
+      <fieldset className="grid gap-1.5">
         <legend className="text-xs text-muted-foreground">{label}</legend>
-        <div className="flex flex-wrap gap-x-4 gap-y-2">
-          {param.options.map((option) => (
-            <label key={option} className="flex items-center gap-1.5 text-sm">
-              <input
-                type="checkbox"
-                checked={picked.has(option)}
-                onChange={(event) => {
+        <div className="flex flex-wrap gap-1.5 pt-1">
+          {param.options.map((option) => {
+            const active = picked.has(option)
+            return (
+              <button
+                key={option}
+                type="button"
+                onClick={() => {
                   const next = new Set(picked)
-                  if (event.target.checked) next.add(option)
-                  else next.delete(option)
+                  if (active) next.delete(option)
+                  else next.add(option)
                   onChange(param.options.filter((item) => next.has(item)).join(','))
                 }}
-              />
-              {option}
-            </label>
-          ))}
+                className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                  active
+                    ? 'border-bp-agent bg-bp-agent/12 text-bp-agent'
+                    : 'border-border bg-bp-canvas text-foreground hover:bg-bp-surface-hover'
+                }`}
+              >
+                {option}
+              </button>
+            )
+          })}
         </div>
       </fieldset>
     )
   }
   return (
-    <Label className="grid gap-1 text-xs text-muted-foreground">
+    <Label className="grid gap-1.5 text-xs text-muted-foreground">
       {label}
       <Input className="solid-field" value={value} onChange={(event) => onChange(event.target.value)} />
     </Label>
@@ -130,7 +219,7 @@ function ParamField({ param, value, onChange }: { param: WorkflowParam; value: s
 
 function TimeField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
   return (
-    <Label className="grid gap-1 text-xs text-muted-foreground">
+    <Label className="grid gap-1.5 text-xs text-muted-foreground">
       {label}
       <Input type="datetime-local" className="solid-field" value={toPicker(value)} onChange={(event) => onChange(fromPicker(event.target.value))} />
     </Label>
@@ -140,12 +229,24 @@ function TimeField({ label, value, onChange }: { label: string; value: string; o
 function TimeRangeField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
   const [start, end] = splitRange(value)
   return (
-    <fieldset className="grid gap-2">
+    <fieldset className="grid gap-1.5">
       <legend className="text-xs text-muted-foreground">{label}</legend>
       <div className="grid gap-2 sm:grid-cols-[1fr_auto_1fr] sm:items-center">
-        <Input type="datetime-local" className="solid-field" aria-label={i18n.t('market.timeFrom')} value={toPicker(start)} onChange={(event) => onChange(joinRange(fromPicker(event.target.value), end))} />
+        <Input
+          type="datetime-local"
+          className="solid-field"
+          aria-label={i18n.t('market.timeFrom')}
+          value={toPicker(start)}
+          onChange={(event) => onChange(joinRange(fromPicker(event.target.value), end))}
+        />
         <span className="text-center text-xs text-muted-foreground">{i18n.t('market.timeSeparator')}</span>
-        <Input type="datetime-local" className="solid-field" aria-label={i18n.t('market.timeTo')} value={toPicker(end)} onChange={(event) => onChange(joinRange(start, fromPicker(event.target.value)))} />
+        <Input
+          type="datetime-local"
+          className="solid-field"
+          aria-label={i18n.t('market.timeTo')}
+          value={toPicker(end)}
+          onChange={(event) => onChange(joinRange(start, fromPicker(event.target.value)))}
+        />
       </div>
     </fieldset>
   )
@@ -197,6 +298,8 @@ function joinRange(start: string, end: string): string {
 function summarize(result: RunResult): string {
   if (result.ok === false) return result.error || i18n.t('market.runFailed')
   const outputs = result.outputs ?? {}
-  const text = Object.entries(outputs).map(([key, value]) => `${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}`).join('；')
+  const text = Object.entries(outputs)
+    .map(([key, value]) => `${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}`)
+    .join('；')
   return text ? text.slice(0, 240) : i18n.t('market.runDone')
 }

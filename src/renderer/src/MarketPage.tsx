@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, Briefcase, ChartColumn, Globe, Plus, Search, SquareCheck, Trash2, Type, Workflow, X } from 'lucide-react'
+import { ArrowLeft, Briefcase, ChartColumn, Download, Globe, Play, Plus, Search, Trash2, Type, Upload, Workflow, X } from 'lucide-react'
 import { Dialog } from 'radix-ui'
 import type { UiState } from '../../shared/types'
 import { workflowSite } from '../../shared/icon'
@@ -57,7 +57,9 @@ export function MarketPage({ state: external }: { state?: UiState }) {
   const [importError, setImportError] = useState('')
   const [category, setCategory] = useState(ALL_CATEGORY)
   const [query, setQuery] = useState('')
-  const [installedOnly, setInstalledOnly] = useState(false)
+  const [installedOnly, setInstalledOnly] = useState(() => Boolean((external?.workflows.length ?? 0) > 0))
+  const [catalogLoading, setCatalogLoading] = useState(true)
+  const tabChosenRef = useRef(false)
   const [importOpen, setImportOpen] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<SavedWorkflow | null>(null)
   const [deleteError, setDeleteError] = useState('')
@@ -66,14 +68,20 @@ export function MarketPage({ state: external }: { state?: UiState }) {
 
   const load = (): void => {
     const seq = ++loadSeqRef.current
-    void window.browser.listMarket().then((result) => {
-      if (seq !== loadSeqRef.current) return
-      setItems(result.items)
-      setListError('')
-    }).catch((reason: unknown) => {
-      if (seq !== loadSeqRef.current) return
-      setListError(explain(reason, i18n.t('marketPage.catalogError')))
-    })
+    setCatalogLoading(true)
+    void window.browser
+      .listMarket()
+      .then((result) => {
+        if (seq !== loadSeqRef.current) return
+        setItems(result.items)
+        setListError('')
+        setCatalogLoading(false)
+      })
+      .catch((reason: unknown) => {
+        if (seq !== loadSeqRef.current) return
+        setListError(explain(reason, i18n.t('marketPage.catalogError')))
+        setCatalogLoading(false)
+      })
   }
 
   useEffect(() => {
@@ -81,6 +89,13 @@ export function MarketPage({ state: external }: { state?: UiState }) {
     void window.browser.getState().then(setLocal)
     return window.browser.onState(setLocal)
   }, [external])
+
+  useEffect(() => {
+    const count = (external ?? local)?.workflows.length ?? 0
+    if (!tabChosenRef.current && count > 0) {
+      setInstalledOnly(true)
+    }
+  }, [external, local])
 
   useEffect(() => {
     load()
@@ -94,9 +109,10 @@ export function MarketPage({ state: external }: { state?: UiState }) {
   const savedNames = new Set(saved.map((item) => item.name))
   const categories = [ALL_CATEGORY, ...items.map((item) => item.category).filter((name, index, list) => list.indexOf(name) === index)]
   const inCategory = category === ALL_CATEGORY ? items : items.filter((item) => item.category === category)
-  const savedVisible = (category === ALL_CATEGORY
-    ? saved
-    : saved.filter((workflow) => items.some((item) => item.name === workflow.name && item.category === category))
+  const savedVisible = (
+    category === ALL_CATEGORY
+      ? saved
+      : saved.filter((workflow) => items.some((item) => item.name === workflow.name && item.category === category))
   ).filter((workflow) => {
     const listed = items.find((item) => item.name === workflow.name)
     return hit(query, workflow.name, savedDescription(workflow, listed))
@@ -112,14 +128,18 @@ export function MarketPage({ state: external }: { state?: UiState }) {
     setBusy(key)
     setImportError('')
     setNotice('')
-    void window.browser.installMarket(input).then((savedName) => {
-      setNotice(i18n.t('marketPage.installedNotice', { name: savedName.name }))
-      setImportOpen(false)
-      setInstalledOnly(true)
-      setQuery('')
-    }).catch((reason: unknown) => {
-      setImportError(explain(reason, i18n.t('marketPage.installFailed')))
-    }).finally(() => setBusy(''))
+    void window.browser
+      .installMarket(input)
+      .then((savedName) => {
+        setNotice(i18n.t('marketPage.installedNotice', { name: savedName.name }))
+        setImportOpen(false)
+        setInstalledOnly(true)
+        setQuery('')
+      })
+      .catch((reason: unknown) => {
+        setImportError(explain(reason, i18n.t('marketPage.installFailed')))
+      })
+      .finally(() => setBusy(''))
   }
 
   const bringIn = (): void => {
@@ -127,15 +147,19 @@ export function MarketPage({ state: external }: { state?: UiState }) {
     setBusy('local')
     setImportError('')
     setNotice('')
-    void window.browser.importWorkflow().then((result) => {
-      if (result.canceled || !result.name) return
-      setNotice(i18n.t('marketPage.importedNotice', { name: result.name }))
-      setImportOpen(false)
-      setInstalledOnly(true)
-      setQuery('')
-    }).catch((reason: unknown) => {
-      setImportError(explain(reason, i18n.t('marketPage.importFailed')))
-    }).finally(() => setBusy(''))
+    void window.browser
+      .importWorkflow()
+      .then((result) => {
+        if (result.canceled || !result.name) return
+        setNotice(i18n.t('marketPage.importedNotice', { name: result.name }))
+        setImportOpen(false)
+        setInstalledOnly(true)
+        setQuery('')
+      })
+      .catch((reason: unknown) => {
+        setImportError(explain(reason, i18n.t('marketPage.importFailed')))
+      })
+      .finally(() => setBusy(''))
   }
 
   if (savedItem) {
@@ -143,8 +167,14 @@ export function MarketPage({ state: external }: { state?: UiState }) {
       <SavedDetail
         workflow={savedItem}
         notice={notice}
-        onBack={() => { setPicked(null); setNotice('') }}
-        onDeleted={() => { setNotice(i18n.t('marketPage.deletedNotice', { name: savedItem.name })); setPicked(null) }}
+        onBack={() => {
+          setPicked(null)
+          setNotice('')
+        }}
+        onDeleted={() => {
+          setNotice(i18n.t('marketPage.deletedNotice', { name: savedItem.name }))
+          setPicked(null)
+        }}
       />
     )
   }
@@ -157,74 +187,176 @@ export function MarketPage({ state: external }: { state?: UiState }) {
         busy={busy === catalogItem.slug}
         notice={notice}
         error={importError}
-        onBack={() => { setPicked(null); setNotice(''); setImportError('') }}
+        onBack={() => {
+          setPicked(null)
+          setNotice('')
+          setImportError('')
+        }}
         onInstall={() => install({ file: catalogItem.file, slug: catalogItem.slug }, catalogItem.slug)}
       />
     )
   }
 
   return (
-    <div ref={pageRef} className="relative flex h-full flex-col bg-white text-foreground">
-      <div className="flex items-center gap-2 px-5 pt-4">
-        <div className="relative min-w-0 flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={i18n.t('marketPage.searchPlaceholder')} className="search-field bg-background pl-8" />
+    <div ref={pageRef} className="relative flex h-full flex-col bg-bp-canvas text-foreground">
+      <div className="border-b border-border/80 bg-bp-surface/70 px-6 py-4">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-3">
+          <div className="inline-flex rounded-xl border border-border/80 bg-bp-canvas p-1">
+            <button
+              type="button"
+              onClick={() => {
+                tabChosenRef.current = true
+                setInstalledOnly(false)
+              }}
+              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                !installedOnly ? 'bg-bp-surface text-foreground' : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              {i18n.t('marketPage.catalog')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                tabChosenRef.current = true
+                setInstalledOnly(true)
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                installedOnly ? 'bg-bp-surface text-foreground' : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <span>{i18n.t('marketPage.installedOnly')}</span>
+              <span className="rounded-full bg-bp-agent/15 px-1.5 py-0 font-mono text-[10px] text-bp-agent">{saved.length}</span>
+            </button>
+          </div>
+
+          <div className="relative min-w-52 flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={i18n.t('marketPage.searchPlaceholder')}
+              className="search-field h-9 pl-9"
+            />
+          </div>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-9 gap-1.5"
+            onClick={() => {
+              setImportError('')
+              setImportOpen(true)
+            }}
+          >
+            <Upload className="size-3.5" />
+            {i18n.t('marketPage.import')}
+          </Button>
         </div>
-        <Button type="button" variant={installedOnly ? 'secondary' : 'outline'} className={installedOnly ? undefined : 'bg-white'} onClick={() => setInstalledOnly((value) => !value)}>
-          <SquareCheck />{i18n.t('marketPage.installedCount', { count: saved.length })}
-        </Button>
-        <Button type="button" variant="outline" className="bg-white" onClick={() => { setImportError(''); setImportOpen(true) }}>
-          <Plus />{i18n.t('marketPage.import')}
-        </Button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6">
-        <h2 className="pt-5 text-lg font-semibold">{installedOnly ? i18n.t('marketPage.installedOnly') : i18n.t('marketPage.catalog')}</h2>
-        <div className="flex flex-wrap gap-2 py-3">
-          {categories.map((name) => (
-            <Button key={name} type="button" size="sm" variant={category === name ? 'secondary' : 'ghost'} className="rounded-lg" onClick={() => setCategory(name)}>
-              {name === ALL_CATEGORY ? i18n.t('marketPage.all') : name}
-            </Button>
-          ))}
-        </div>
-        {notice && <p className="pb-3 text-xs text-muted-foreground">{notice}</p>}
-        {!installedOnly && listError && <p className="pb-3 text-sm text-muted-foreground">{listError}</p>}
-        {visible.length === 0 && (installedOnly || !listError) && (
-          <p className="text-sm text-muted-foreground">
-            {query.trim() ? i18n.t('marketPage.noMatch') : installedOnly ? i18n.t('marketPage.noneInstalled') : i18n.t('marketPage.noneAvailable')}
-          </p>
-        )}
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {installedOnly
-            ? savedVisible.map((workflow) => {
-              const listed = items.find((item) => item.name === workflow.name)
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+        <div className="mx-auto max-w-5xl">
+          <div className="flex flex-wrap items-center gap-1.5 pb-4">
+            {categories.map((name) => {
+              const active = category === name
               return (
-                <FlowCard
-                  key={workflow.id}
-                  name={workflow.name}
-                  description={savedDescription(workflow, listed)}
-                  icon={workflow.icon || listed?.icon}
-                  site={workflowSite(workflow.graph.nodes) || listed?.site || ''}
-                  mark={<Workflow className="size-4" />}
-                  onOpen={() => { setNotice(''); setPicked({ kind: 'saved', id: workflow.id }) }}
-                  onRemove={() => { setDeleteError(''); setPendingDelete(workflow) }}
-                />
+                <button
+                  key={name}
+                  type="button"
+                  onClick={() => setCategory(name)}
+                  className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                    active
+                      ? 'border-bp-agent bg-bp-agent/12 text-bp-agent'
+                      : 'border-border bg-bp-surface text-muted-foreground hover:bg-bp-surface-hover hover:text-foreground'
+                  }`}
+                >
+                  {name === ALL_CATEGORY ? i18n.t('marketPage.all') : name}
+                </button>
               )
-            })
-            : catalog.map((item) => (
-              <FlowCard
-                key={item.slug}
-                name={item.name}
-                description={item.description}
-                icon={item.icon}
-                site={item.site}
-                mark={<MarkIcon slug={item.slug} />}
-                busy={busy === item.slug}
-                onOpen={() => { setNotice(''); setImportError(''); setPicked({ kind: 'catalog', id: item.slug }) }}
-                onInstall={() => install({ file: item.file }, item.slug)}
-              />
-            ))}
+            })}
+          </div>
+
+          {notice && (
+            <div className="mb-4 rounded-xl border border-bp-success/30 bg-bp-success/10 px-3.5 py-2 text-xs font-medium text-bp-success">
+              {notice}
+            </div>
+          )}
+          {!installedOnly && listError && (
+            <div className="mb-4 rounded-xl border border-border bg-bp-surface px-3.5 py-2.5 text-xs text-muted-foreground">
+              {listError}
+            </div>
+          )}
+
+          {!installedOnly && catalogLoading && visible.length === 0 && (
+            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+              {[0, 1, 2].map((idx) => (
+                <div key={idx} className="h-36 animate-pulse rounded-2xl border border-border bg-bp-surface p-4" />
+              ))}
+            </div>
+          )}
+
+          {visible.length === 0 && (installedOnly || (!catalogLoading && !listError)) && (
+            <div className="grid place-items-center gap-2 rounded-2xl border border-dashed border-border bg-bp-surface py-16 text-center">
+              <Workflow className="size-6 text-muted-foreground/50" />
+              <p className="text-sm font-medium text-muted-foreground">
+                {query.trim()
+                  ? i18n.t('marketPage.noMatch')
+                  : installedOnly
+                    ? i18n.t('marketPage.noneInstalled')
+                    : i18n.t('marketPage.noneAvailable')}
+              </p>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+            {installedOnly
+              ? savedVisible.map((workflow) => {
+                  const listed = items.find((item) => item.name === workflow.name)
+                  const site = workflowSite(workflow.graph.nodes) || listed?.site || ''
+                  return (
+                    <FlowCard
+                      key={workflow.id}
+                      name={workflow.name}
+                      description={savedDescription(workflow, listed)}
+                      icon={workflow.icon || listed?.icon}
+                      site={site}
+                      badge={`${workflow.graph.nodes.length}N`}
+                      mark={<Workflow className="size-4" />}
+                      onOpen={() => {
+                        setNotice('')
+                        setPicked({ kind: 'saved', id: workflow.id })
+                      }}
+                      onCanvas={() => void window.browser.openWorkflow(workflow.id)}
+                      onRemove={() => {
+                        setDeleteError('')
+                        setPendingDelete(workflow)
+                      }}
+                    />
+                  )
+                })
+              : catalog.map((item) => (
+                  <FlowCard
+                    key={item.slug}
+                    name={item.name}
+                    description={item.description}
+                    icon={item.icon}
+                    site={item.site}
+                    badge={item.category}
+                    mark={<MarkIcon slug={item.slug} />}
+                    busy={busy === item.slug}
+                    onOpen={() => {
+                      setNotice('')
+                      setImportError('')
+                      setPicked({ kind: 'catalog', id: item.slug })
+                    }}
+                    onInstall={() => install({ file: item.file, slug: item.slug }, item.slug)}
+                  />
+                ))}
+          </div>
         </div>
       </div>
+
       {pageRef.current && (
         <ImportDialog
           container={pageRef.current}
@@ -243,18 +375,24 @@ export function MarketPage({ state: external }: { state?: UiState }) {
           name={pendingDelete?.name ?? ''}
           busy={busy === 'delete'}
           error={deleteError}
-          onOpenChange={(open) => { if (!open) setPendingDelete(null) }}
+          onOpenChange={(open) => {
+            if (!open) setPendingDelete(null)
+          }}
           onConfirm={() => {
             if (!pendingDelete) return
             const target = pendingDelete
             setBusy('delete')
             setDeleteError('')
-            void window.browser.deleteWorkflow(target.id).then(() => {
-              setNotice(i18n.t('marketPage.deletedNotice', { name: target.name }))
-              setPendingDelete(null)
-            }).catch((reason: unknown) => {
-              setDeleteError(explain(reason, i18n.t('marketPage.deleteFailed')))
-            }).finally(() => setBusy(''))
+            void window.browser
+              .deleteWorkflow(target.id)
+              .then(() => {
+                setNotice(i18n.t('marketPage.deletedNotice', { name: target.name }))
+                setPendingDelete(null)
+              })
+              .catch((reason: unknown) => {
+                setDeleteError(explain(reason, i18n.t('marketPage.deleteFailed')))
+              })
+              .finally(() => setBusy(''))
           }}
         />
       )}
@@ -267,55 +405,107 @@ function MarkIcon({ slug }: { slug: string }) {
   return <Mark className="size-4" />
 }
 
+function hostText(site?: string): string {
+  if (!site) return ''
+  try {
+    return new URL(site.startsWith('http') ? site : `https://${site}`).hostname.replace(/^www\./, '')
+  } catch {
+    return site
+  }
+}
+
 function FlowCard({
   name,
   description,
   icon,
   site,
+  badge,
   mark,
   busy,
   onOpen,
   onInstall,
+  onCanvas,
   onRemove
 }: {
   name: string
   description: string
   icon?: string
   site?: string
+  badge?: string
   mark: ReactNode
   busy?: boolean
   onOpen: () => void
   onInstall?: () => void
+  onCanvas?: () => void
   onRemove?: () => void
 }) {
+  const host = hostText(site)
   return (
-    <div className="rounded-xl border bg-white p-4">
+    <article className="group flex flex-col justify-between rounded-2xl border border-border bg-bp-surface p-4 transition-colors hover:border-bp-agent/45">
       <div className="flex items-start gap-3">
         <button type="button" className="border-0 bg-transparent p-0" onClick={onOpen} aria-label={name}>
-          <WorkflowMark icon={icon} site={site}>{mark}</WorkflowMark>
+          <WorkflowMark icon={icon} site={site}>
+            {mark}
+          </WorkflowMark>
         </button>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <button type="button" className="min-w-0 flex-1 truncate border-0 bg-transparent p-0 text-left text-sm font-medium" onClick={onOpen}>
+            <button
+              type="button"
+              className="min-w-0 flex-1 truncate border-0 bg-transparent p-0 text-left text-sm font-semibold text-foreground group-hover:text-bp-agent"
+              onClick={onOpen}
+            >
               {name}
             </button>
-            {onInstall && (
-              <Button type="button" variant="outline" size="icon-sm" title={i18n.t('marketPage.install')} disabled={busy} onClick={onInstall}>
-                <Plus />
-              </Button>
-            )}
-            {onRemove && (
-              <Button type="button" variant="outline" size="icon-sm" title={i18n.t('marketPage.delete')} onClick={onRemove}>
-                <Trash2 />
-              </Button>
+            {badge && (
+              <span className="shrink-0 rounded-md bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                {badge}
+              </span>
             )}
           </div>
-          <button type="button" className="mt-1 line-clamp-2 w-full border-0 bg-transparent p-0 text-left text-xs leading-5 text-muted-foreground" onClick={onOpen}>
+          {host && <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">{host}</div>}
+          <button
+            type="button"
+            className="mt-1.5 line-clamp-2 w-full border-0 bg-transparent p-0 text-left text-xs leading-relaxed text-muted-foreground"
+            onClick={onOpen}
+          >
             {description || i18n.t('marketPage.noDescription')}
           </button>
         </div>
       </div>
-    </div>
+
+      <div className="mt-3.5 flex items-center justify-end gap-1.5 border-t border-border/60 pt-2.5">
+        {onInstall && (
+          <Button type="button" variant="secondary" size="xs" className="gap-1" disabled={busy} onClick={onInstall}>
+            <Plus className="size-3" />
+            {busy ? i18n.t('marketPage.installing') : i18n.t('marketPage.install')}
+          </Button>
+        )}
+        {onCanvas && (
+          <>
+            <Button type="button" variant="secondary" size="xs" className="gap-1" onClick={onOpen}>
+              <Play className="size-3 fill-current" />
+              {i18n.t('market.run')}
+            </Button>
+            <Button type="button" variant="outline" size="xs" onClick={onCanvas}>
+              {i18n.t('marketPage.openCanvas')}
+            </Button>
+          </>
+        )}
+        {onRemove && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            className="ml-auto text-muted-foreground hover:text-destructive"
+            title={i18n.t('marketPage.delete')}
+            onClick={onRemove}
+          >
+            <Trash2 className="size-3.5" />
+          </Button>
+        )}
+      </div>
+    </article>
   )
 }
 
@@ -339,14 +529,20 @@ function DeleteDialog({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal container={container}>
-        <Dialog.Overlay className="absolute inset-0 z-20 bg-black/30" />
-        <Dialog.Content className="absolute top-1/2 left-1/2 z-20 w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-xl border bg-white p-4 shadow-lg">
-          <Dialog.Title className="text-base font-medium">{i18n.t('marketPage.deleteTitle')}</Dialog.Title>
-          <Dialog.Description className="mt-2 text-sm text-muted-foreground">{i18n.t('marketPage.deleteDetail', { name })}</Dialog.Description>
-          {error && <p className="mt-3 text-xs text-muted-foreground">{error}</p>}
+        <Dialog.Overlay className="absolute inset-0 z-20 bg-black/35 dark:bg-black/55" />
+        <Dialog.Content className="bp-popup-shadow absolute top-1/2 left-1/2 z-20 w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-bp-elevated p-5 text-foreground">
+          <Dialog.Title className="text-base font-semibold">{i18n.t('marketPage.deleteTitle')}</Dialog.Title>
+          <Dialog.Description className="mt-2 text-xs leading-relaxed text-muted-foreground">
+            {i18n.t('marketPage.deleteDetail', { name })}
+          </Dialog.Description>
+          {error && <p className="mt-3 text-xs text-destructive">{error}</p>}
           <div className="mt-4 flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{i18n.t('shell.common.cancel')}</Button>
-            <Button type="button" variant="destructive" disabled={busy} onClick={onConfirm}>{busy ? i18n.t('marketPage.deleting') : i18n.t('marketPage.delete')}</Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+              {i18n.t('shell.common.cancel')}
+            </Button>
+            <Button type="button" variant="destructive" size="sm" disabled={busy} onClick={onConfirm}>
+              {busy ? i18n.t('marketPage.deleting') : i18n.t('marketPage.delete')}
+            </Button>
           </div>
         </Dialog.Content>
       </Dialog.Portal>
@@ -375,11 +571,14 @@ function ImportDialog({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal container={container}>
-        <Dialog.Overlay className="absolute inset-0 z-20 bg-black/30" />
-        <Dialog.Content className="absolute top-1/2 left-1/2 z-20 w-[min(28rem,calc(100%-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-xl border bg-white p-4 shadow-lg">
+        <Dialog.Overlay className="absolute inset-0 z-20 bg-black/35 dark:bg-black/55" />
+        <Dialog.Content className="bp-popup-shadow absolute top-1/2 left-1/2 z-20 w-[min(28rem,calc(100%-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-bp-elevated p-5 text-foreground">
           <div className="flex items-center justify-between gap-3">
-            <Dialog.Title className="text-base font-medium">{i18n.t('marketPage.import')}</Dialog.Title>
-            <Dialog.Close className="grid size-7 place-items-center rounded-lg text-muted-foreground hover:bg-muted" aria-label={i18n.t('shell.common.close')}>
+            <Dialog.Title className="text-base font-semibold">{i18n.t('marketPage.import')}</Dialog.Title>
+            <Dialog.Close
+              className="grid size-7 place-items-center rounded-lg text-muted-foreground hover:bg-bp-surface-hover hover:text-foreground"
+              aria-label={i18n.t('shell.common.close')}
+            >
               <X className="size-4" />
             </Dialog.Close>
           </div>
@@ -392,17 +591,26 @@ function ImportDialog({
               onUrl(url.trim())
             }}
           >
-            <Label>{i18n.t('marketPage.importOnline')}</Label>
+            <Label className="text-xs text-muted-foreground">{i18n.t('marketPage.importOnline')}</Label>
             <div className="flex gap-2">
-              <Input value={url} onChange={(event) => setUrl(event.target.value)} placeholder={i18n.t('marketPage.importUrlPlaceholder')} className="search-field min-w-0 flex-1 bg-background" />
-              <Button type="submit" disabled={busy}>{busy ? i18n.t('marketPage.importing') : i18n.t('marketPage.import')}</Button>
+              <Input
+                value={url}
+                onChange={(event) => setUrl(event.target.value)}
+                placeholder={i18n.t('marketPage.importUrlPlaceholder')}
+                className="search-field min-w-0 flex-1"
+              />
+              <Button type="submit" size="sm" disabled={busy}>
+                {busy ? i18n.t('marketPage.importing') : i18n.t('marketPage.import')}
+              </Button>
             </div>
           </form>
           <div className="mt-4 grid gap-2">
-            <Label>{i18n.t('marketPage.importLocal')}</Label>
-            <Button type="button" variant="outline" onClick={onLocal}>{i18n.t('marketPage.pickJson')}</Button>
+            <Label className="text-xs text-muted-foreground">{i18n.t('marketPage.importLocal')}</Label>
+            <Button type="button" variant="outline" size="sm" onClick={onLocal}>
+              {i18n.t('marketPage.pickJson')}
+            </Button>
           </div>
-          {error && <p className="mt-3 text-xs text-muted-foreground">{error}</p>}
+          {error && <p className="mt-3 text-xs text-destructive">{error}</p>}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
@@ -428,23 +636,41 @@ function MarketDetail({
 }) {
   const source = markSource(item, installed)
   return (
-    <div className="h-full overflow-y-auto bg-white text-foreground">
-      <div className="border-b px-4 py-3">
-        <Button type="button" variant="ghost" size="sm" onClick={onBack}><ArrowLeft />{i18n.t('marketPage.back')}</Button>
+    <div className="h-full overflow-y-auto bg-bp-canvas text-foreground">
+      <div className="border-b border-border/80 bg-bp-surface/70 px-6 py-3">
+        <div className="mx-auto max-w-3xl">
+          <Button type="button" variant="ghost" size="sm" className="gap-1.5" onClick={onBack}>
+            <ArrowLeft className="size-4" />
+            {i18n.t('marketPage.back')}
+          </Button>
+        </div>
       </div>
-      <div className="grid max-w-xl gap-4 px-4 py-4">
-        <div className="flex items-start gap-3">
-          <WorkflowMark icon={source.icon} site={source.site} large><MarkIcon slug={item.slug} /></WorkflowMark>
-          <div className="min-w-0">
-            <h1 className="text-base font-medium">{item.name}</h1>
-            <p className="mt-1 text-xs text-muted-foreground">{item.category} · {item.author}</p>
+      <div className="mx-auto grid max-w-3xl gap-5 px-6 py-6">
+        <div className="flex items-start gap-3.5 rounded-2xl border border-border bg-bp-surface p-5">
+          <WorkflowMark icon={source.icon} site={source.site} large>
+            <MarkIcon slug={item.slug} />
+          </WorkflowMark>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-base font-semibold">{item.name}</h1>
+              <span className="rounded-md bg-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                {item.category}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">{item.author}</p>
+            <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground">{item.description}</p>
+            {!installed && (
+              <div className="mt-4">
+                <Button type="button" size="sm" disabled={busy} onClick={onInstall}>
+                  {busy ? i18n.t('marketPage.installing') : i18n.t('marketPage.install')}
+                </Button>
+              </div>
+            )}
           </div>
         </div>
-        <p className="text-sm text-muted-foreground">{item.description}</p>
-        {!installed && <Button type="button" disabled={busy} onClick={onInstall}>{busy ? i18n.t('marketPage.installing') : i18n.t('marketPage.install')}</Button>}
         {installed && <SavedActions workflow={installed} />}
-        {notice && <p className="text-xs text-muted-foreground">{notice}</p>}
-        {error && <p className="text-xs text-muted-foreground">{error}</p>}
+        {notice && <p className="text-xs text-bp-success">{notice}</p>}
+        {error && <p className="text-xs text-destructive">{error}</p>}
       </div>
     </div>
   )
@@ -455,25 +681,54 @@ function markSource(item: MarketItem, local?: SavedWorkflow): { icon: string; si
   return { icon: local?.icon || item.icon, site: fromGraph || item.site }
 }
 
-function SavedDetail({ workflow, notice, onBack, onDeleted }: { workflow: SavedWorkflow; notice: string; onBack: () => void; onDeleted: () => void }) {
+function SavedDetail({
+  workflow,
+  notice,
+  onBack,
+  onDeleted
+}: {
+  workflow: SavedWorkflow
+  notice: string
+  onBack: () => void
+  onDeleted: () => void
+}) {
   const rootRef = useRef<HTMLDivElement>(null)
   const [ask, setAsk] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   return (
-    <div ref={rootRef} className="relative h-full overflow-y-auto bg-white text-foreground">
-      <div className="border-b px-4 py-3">
-        <Button type="button" variant="ghost" size="sm" onClick={onBack}><ArrowLeft />{i18n.t('marketPage.back')}</Button>
-      </div>
-      <div className="grid max-w-xl gap-4 px-4 py-4">
-        <div className="flex items-start gap-3">
-          <WorkflowMark icon={workflow.icon} site={workflowSite(workflow.graph.nodes)} large><Workflow className="size-5" /></WorkflowMark>
-          <div className="min-w-0">
-            <h1 className="text-base font-medium">{workflow.name}</h1>
-            <p className="mt-1 text-xs text-muted-foreground">{workflow.remark || workflow.params.map((param) => param.name).join(', ') || i18n.t('marketPage.noDescription')}</p>
-          </div>
+    <div ref={rootRef} className="relative h-full overflow-y-auto bg-bp-canvas text-foreground">
+      <div className="border-b border-border/80 bg-bp-surface/70 px-6 py-3">
+        <div className="mx-auto max-w-3xl">
+          <Button type="button" variant="ghost" size="sm" className="gap-1.5" onClick={onBack}>
+            <ArrowLeft className="size-4" />
+            {i18n.t('marketPage.back')}
+          </Button>
         </div>
-        <SavedActions workflow={workflow} extra={notice} onDelete={() => { setError(''); setAsk(true) }} />
+      </div>
+      <div className="mx-auto grid max-w-3xl gap-4 px-6 py-6">
+        <div className="flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-border bg-bp-surface p-5">
+          <div className="flex min-w-0 items-start gap-3.5">
+            <WorkflowMark icon={workflow.icon} site={workflowSite(workflow.graph.nodes)} large>
+              <Workflow className="size-5" />
+            </WorkflowMark>
+            <div className="min-w-0">
+              <h1 className="text-base font-semibold">{workflow.name}</h1>
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                {workflow.remark || workflow.params.map((param) => param.name).join(', ') || i18n.t('marketPage.noDescription')}
+              </p>
+            </div>
+          </div>
+          <SavedHeaderButtons
+            workflow={workflow}
+            onDelete={() => {
+              setError('')
+              setAsk(true)
+            }}
+          />
+        </div>
+        <WorkflowUse workflow={workflow} />
+        {notice && <p className="text-xs text-muted-foreground">{notice}</p>}
       </div>
       {rootRef.current && (
         <DeleteDialog
@@ -486,9 +741,13 @@ function SavedDetail({ workflow, notice, onBack, onDeleted }: { workflow: SavedW
           onConfirm={() => {
             setBusy(true)
             setError('')
-            void window.browser.deleteWorkflow(workflow.id).then(() => onDeleted()).catch((reason: unknown) => {
-              setError(explain(reason, i18n.t('marketPage.deleteFailed')))
-            }).finally(() => setBusy(false))
+            void window.browser
+              .deleteWorkflow(workflow.id)
+              .then(() => onDeleted())
+              .catch((reason: unknown) => {
+                setError(explain(reason, i18n.t('marketPage.deleteFailed')))
+              })
+              .finally(() => setBusy(false))
           }}
         />
       )}
@@ -496,30 +755,51 @@ function SavedDetail({ workflow, notice, onBack, onDeleted }: { workflow: SavedW
   )
 }
 
-function SavedActions({ workflow, extra, onDelete }: { workflow: SavedWorkflow; extra?: string; onDelete?: () => void }) {
+function SavedHeaderButtons({ workflow, onDelete }: { workflow: SavedWorkflow; onDelete?: () => void }) {
   const [notice, setNotice] = useState('')
-  const text = extra || notice
   return (
-    <>
-      <div className="flex gap-2">
-        <Button type="button" variant="outline" onClick={() => void window.browser.openWorkflow(workflow.id)}>{i18n.t('marketPage.openCanvas')}</Button>
+    <div className="flex flex-col items-end gap-1.5">
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" size="sm" onClick={() => void window.browser.openWorkflow(workflow.id)}>
+          {i18n.t('marketPage.openCanvas')}
+        </Button>
         <Button
           type="button"
           variant="outline"
+          size="sm"
+          className="gap-1"
           onClick={() => {
-            void window.browser.exportWorkflow(workflow.id).then((result) => {
-              if (!result.canceled && result.path) setNotice(i18n.t('marketPage.exportedNotice', { name: result.name }))
-            }).catch((reason: unknown) => {
-              setNotice(explain(reason, i18n.t('marketPage.exportFailed')))
-            })
+            void window.browser
+              .exportWorkflow(workflow.id)
+              .then((result) => {
+                if (!result.canceled && result.path) setNotice(i18n.t('marketPage.exportedNotice', { name: result.name }))
+              })
+              .catch((reason: unknown) => {
+                setNotice(explain(reason, i18n.t('marketPage.exportFailed')))
+              })
           }}
         >
+          <Download className="size-3.5" />
           {i18n.t('marketPage.export')}
         </Button>
-        {onDelete && <Button type="button" variant="outline" onClick={onDelete}>{i18n.t('marketPage.delete')}</Button>}
+        {onDelete && (
+          <Button type="button" variant="outline" size="sm" className="text-destructive hover:text-destructive" onClick={onDelete}>
+            {i18n.t('marketPage.delete')}
+          </Button>
+        )}
+      </div>
+      {notice && <p className="text-[11px] text-muted-foreground">{notice}</p>}
+    </div>
+  )
+}
+
+function SavedActions({ workflow }: { workflow: SavedWorkflow }) {
+  return (
+    <>
+      <div className="flex justify-end">
+        <SavedHeaderButtons workflow={workflow} />
       </div>
       <WorkflowUse workflow={workflow} />
-      {text && <p className="text-xs text-muted-foreground">{text}</p>}
     </>
   )
 }

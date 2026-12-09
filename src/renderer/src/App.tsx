@@ -1,6 +1,26 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react'
+import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react'
 import i18n from './i18n'
-import { ChevronLeft, ChevronRight, Minus, Moon, Plus, Square, TriangleAlert, Volume2, VolumeX, X } from 'lucide-react'
+import {
+  Activity,
+  Bookmark,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Clock3,
+  Download,
+  Hand,
+  Minus,
+  Moon,
+  Plus,
+  Search,
+  Settings,
+  Square,
+  TriangleAlert,
+  Volume2,
+  VolumeX,
+  Workflow,
+  X
+} from 'lucide-react'
 import type { TabInfo, UiState } from '../../shared/types'
 import { useTranslation } from 'react-i18next'
 import { workflowPage } from '../../shared/market'
@@ -8,6 +28,7 @@ import { Button } from '@/components/ui/button'
 import { TipButton } from '@/components/ui/tip-button'
 import { Input } from '@/components/ui/input'
 import { AddressBar } from './AddressBar'
+import { envAccentColor } from './theme'
 
 // 页面按需加载：工作流编辑器带着 @xyflow（约 360KB），不该在启动时就解析
 const MarketPage = lazy(() => import('./MarketPage').then((mod) => ({ default: mod.MarketPage })))
@@ -80,7 +101,6 @@ export function App() {
         if (!mime) throw new Error(i18n.t('shell.screen.noMp4'))
         recordMime = mime
         const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: false })
-        // 这条轨道不接到一个正在播放的 video 上时，录出来是空的。
         recordPreview = document.createElement('video')
         recordPreview.srcObject = stream
         recordPreview.muted = true
@@ -92,7 +112,6 @@ export function App() {
         recorder = new MediaRecorder(stream, { mimeType: mime })
         recorder.ondataavailable = (event) => {
           if (!event.data.size) return
-          // 分片直接落盘，单帧失败不污染后续队列以免 onstop 死锁
           recordQueue = recordQueue
             .then(async () => {
               const data = new Uint8Array(await event.data.arrayBuffer())
@@ -149,7 +168,17 @@ export function App() {
     prevActiveIdRef.current = active?.id
     if (!tabChanged && document.activeElement === addressRef.current) return
     if (active?.kind === 'page') setAddress(active.url.startsWith('data:') ? '' : active.url)
-    if (active?.kind === 'market' || active?.kind === 'settings' || active?.kind === 'workflow' || active?.kind === 'downloads' || active?.kind === 'runs' || active?.kind === 'history' || active?.kind === 'bookmarks') setAddress('')
+    if (
+      active?.kind === 'market' ||
+      active?.kind === 'settings' ||
+      active?.kind === 'workflow' ||
+      active?.kind === 'downloads' ||
+      active?.kind === 'runs' ||
+      active?.kind === 'history' ||
+      active?.kind === 'bookmarks'
+    ) {
+      setAddress('')
+    }
   }, [active?.id, active?.url, active?.kind])
 
   useEffect(() => {
@@ -178,15 +207,31 @@ export function App() {
     }
   }, [state?.layout, state?.railPinned, active?.kind, findOpen, state?.handoffMessage])
 
-  if (!state) return <div className="h-full bg-white" />
+  if (!state) return <div className="h-full bg-bp-chrome" />
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col bg-bp-chrome text-foreground">
       <TitleRow state={state} />
       <AddressBar state={state} active={active} address={address} setAddress={setAddress} addressRef={addressRef} onReloadBuiltin={bumpReload} />
-      {state.handoffMessage && <div className="bg-amber-50 px-4 py-2 text-sm text-amber-900">{state.handoffMessage}</div>}
+      {state.handoffMessage && <HandoffBanner message={state.handoffMessage} />}
       {findOpen && <FindBar findText={findText} setFindText={setFindText} setFindOpen={setFindOpen} />}
       <PageSurface state={state} active={active} contentRef={contentRef} reloadKey={active ? reloads[active.id] ?? 0 : 0} />
+    </div>
+  )
+}
+
+function HandoffBanner({ message }: { message: string }) {
+  const { t } = useTranslation()
+  return (
+    <div className="flex items-center gap-3 border-b border-amber-500/25 bg-amber-500/12 px-4 py-2 text-xs text-foreground">
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-300">
+        <Hand className="size-3.5" />
+        {t('shell.control.handoff')}
+      </span>
+      <span className="min-w-0 flex-1 truncate font-medium text-amber-950 dark:text-amber-100">{message}</span>
+      <span className="hidden shrink-0 text-[11px] text-amber-800/80 sm:inline dark:text-amber-200/75">
+        {t('shell.control.handoffHint')}
+      </span>
     </div>
   )
 }
@@ -209,9 +254,9 @@ function TabStrip({ state }: { state: UiState }) {
     const grouped = state.groups.flatMap((group) => byGroup.get(group.id) ?? [])
     return { pinnedTabs: pinned, looseTabs: loose, orderedTabs: [...pinned, ...grouped, ...loose] }
   }, [state.tabs, state.groups])
-  const lastTabId = orderedTabs.length ? orderedTabs[orderedTabs.length - 1].id : ''
   const [canLeft, setCanLeft] = useState(false)
   const [canRight, setCanRight] = useState(false)
+
   useEffect(() => {
     const el = stripRef.current
     if (!el) return
@@ -228,38 +273,48 @@ function TabStrip({ state }: { state: UiState }) {
       el.removeEventListener('scroll', update)
     }
   }, [])
+
   useEffect(() => {
     const el = stripRef.current
     if (!el) return
     setCanLeft(el.scrollLeft > 1)
     setCanRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 1)
   }, [state.tabs.length, state.groups.length])
+
   const scrollStrip = (delta: number): void => {
     stripRef.current?.scrollBy({ left: delta, behavior: 'smooth' })
   }
+
   const activeId = orderedTabs.find((tab) => tab.active)?.id ?? ''
-  // 切到被溢出滚出去的标签时，把它滚回视野内
   useEffect(() => {
     const strip = stripRef.current
     if (!strip || !activeId) return
-    const tab = strip.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
-    if (!tab) return
-    tab.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    // 用键盘关掉当前标签时焦点会掉到 body，这里把它还给新的活动标签；
-    // 只在焦点本来就在标签条里时才抢，避免从地址栏或页面把焦点夺过来
-    if (document.activeElement?.getAttribute('role') === 'tab') tab.focus()
-  }, [activeId])
+    const raf = window.requestAnimationFrame(() => {
+      const tab = strip.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+      if (!tab) return
+      tab.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      if (document.activeElement?.getAttribute('role') === 'tab') tab.focus()
+    })
+    return () => window.cancelAnimationFrame(raf)
+  }, [activeId, orderedTabs.length, canLeft, canRight])
+
   return (
-    <div className="flex min-w-0 flex-1 items-end">
+    <div className="flex min-w-0 shrink items-end gap-0.5">
       {canLeft && (
-        <TipButton label={t('shell.tabs.scrollLeft')} variant="ghost" size="icon" className="no-drag mb-0 h-7 w-5 shrink-0 rounded-full" onClick={() => scrollStrip(-240)}>
-          <ChevronLeft />
+        <TipButton
+          label={t('shell.tabs.scrollLeft')}
+          variant="ghost"
+          size="icon"
+          className="no-drag mb-1 h-7 w-6 shrink-0 rounded-md text-muted-foreground hover:text-foreground"
+          onClick={() => scrollStrip(-240)}
+        >
+          <ChevronLeft className="size-4" />
         </TipButton>
       )}
       <div
         ref={stripRef}
         role="tablist"
-        className="drag flex min-w-0 flex-1 items-end gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="no-drag flex min-w-0 shrink items-end gap-0.5 overflow-x-auto pt-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         onKeyDown={(event) => {
           const index = orderedTabs.findIndex((tab) => tab.active)
           if (index < 0) return
@@ -293,15 +348,16 @@ function TabStrip({ state }: { state: UiState }) {
         }}
       >
         {pinnedTabs.map((tab) => (
-          <TabButton key={tab.id} tab={tab} hideDivider={tab.id === lastTabId} />
+          <TabButton key={tab.id} tab={tab} compact />
         ))}
         {state.groups.map((group) => {
           const members = state.tabs.filter((tab) => tab.groupId === group.id && !tab.pinned)
+          if (!members.length) return null
           return (
             <div
               key={group.id}
-              className="no-drag mb-0 flex items-end gap-1 rounded-t-lg px-1"
-              style={{ boxShadow: `inset 0 -2px 0 ${group.color}` }}
+              className="no-drag flex min-w-0 shrink items-end gap-1 rounded-t-xl px-1.5 pt-0.5"
+              style={{ backgroundColor: `${group.color}14` }}
               onDragOver={(event) => event.preventDefault()}
               onDrop={(event) => {
                 event.stopPropagation()
@@ -309,24 +365,49 @@ function TabStrip({ state }: { state: UiState }) {
                 if (tabId) void window.browser.assignGroup({ tabId, groupId: group.id })
               }}
             >
-              <span className="mb-1 max-w-16 truncate px-1 text-xs" style={{ color: group.color }}>{group.name}</span>
+              <span
+                className="mb-1.5 inline-flex max-w-20 shrink-0 items-center gap-1 truncate rounded-md px-1.5 py-0.5 text-[11px] font-medium"
+                style={{ backgroundColor: `${group.color}24`, color: group.color }}
+              >
+                <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: group.color }} />
+                <span className="truncate">{group.name}</span>
+              </span>
               {members.map((tab) => (
-                <TabButton key={tab.id} tab={tab} hideDivider={tab.id === lastTabId} />
+                <TabButton key={tab.id} tab={tab} />
               ))}
             </div>
           )
         })}
-        {looseTabs.map((tab) => (
-          <TabButton key={tab.id} tab={tab} hideDivider={tab.id === lastTabId} />
-        ))}
+        {looseTabs.map((tab, index) => {
+          const nextTab = looseTabs[index + 1]
+          const showDivider = Boolean(nextTab && !tab.active && !nextTab.active)
+          return (
+            <Fragment key={tab.id}>
+              <TabButton tab={tab} />
+              {showDivider && <span className="mx-0.5 mb-2.5 h-3.5 w-px shrink-0 bg-border/85" aria-hidden="true" />}
+            </Fragment>
+          )
+        })}
       </div>
       {canRight && (
-        <Button variant="ghost" size="icon" className="no-drag mb-0 h-7 w-5 shrink-0 rounded-full" title={t('shell.tabs.scrollRight')} onClick={() => scrollStrip(240)}>
-          <ChevronRight />
+        <Button
+          variant="ghost"
+          size="icon"
+          className="no-drag mb-1 h-7 w-6 shrink-0 rounded-md text-muted-foreground hover:text-foreground"
+          title={t('shell.tabs.scrollRight')}
+          onClick={() => scrollStrip(240)}
+        >
+          <ChevronRight className="size-4" />
         </Button>
       )}
-      <TipButton label={t('shell.tabs.new')} variant="ghost" size="icon" className="no-drag shrink-0" onClick={() => void window.browser.newTab()}>
-        <Plus />
+      <TipButton
+        label={t('shell.tabs.new')}
+        variant="ghost"
+        size="icon"
+        className="no-drag mb-1 ml-0.5 size-7 shrink-0 rounded-full text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground"
+        onClick={() => void window.browser.newTab()}
+      >
+        <Plus className="size-4" />
       </TipButton>
     </div>
   )
@@ -335,47 +416,94 @@ function TabStrip({ state }: { state: UiState }) {
 function WindowButtons({ maximized }: { maximized: boolean }) {
   const { t } = useTranslation()
   return (
-    <div className="no-drag flex shrink-0">
-      <Button variant="ghost" className="h-10 w-12 rounded-none" title={t('shell.window.minimize')} onClick={() => void window.browser.minimize()}><Minus /></Button>
-      <Button variant="ghost" className="h-10 w-12 rounded-none" title={maximized ? t('shell.window.restore') : t('shell.window.maximize')} onClick={() => void window.browser.toggleMaximize()}><Square /></Button>
-      <Button variant="ghost" className="h-10 w-12 rounded-none hover:bg-destructive hover:text-white" title={t('shell.window.close')} onClick={() => void window.browser.closeWindow()}><X /></Button>
+    <div className="no-drag flex shrink-0 items-stretch">
+      <Button
+        variant="ghost"
+        className="h-10 w-11 rounded-none text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground"
+        title={t('shell.window.minimize')}
+        onClick={() => void window.browser.minimize()}
+      >
+        <Minus className="size-3.5" />
+      </Button>
+      <Button
+        variant="ghost"
+        className="h-10 w-11 rounded-none text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground"
+        title={maximized ? t('shell.window.restore') : t('shell.window.maximize')}
+        onClick={() => void window.browser.toggleMaximize()}
+      >
+        <Square className="size-3" />
+      </Button>
+      <Button
+        variant="ghost"
+        className="h-10 w-11 rounded-none text-muted-foreground hover:bg-destructive hover:text-white"
+        title={t('shell.window.close')}
+        onClick={() => void window.browser.closeWindow()}
+      >
+        <X className="size-4" />
+      </Button>
     </div>
   )
 }
 
-function EnvNameButton({ state, className }: { state: UiState; className: string }) {
+function EnvNameButton({ state, className = '' }: { state: UiState; className?: string }) {
   const { t } = useTranslation()
+  const accent = envAccentColor(state.envId)
   return (
     <button
       type="button"
-      className={'no-drag truncate rounded px-2 text-sm text-neutral-500 hover:bg-black/5 ' + className}
+      className={`no-drag inline-flex h-7 items-center gap-1.5 rounded-full border border-border/90 bg-bp-surface/85 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-bp-surface ${className}`}
       title={t('shell.env.editTitle')}
       onClick={(event) => {
         const rect = event.currentTarget.getBoundingClientRect()
-        void window.browser.openLayer({ kind: 'env', envId: state.envId, x: rect.left, y: rect.bottom })
+        const anchorX = state.layout === 'top' ? Math.round(rect.right) : Math.round(rect.left)
+        void window.browser.openLayer({ kind: 'env', envId: state.envId, x: anchorX, y: Math.round(rect.bottom) })
       }}
     >
-      {state.envName}
+      <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: accent }} />
+      <span className="truncate">{state.envName}</span>
+      <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
     </button>
   )
 }
 
 function TitleRow({ state }: { state: UiState }) {
+  const { t } = useTranslation()
   const buttons = <WindowButtons maximized={state.maximized} />
   if (state.layout === 'left') {
     return (
-      <div className="drag flex h-10 items-center bg-[#f3f3f3] pl-3" onDoubleClick={() => void window.browser.toggleMaximize()}>
-        <EnvNameButton state={state} className="max-w-48" />
+      <div className="drag flex h-10 items-center bg-bp-chrome pl-3" onDoubleClick={() => void window.browser.toggleMaximize()}>
+        <EnvNameButton state={state} className="max-w-52" />
         <div className="drag h-full min-w-8 flex-1" />
+        <TipButton
+          label={t('menu.searchTabs')}
+          variant="ghost"
+          size="icon"
+          className="no-drag mr-1 size-7 rounded-lg text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"
+          onClick={() => void window.browser.openTabSearch()}
+        >
+          <Search className="size-3.5" />
+        </TipButton>
         {buttons}
       </div>
     )
   }
   return (
-    <div className="drag flex h-10 items-end bg-[#f3f3f3] pl-2" onDoubleClick={() => void window.browser.toggleMaximize()}>
+    <div className="drag flex h-10 items-end bg-bp-chrome pl-2" onDoubleClick={() => void window.browser.toggleMaximize()}>
       <TabStrip state={state} />
-      <div className="drag h-full w-3 shrink-0" />
-      <EnvNameButton state={state} className="max-w-32 self-center" />
+      <div className="drag h-full min-w-20 flex-1 shrink-0" />
+      <div className="no-drag flex shrink-0 items-center gap-1.5 self-center pr-1.5">
+        <TipButton
+          label={t('menu.searchTabs')}
+          variant="ghost"
+          size="icon"
+          className="size-7 rounded-full text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground"
+          onClick={() => void window.browser.openTabSearch()}
+        >
+          <Search className="size-3.5" />
+        </TipButton>
+        <EnvNameButton state={state} className="max-w-36" />
+        <span className="ml-0.5 h-4 w-px bg-border/85" aria-hidden="true" />
+      </div>
       {buttons}
     </div>
   )
@@ -393,15 +521,44 @@ function FindBar({
   const { t } = useTranslation()
   return (
     <form
-      className="flex items-center gap-2 bg-white px-3 py-1"
+      className="flex items-center gap-2 border-b border-border bg-bp-surface px-3 py-1.5"
       onSubmit={(event) => {
         event.preventDefault()
         void window.browser.find(findText)
       }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          setFindOpen(false)
+          void window.browser.stopFind()
+        }
+      }}
     >
-      <Input value={findText} onChange={(event) => setFindText(event.target.value)} placeholder={t('shell.find.placeholder')} />
-      <Button type="submit" size="sm">{t('shell.find.action')}</Button>
-      <Button type="button" variant="ghost" size="icon-sm" title={t('shell.find.close')} onClick={() => { setFindOpen(false); void window.browser.stopFind() }}><X /></Button>
+      <div className="relative flex max-w-sm flex-1 items-center">
+        <Search className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" />
+        <Input
+          autoFocus
+          value={findText}
+          onChange={(event) => setFindText(event.target.value)}
+          placeholder={t('shell.find.placeholder')}
+          className="h-7 pl-8 text-xs"
+        />
+      </div>
+      <Button type="submit" size="sm" className="h-7 px-3 text-xs">
+        {t('shell.find.action')}
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        className="ml-auto size-7"
+        title={t('shell.find.close')}
+        onClick={() => {
+          setFindOpen(false)
+          void window.browser.stopFind()
+        }}
+      >
+        <X className="size-3.5" />
+      </Button>
     </form>
   )
 }
@@ -425,61 +582,81 @@ function errorHint(code: number, description: string): string {
   return description || i18n.t('shell.error.hint.fallback')
 }
 
-function PageSurface({ state, active, contentRef, reloadKey }: { state: UiState; active: TabInfo | undefined; contentRef: RefObject<HTMLDivElement | null>; reloadKey: number }) {
+function PageSurface({
+  state,
+  active,
+  contentRef,
+  reloadKey
+}: {
+  state: UiState
+  active: TabInfo | undefined
+  contentRef: RefObject<HTMLDivElement | null>
+  reloadKey: number
+}) {
   const { t } = useTranslation()
   return (
     <div className="flex min-h-0 flex-1">
-      {state.layout === 'left' && <div className={`shrink-0 bg-[#f3f3f3] ${state.railPinned ? 'w-64' : 'w-12'}`} />}
-      <div className="relative min-w-0 flex-1 bg-white">
+      {state.layout === 'left' && <div className={`shrink-0 bg-bp-chrome ${state.railPinned ? 'w-64' : 'w-12'}`} />}
+      <div className="relative min-w-0 flex-1 bg-bp-canvas">
         <div ref={contentRef} className="absolute inset-0" />
         {active?.kind === 'page' && active.error && (
-          <div className="absolute inset-0 z-10 grid place-items-center overflow-auto bg-white px-6">
-            <div className="w-full max-w-lg text-center">
-              <TriangleAlert size={40} className="mx-auto text-neutral-300" />
-              <h1 className="mt-4 text-xl font-semibold text-neutral-900">{errorTitle(active.error)}</h1>
-              <p className="mt-2 text-sm text-neutral-500">{errorHint(active.error.code, active.error.description)}</p>
-              <p className="mt-4 break-all rounded-md bg-neutral-100 px-3 py-2 text-xs text-neutral-500">{active.error.url}</p>
-              <p className="mt-2 text-xs text-neutral-400">{t('shell.error.code', { code: active.error.code })}</p>
+          <div className="absolute inset-0 z-10 grid place-items-center overflow-auto bg-bp-canvas px-6">
+            <div className="w-full max-w-md rounded-2xl border border-border bg-bp-surface p-6 text-center">
+              <div className="mx-auto grid size-11 place-items-center rounded-xl bg-destructive/10 text-destructive">
+                <TriangleAlert className="size-5" />
+              </div>
+              <h1 className="mt-4 text-base font-semibold text-foreground">{errorTitle(active.error)}</h1>
+              <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">{errorHint(active.error.code, active.error.description)}</p>
+              <div className="mt-4 break-all rounded-lg border border-border/70 bg-bp-canvas px-3 py-2 font-mono text-[11px] text-muted-foreground">
+                {active.error.url}
+              </div>
+              <div className="mt-2 font-mono text-[11px] text-muted-foreground/80">{t('shell.error.code', { code: active.error.code })}</div>
               <div className="mt-5 flex justify-center gap-2">
-                <Button type="button" onClick={() => void window.browser.reload()}>{t('shell.error.retry')}</Button>
-                {state.canBack && <Button type="button" variant="outline" onClick={() => void window.browser.back()}>{t('shell.error.back')}</Button>}
+                <Button type="button" size="sm" onClick={() => void window.browser.reload()}>
+                  {t('shell.error.retry')}
+                </Button>
+                {state.canBack && (
+                  <Button type="button" size="sm" variant="outline" onClick={() => void window.browser.back()}>
+                    {t('shell.error.back')}
+                  </Button>
+                )}
               </div>
             </div>
           </div>
         )}
         <Suspense fallback={null}>
           {active?.kind === 'market' && (
-            <div className="absolute inset-0 overflow-hidden bg-white">
+            <div className="absolute inset-0 overflow-hidden bg-bp-canvas">
               <MarketPage key={reloadKey} state={state} />
             </div>
           )}
           {active?.kind === 'downloads' && (
-            <div className="absolute inset-0 overflow-hidden bg-white">
+            <div className="absolute inset-0 overflow-hidden bg-bp-canvas">
               <DownloadsPage key={reloadKey} state={state} />
             </div>
           )}
           {active?.kind === 'runs' && (
-            <div className="absolute inset-0 overflow-hidden bg-white">
+            <div className="absolute inset-0 overflow-hidden bg-bp-canvas">
               <RunsPage key={reloadKey} state={state} tabUrl={active.url} />
             </div>
           )}
           {active?.kind === 'history' && (
-            <div className="absolute inset-0 overflow-hidden bg-white">
+            <div className="absolute inset-0 overflow-hidden bg-bp-canvas">
               <HistoryPage key={reloadKey} />
             </div>
           )}
           {active?.kind === 'bookmarks' && (
-            <div className="absolute inset-0 overflow-hidden bg-white">
+            <div className="absolute inset-0 overflow-hidden bg-bp-canvas">
               <BookmarksPage key={reloadKey} state={state} />
             </div>
           )}
           {active?.kind === 'settings' && (
-            <div className="absolute inset-0 overflow-hidden bg-white">
+            <div className="absolute inset-0 overflow-hidden bg-bp-canvas">
               <SettingsPage key={reloadKey} state={state} />
             </div>
           )}
           {active?.kind === 'workflow' && (
-            <div className="absolute inset-0 flex overflow-hidden bg-white p-4">
+            <div className="absolute inset-0 flex overflow-hidden bg-bp-canvas p-3">
               <div className="min-h-0 min-w-0 flex-1">
                 <WorkflowPage key={reloadKey} state={state} tab={active} />
               </div>
@@ -496,10 +673,12 @@ function WorkflowPage({ state, tab }: { state: UiState; tab: TabInfo }) {
   const workflow = state.workflows.find((item) => workflowPage(item.id) === tab.url)
   if (!workflow) {
     return (
-      <div className="grid content-start gap-3">
-        <p className="text-sm">{t('shell.workflow.missing')}</p>
+      <div className="grid content-start gap-3 p-4">
+        <p className="text-sm text-muted-foreground">{t('shell.workflow.missing')}</p>
         <div>
-          <Button type="button" onClick={() => void window.browser.closeTab(tab.id)}>{t('shell.common.close')}</Button>
+          <Button type="button" size="sm" onClick={() => void window.browser.closeTab(tab.id)}>
+            {t('shell.common.close')}
+          </Button>
         </div>
       </div>
     )
@@ -507,34 +686,57 @@ function WorkflowPage({ state, tab }: { state: UiState; tab: TabInfo }) {
   return <WorkflowEditor workflow={workflow} onBack={() => void window.browser.closeTab(tab.id)} />
 }
 
-function TabIcon({ tab }: { tab: TabInfo }) {
+export function TabGlyph({ tab }: { tab: TabInfo }) {
   const [broken, setBroken] = useState(false)
-  if (tab.hibernated) return <Moon size={15} className="shrink-0 text-neutral-400" />
+  if (tab.kind === 'settings') return <Settings className="size-3.5 shrink-0 text-muted-foreground" />
+  if (tab.kind === 'market' || tab.kind === 'workflow') return <Workflow className="size-3.5 shrink-0 text-bp-agent" />
+  if (tab.kind === 'downloads') return <Download className="size-3.5 shrink-0 text-muted-foreground" />
+  if (tab.kind === 'runs') return <Activity className="size-3.5 shrink-0 text-muted-foreground" />
+  if (tab.kind === 'history') return <Clock3 className="size-3.5 shrink-0 text-muted-foreground" />
+  if (tab.kind === 'bookmarks') return <Bookmark className="size-3.5 shrink-0 text-amber-500" />
+  if (tab.hibernated) return <Moon className="size-3.5 shrink-0 text-muted-foreground/70" />
   if (tab.favicon && !broken) {
-    return <img key={tab.favicon} src={tab.favicon} alt="" className="h-4 w-4 shrink-0 rounded-sm object-cover" onError={() => setBroken(true)} />
+    return <img key={tab.favicon} src={tab.favicon} alt="" className="size-4 shrink-0 rounded-[4px] object-cover" onError={() => setBroken(true)} />
   }
   return (
-    <span className="grid h-4 w-4 shrink-0 place-items-center rounded-sm bg-[#d0d0d0] text-[10px] text-[#3c3c3c]">
+    <span className="grid size-4 shrink-0 place-items-center rounded-[4px] bg-secondary text-[10px] font-medium text-secondary-foreground">
       {(tab.title || i18n.t('shell.tabs.untitledShort')).slice(0, 1)}
     </span>
   )
 }
 
-function TabButton({ tab, hideDivider }: { tab: TabInfo; hideDivider?: boolean }) {
+function TabButton({ tab, compact }: { tab: TabInfo; compact?: boolean }) {
   const { t } = useTranslation()
   const openMenu = (event: MouseEvent<HTMLElement>): void => {
     event.preventDefault()
-    void window.browser.openLayer({ kind: 'context', x: event.clientX, y: event.clientY, tab })
+    const rect = event.currentTarget.getBoundingClientRect()
+    void window.browser.openLayer({
+      kind: 'context',
+      x: Math.round(rect.left),
+      y: Math.round(rect.bottom),
+      tab
+    })
   }
+  const isAgent = tab.control === 'agent'
+  const isHandoff = tab.control === 'handoff'
+
   return (
     <div
       draggable
       role="tab"
       aria-selected={tab.active}
       tabIndex={tab.active ? 0 : -1}
-      className={`no-drag relative mb-0 flex h-8 max-w-56 min-w-28 shrink-0 cursor-default select-none items-center gap-2 rounded-t-lg px-3 ${tab.active ? 'bg-white' : 'hover:bg-black/5'} focus:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
-      // 按下就切，别等 click：拖拽和单击的判定在 mouseup，等 click 会让人觉得迟钝；
-      // 键盘触发的 click 没有按键信息，所以 detail === 0 时也要处理
+      className={`group no-drag relative flex cursor-default select-none items-center gap-1.5 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+        compact
+          ? 'w-10 shrink-0 justify-center px-0'
+          : tab.active
+            ? 'w-48 max-w-52 min-w-[112px] shrink px-2.5'
+            : 'w-44 max-w-48 min-w-[56px] shrink px-2 group-hover:pr-6'
+      } ${
+        tab.active
+          ? 'h-[34px] rounded-t-[10px] border-x border-t border-border/85 bg-bp-surface text-foreground'
+          : 'mb-1 h-7 rounded-lg text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground'
+      }`}
       onMouseDown={(event) => {
         if (event.button !== 0) return
         if (!tab.active) void window.browser.activateTab(tab.id)
@@ -552,11 +754,12 @@ function TabButton({ tab, hideDivider }: { tab: TabInfo; hideDivider?: boolean }
         event.dataTransfer.effectAllowed = 'move'
       }}
       onDoubleClick={(event) => event.stopPropagation()}
+      onContextMenu={openMenu}
     >
       {tab.audible ? (
         <button
           type="button"
-          className="grid h-4 w-4 shrink-0 place-items-center text-neutral-500 hover:text-neutral-900"
+          className="grid size-4 shrink-0 place-items-center text-muted-foreground hover:text-foreground"
           title={tab.muted ? t('shell.tabs.unmute') : t('shell.tabs.mute')}
           onMouseDown={(event) => event.stopPropagation()}
           onClick={(event) => {
@@ -564,27 +767,40 @@ function TabButton({ tab, hideDivider }: { tab: TabInfo; hideDivider?: boolean }
             void window.browser.muteTab(tab.id)
           }}
         >
-          {tab.muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+          {tab.muted ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5 text-bp-agent" />}
         </button>
       ) : (
-        <TabIcon tab={tab} />
+        <TabGlyph tab={tab} />
       )}
-      <button type="button" className="min-w-0 flex-1 truncate border-0 bg-transparent p-0 text-left text-sm" onContextMenu={openMenu}>
-        {tab.title || t('shell.tabs.untitled')}
-      </button>
-      {!hideDivider && <span className="pointer-events-none absolute -right-1 top-1/2 h-4 w-px -translate-y-1/2 bg-neutral-300" />}
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        title={t('shell.tabs.close')}
-        onMouseDown={(event) => event.stopPropagation()}
-        onClick={(event) => {
-          event.stopPropagation()
-          void window.browser.closeTab(tab.id)
-        }}
-      >
-        <X />
-      </Button>
+      {!compact && (
+        <span className="min-w-0 flex-1 truncate text-left text-[12.5px] font-medium">
+          {tab.title || t('shell.tabs.untitled')}
+        </span>
+      )}
+      {(isAgent || isHandoff) && (
+        <span
+          title={isAgent ? t('shell.control.agent') : t('shell.control.handoff')}
+          className={`bp-pulse size-2 shrink-0 rounded-full ${isAgent ? 'bg-bp-agent' : 'bg-bp-handoff'}`}
+        />
+      )}
+      {!compact && (
+        <button
+          type="button"
+          title={t('shell.tabs.close')}
+          className={`grid size-5 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-foreground/10 hover:text-foreground ${
+            tab.active
+              ? 'opacity-80 hover:opacity-100'
+              : 'absolute right-1 hidden group-hover:grid'
+          }`}
+          onMouseDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation()
+            void window.browser.closeTab(tab.id)
+          }}
+        >
+          <X className="size-3" />
+        </button>
+      )}
     </div>
   )
 }
