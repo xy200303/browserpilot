@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import type { HistoryEntry } from '../../shared/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { StatefulLabel } from '@/components/ui/stateful-label'
 import i18n from './i18n'
 
 const timeFormatters = new Map<string, Intl.DateTimeFormat>()
@@ -63,6 +64,7 @@ function Row({ entry, remove }: { entry: HistoryEntry; remove: (id: string) => v
       className="group flex cursor-default items-center gap-3 px-4 py-2.5 outline-none transition-colors hover:bg-bp-surface-hover focus-visible:bg-bp-surface-hover"
       onClick={open}
       onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
           open()
@@ -184,7 +186,7 @@ export function HistoryPage() {
   }
 
   return (
-    <div className="h-full overflow-y-auto bg-bp-canvas text-foreground">
+    <div className="bp-scroll-page h-full overflow-y-auto bg-bp-canvas text-foreground">
       <div className="border-b border-border/80 bg-bp-surface/70 px-6 py-4">
         <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -192,7 +194,7 @@ export function HistoryPage() {
               <History className="size-4" />
             </span>
             <h1 className="text-base font-semibold">{i18n.t('history.title')}</h1>
-            <span className="rounded-full bg-secondary px-2 py-0.5 text-xs text-muted-foreground">
+            <span className="rounded-full bg-secondary px-2 py-0.5 text-xs tabular-nums text-muted-foreground">
               {i18n.t('history.count', { count: items.length })}
             </span>
           </div>
@@ -208,7 +210,13 @@ export function HistoryPage() {
               disabled={items.length === 0}
               onClick={clear}
             >
-              {confirmClear ? i18n.t('history.confirmClear') : i18n.t('history.clear')}
+              <StatefulLabel
+                active={confirmClear ? 'confirm' : 'idle'}
+                items={[
+                  { key: 'idle', content: i18n.t('history.clear') },
+                  { key: 'confirm', content: i18n.t('history.confirmClear') }
+                ]}
+              />
             </Button>
           </div>
         </div>
@@ -250,7 +258,13 @@ export function HistoryPage() {
 
         {filtered.length > visibleLimit && (
           <div className="flex justify-center">
-            <Button type="button" variant="outline" size="sm" onClick={() => setVisibleLimit((cur) => cur + PAGE_STEP)}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="tabular-nums"
+              onClick={() => setVisibleLimit((cur) => cur + PAGE_STEP)}
+            >
               {`${visibleLimit} / ${filtered.length}`}
             </Button>
           </div>

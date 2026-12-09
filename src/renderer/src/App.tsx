@@ -536,6 +536,11 @@ function FindBar({
           autoFocus
           value={findText}
           onChange={(event) => setFindText(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing && event.key === 'Enter') {
+              event.preventDefault()
+            }
+          }}
           placeholder={t('shell.find.placeholder')}
           className="h-7 pl-8 text-xs"
         />
@@ -609,14 +614,14 @@ function PageSurface({
               </div>
               <div className="mt-2 font-mono text-[11px] text-muted-foreground/80">{t('shell.error.code', { code: active.error.code })}</div>
               <div className="mt-5 flex justify-center gap-2">
-                <Button type="button" size="sm" onClick={() => void window.browser.reload()}>
-                  {t('shell.error.retry')}
-                </Button>
                 {state.canBack && (
                   <Button type="button" size="sm" variant="outline" onClick={() => void window.browser.back()}>
                     {t('shell.error.back')}
                   </Button>
                 )}
+                <Button type="button" size="sm" onClick={() => void window.browser.reload()}>
+                  {t('shell.error.retry')}
+                </Button>
               </div>
             </div>
           </div>

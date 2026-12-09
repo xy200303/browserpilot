@@ -13,6 +13,7 @@ import {
   exportWorkflow,
   findWorkflow,
   importWorkflow,
+  installPluginZipBuffer,
   runWorkflow,
   workflowParams
 } from './services/RecordService'
@@ -290,6 +291,13 @@ export function wireIpc(): void {
     const saved = importWorkflow(picked.filePaths[0])
     broadcast()
     return { canceled: false, workflow: saved.id, name: saved.manifest.name }
+  })
+
+  ipcMain.handle('workflow:importBytes', (_event, input: { bytes: Uint8Array; name?: string }) => {
+    if (!input?.bytes?.byteLength) throw new Error(mt('main.wf.emptyFile'))
+    const saved = installPluginZipBuffer(Buffer.from(input.bytes), { onConflict: 'overwrite' })
+    broadcast()
+    return { workflow: saved.id, name: saved.manifest.name }
   })
 
   ipcMain.handle('workflow:delete', (_event, id: string) => {

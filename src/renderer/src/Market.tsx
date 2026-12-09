@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Activity, Bot, ExternalLink, Globe, Layers, Play, Sparkles, Square } from 'lucide-react'
+import { Activity, Bot, Check, ExternalLink, Globe, Layers, Play, Sparkles, Square } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { TabInfo, UiState, WorkflowParam, WorkflowRunResult, WorkflowRunTarget } from '../../shared/types'
 import { formatMatchSummary, isHttpWebUrl, urlMatchesAny } from '../../shared/workflow-match'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { SegmentedControl } from '@/components/ui/segmented-control'
+import { StatefulLabel } from '@/components/ui/stateful-label'
 import { ResultWorkbench } from './components/ResultWorkbench'
 import i18n from './i18n'
 
@@ -47,6 +50,7 @@ export function WorkflowUse({
   })
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
+  const [copiedAgent, setCopiedAgent] = useState(false)
   const [lastResult, setLastResult] = useState<WorkflowRunResult | null>(null)
 
   useEffect(() => {
@@ -128,7 +132,7 @@ export function WorkflowUse({
 
   return (
     <form
-      className={`grid gap-3.5 rounded-2xl border border-border bg-bp-surface ${compact ? 'p-3' : 'p-4'}`}
+      className={compact ? 'grid gap-2.5' : 'grid gap-3.5 rounded-2xl border border-border bg-bp-surface p-4'}
       onSubmit={(event) => {
         event.preventDefault()
         if (!canSubmit || isRunning) return
@@ -148,7 +152,13 @@ export function WorkflowUse({
       }}
     >
       {/* 目标网页与 Chrome 插件式匹配范围区 */}
-      <div className="grid gap-2 rounded-xl border border-border/80 bg-bp-canvas/80 p-3 text-xs">
+      <div
+        className={
+          compact
+            ? 'grid gap-2 rounded-lg border border-border/75 bg-bp-surface p-2.5 text-xs'
+            : 'grid gap-2 rounded-xl border border-border/80 bg-bp-canvas/80 p-3 text-xs'
+        }
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 font-medium text-foreground">
             {workflow.targetMode === 'pure' ? (
@@ -177,30 +187,33 @@ export function WorkflowUse({
 
         {workflow.targetMode === 'active-page' && !fixedTab && (
           <div className="grid gap-2 pt-0.5">
-            <div className="inline-flex w-fit rounded-lg border border-border/80 bg-bp-surface p-0.5 text-[11px]">
-              <button
-                type="button"
-                onClick={() => setTargetChoice('tab')}
-                className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
-                  targetChoice === 'tab' ? 'bg-bp-agent/12 text-bp-agent' : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {t('workflow.target.pickOpenTab')} ({matchingTabs.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setTargetChoice('url')}
-                className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
-                  targetChoice === 'url' ? 'bg-bp-agent/12 text-bp-agent' : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {t('workflow.target.enterUrl')}
-              </button>
-            </div>
+            <SegmentedControl
+              size="xs"
+              surface={compact ? 'canvas' : 'surface'}
+              className="w-fit"
+              value={targetChoice}
+              onValueChange={setTargetChoice}
+              options={[
+                {
+                  value: 'tab',
+                  activeClassName: 'text-bp-agent',
+                  label: (
+                    <span className="tabular-nums">
+                      {t('workflow.target.pickOpenTab')} ({matchingTabs.length})
+                    </span>
+                  )
+                },
+                {
+                  value: 'url',
+                  activeClassName: 'text-bp-agent',
+                  label: t('workflow.target.enterUrl')
+                }
+              ]}
+            />
 
             {targetChoice === 'tab' ? (
               matchingTabs.length > 0 ? (
-                <div className="grid max-h-36 gap-1 overflow-y-auto">
+                <div className="bp-scroll-contain grid max-h-36 gap-1 overflow-y-auto">
                   {matchingTabs.map((tab) => {
                     const picked = tab.id === selectedTabId
                     return (
@@ -256,11 +269,10 @@ export function WorkflowUse({
 
         {workflow.targetMode !== 'pure' && !fixedTab && (
           <label className="inline-flex cursor-pointer items-center gap-2 pt-0.5 text-[11px] text-muted-foreground select-none">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={stayInView}
-              onChange={(event) => setStayInView(event.target.checked)}
-              className="size-3.5 rounded border-border accent-blue-600"
+              onCheckedChange={(checked) => setStayInView(checked === true)}
+              className="size-3.5"
             />
             <span>{t('workflow.target.stayInView')}</span>
           </label>
@@ -347,16 +359,38 @@ export function WorkflowUse({
                 void window.browser
                   .copyAgentPrompt(workflow.id)
                   .then(() => {
-                    setLastResult(null)
-                    setNotice(i18n.t('market.copiedPrompt'))
+                    setNotice('')
+                    setCopiedAgent(true)
+                    window.setTimeout(() => setCopiedAgent(false), 1800)
                   })
                   .catch((reason: unknown) => {
                     setNotice(reason instanceof Error ? reason.message : i18n.t('market.copyFailed'))
                   })
               }}
             >
-              <Bot className="size-3.5" />
-              {i18n.t('market.giveToAgent')}
+              <StatefulLabel
+                active={copiedAgent ? 'copied' : 'idle'}
+                items={[
+                  {
+                    key: 'idle',
+                    content: (
+                      <>
+                        <Bot className="size-3.5" />
+                        {i18n.t('market.giveToAgent')}
+                      </>
+                    )
+                  },
+                  {
+                    key: 'copied',
+                    content: (
+                      <>
+                        <Check className="size-3.5 text-bp-success" />
+                        {i18n.t('workflow.wb.copied')}
+                      </>
+                    )
+                  }
+                ]}
+              />
             </Button>
             <Button
               type="button"
@@ -373,7 +407,9 @@ export function WorkflowUse({
       </div>
 
       {lastResult ? (
-        <ResultWorkbench result={lastResult} compact={compact} />
+        <div className={compact ? 'border-t border-border/70 pt-2.5' : undefined}>
+          <ResultWorkbench result={lastResult} compact={compact} />
+        </div>
       ) : (
         notice && <p className="text-xs text-muted-foreground">{notice}</p>
       )}

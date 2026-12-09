@@ -126,6 +126,8 @@ const api = {
   pickDownloadDir: (): Promise<{ canceled: boolean; dir?: string }> => ipcRenderer.invoke('settings:pickDownloadDir'),
   exportWorkflow: (id: string): Promise<{ canceled: boolean; path?: string; name?: string }> => ipcRenderer.invoke('workflow:export', id),
   importWorkflow: (): Promise<{ canceled: boolean; workflow?: string; name?: string }> => ipcRenderer.invoke('workflow:import'),
+  importWorkflowBytes: (input: { bytes: Uint8Array; name?: string }): Promise<{ workflow: string; name: string }> =>
+    ipcRenderer.invoke('workflow:importBytes', input),
   deleteWorkflow: (id: string): Promise<{ id: string; slug?: string; name: string }> => ipcRenderer.invoke('workflow:delete', id),
   listRuns: (id?: string): Promise<unknown[]> => ipcRenderer.invoke('workflow:runs', id),
   openMarket: (): Promise<void> => ipcRenderer.invoke('market:open'),

@@ -39,7 +39,10 @@ export function TabSearch({ state, close }: { state: UiState; close: () => void 
       onMouseDown={(event) => event.stopPropagation()}
     >
       <button type="button" aria-label={i18n.t('shell.common.close')} className="absolute inset-0 cursor-default" onClick={close} />
-      <div className="bp-popup-shadow bp-pop-in relative z-10 w-[min(42rem,calc(100%-2rem))] overflow-hidden rounded-2xl border border-border bg-bp-elevated text-foreground">
+      <div
+        data-origin="center"
+        className="bp-popup-shadow bp-pop-in relative z-10 w-[min(42rem,calc(100%-2rem))] overflow-hidden rounded-2xl border border-border bg-bp-elevated text-foreground"
+      >
         <div className="flex items-center gap-2.5 border-b border-border px-3.5 py-2.5">
           <Search className="size-4 shrink-0 text-bp-agent" />
           <Input
@@ -49,6 +52,7 @@ export function TabSearch({ state, close }: { state: UiState; close: () => void 
             placeholder={i18n.t('panels.tabSearchPlaceholder')}
             className="h-8 border-0 bg-transparent px-0 text-sm shadow-none focus-visible:ring-0"
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return
               if (event.key === 'ArrowDown') {
                 event.preventDefault()
                 setHighlight((current) => Math.min(current + 1, tabs.length - 1))
@@ -60,12 +64,12 @@ export function TabSearch({ state, close }: { state: UiState; close: () => void 
               if (event.key === 'Enter' && tabs[highlight]) open(tabs[highlight].id)
             }}
           />
-          <span className="shrink-0 rounded-md bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+          <span className="shrink-0 rounded-md bg-secondary px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground">
             {tabs.length}
           </span>
         </div>
 
-        <div ref={listRef} className="max-h-[52vh] overflow-y-auto p-1.5">
+        <div ref={listRef} className="bp-scroll-contain max-h-[52vh] overflow-y-auto p-1.5">
           {tabs.length === 0 && <p className="p-6 text-center text-xs text-muted-foreground">{i18n.t('panels.tabSearchEmpty')}</p>}
           {tabs.map((tab, index) => {
             const selected = index === highlight

@@ -168,7 +168,7 @@ export function WorkflowQuickPanel({
         </div>
 
         {expanded && (
-          <div className="border-t border-border/75 bg-bp-canvas/60 p-2.5">
+          <div className="border-t border-border/75 bg-bp-canvas/55 p-2.5">
             <WorkflowUse
               workflow={wf}
               state={state}
@@ -179,7 +179,7 @@ export function WorkflowQuickPanel({
         )}
 
         {!expanded && quickRes && (
-          <div className="border-t border-border/75 bg-bp-canvas/60 p-2.5">
+          <div className="border-t border-border/75 bg-bp-canvas/55 p-2.5">
             <ResultWorkbench result={quickRes} compact />
           </div>
         )}
@@ -189,6 +189,7 @@ export function WorkflowQuickPanel({
 
   return (
     <div
+      data-origin="top-end"
       className="bp-popup-shadow bp-pop-in absolute z-20 flex max-h-[78vh] flex-col overflow-hidden rounded-2xl border border-border bg-bp-elevated text-foreground"
       style={{ left, top, width }}
       onMouseDown={(event) => event.stopPropagation()}
@@ -226,7 +227,7 @@ export function WorkflowQuickPanel({
             <div key={run.runId} className="flex items-center justify-between gap-2 text-xs">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="bp-pulse size-2 shrink-0 rounded-full bg-bp-agent" />
-                <span className="truncate font-medium">
+                <span className="truncate font-medium tabular-nums">
                   {run.workflowName} ({run.stepIndex}/{run.totalSteps} · {run.nodeTitle})
                 </span>
               </div>
@@ -245,10 +246,10 @@ export function WorkflowQuickPanel({
         </div>
       )}
 
-      <div className="grid min-h-0 flex-1 gap-2.5 overflow-y-auto p-3">
+      <div className="bp-scroll-contain grid min-h-0 flex-1 gap-2.5 overflow-y-auto p-3">
         {currentUrl ? (
           <div className="grid gap-2">
-            <div className="flex items-center justify-between px-0.5 text-[11px] font-medium text-muted-foreground">
+            <div className="flex items-center justify-between px-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">
               <span>{t('workflow.quick.matchedSection', { count: matched.length })}</span>
             </div>
             {matched.length > 0 ? (
@@ -267,7 +268,7 @@ export function WorkflowQuickPanel({
               <button
                 type="button"
                 onClick={() => setShowOthers((cur) => !cur)}
-                className="flex items-center justify-between rounded-lg px-1 py-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                className="flex items-center justify-between rounded-lg px-1 py-1 text-[11px] font-medium tabular-nums text-muted-foreground hover:text-foreground"
               >
                 <span>{t('workflow.quick.otherSection', { count: others.length })}</span>
                 <ChevronDown className={`size-3.5 transition-transform ${showOthers || matched.length === 0 ? 'rotate-180' : ''}`} />
@@ -283,7 +284,7 @@ export function WorkflowQuickPanel({
       </div>
 
       <div className="flex items-center justify-between border-t border-border/80 bg-bp-canvas/60 px-3.5 py-2">
-        <span className="text-[11px] text-muted-foreground">
+        <span className="text-[11px] tabular-nums text-muted-foreground">
           {t('marketPage.installedCount', { count: state.workflows.length })}
         </span>
         <Button

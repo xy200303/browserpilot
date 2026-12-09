@@ -36,11 +36,12 @@ export function SuggestionsPanel({ data }: { data: SuggestPayload }) {
 
   return (
     <div
+      data-origin="top-start"
       className="bp-popup-shadow bp-pop-in absolute top-1.5 overflow-hidden rounded-2xl border border-border bg-bp-elevated text-foreground"
       style={{ left: Math.round(data.left), width: Math.round(data.width) }}
       onMouseDown={(event) => event.stopPropagation()}
     >
-      <div ref={listRef} className="max-h-[65vh] overflow-y-auto p-1.5">
+      <div ref={listRef} className="bp-scroll-contain max-h-[65vh] overflow-y-auto p-1.5">
         {data.items.length === 0 && (
           <p className="px-4 py-8 text-center text-xs text-muted-foreground">{i18n.t('suggestions.noMatch')}</p>
         )}

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Activity } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { UiState, WorkflowArtifact, WorkflowLogEntry } from '../../shared/types'
+import { SegmentedControl } from '@/components/ui/segmented-control'
 import { ResultWorkbench } from './components/ResultWorkbench'
 import i18n from './i18n'
 
@@ -61,7 +62,7 @@ export function RunsPage({ state: external, tabUrl }: { state?: UiState; tabUrl?
   )
 
   return (
-    <div className="h-full overflow-y-auto bg-bp-canvas text-foreground">
+    <div className="bp-scroll-page h-full overflow-y-auto bg-bp-canvas text-foreground">
       <div className="border-b border-border/80 bg-bp-surface/70 px-6 py-4">
         <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -75,35 +76,39 @@ export function RunsPage({ state: external, tabUrl }: { state?: UiState; tabUrl?
             </div>
           </div>
 
-          <div className="inline-flex rounded-xl border border-border/80 bg-bp-canvas p-1 text-xs">
-            <button
-              type="button"
-              onClick={() => setStatusFilter('all')}
-              className={`rounded-lg px-2.5 py-1 font-medium transition-colors ${
-                statusFilter === 'all' ? 'bg-bp-surface text-foreground' : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {i18n.t('marketPage.all')} ({runs.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusFilter('ok')}
-              className={`rounded-lg px-2.5 py-1 font-medium transition-colors ${
-                statusFilter === 'ok' ? 'bg-bp-surface text-bp-success' : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {i18n.t('workflow.run.ok')} ({passedCount})
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusFilter('failed')}
-              className={`rounded-lg px-2.5 py-1 font-medium transition-colors ${
-                statusFilter === 'failed' ? 'bg-bp-surface text-destructive' : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {i18n.t('workflow.run.failed')} ({failedCount})
-            </button>
-          </div>
+          <SegmentedControl
+            size="sm"
+            value={statusFilter}
+            onValueChange={setStatusFilter}
+            options={[
+              {
+                value: 'all',
+                label: (
+                  <span className="tabular-nums">
+                    {i18n.t('marketPage.all')} ({runs.length})
+                  </span>
+                )
+              },
+              {
+                value: 'ok',
+                activeClassName: 'text-bp-success',
+                label: (
+                  <span className="tabular-nums">
+                    {i18n.t('workflow.run.ok')} ({passedCount})
+                  </span>
+                )
+              },
+              {
+                value: 'failed',
+                activeClassName: 'text-destructive',
+                label: (
+                  <span className="tabular-nums">
+                    {i18n.t('workflow.run.failed')} ({failedCount})
+                  </span>
+                )
+              }
+            ]}
+          />
         </div>
       </div>
 
