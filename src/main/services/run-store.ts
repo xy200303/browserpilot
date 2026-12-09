@@ -2,24 +2,28 @@ import { app } from 'electron'
 import { DatabaseSync } from 'node:sqlite'
 import { existsSync, mkdirSync, readFileSync, renameSync } from 'fs'
 import { dirname, join } from 'path'
+import type { WorkflowArtifact, WorkflowLogEntry } from '@shared/types'
+import { collectArtifacts } from './ArtifactService'
 
 /**
  * 运行记录：全局一个 SQLite（`<userData>/runs.db`）。
- *
- * 为什么换掉 runs.json：运行记录只增不减，每次跑完都要"读整个数组 → 插一条 → 写回"，
- * 200 条时就已经是每次全量重写；保留策略还得先把整个数组解析出来再过滤。
  */
 export type StoredRun = {
   id: string
   workflowId: string
   at: number
   ok: boolean
+  cancelled?: boolean
+  durationMs?: number
+  targetUrl?: string
   node?: string
   title?: string
   error?: string
   screenshot?: string
   outputs?: Record<string, unknown>
   files?: string[]
+  artifacts?: WorkflowArtifact[]
+  logs?: WorkflowLogEntry[]
 }
 
 type RunRow = {
@@ -28,16 +32,38 @@ type RunRow = {
   workflow_name: string | null
   node: string | null
   ok: number
+  cancelled?: number | null
+  duration_ms?: number | null
+  target_url?: string | null
   error: string | null
   screenshot: string | null
   started_at: number
   outputs: string | null
   files: string | null
+  artifacts?: string | null
+  logs?: string | null
 }
 
 const MAX_RUNS = 200
 
 let db: DatabaseSync | undefined
+
+function ensureColumns(handle: DatabaseSync): void {
+  const rows = handle.prepare('PRAGMA table_info(runs)').all() as Array<{ name?: string }>
+  const existing = new Set(rows.map((r) => String(r.name || '')))
+  const extras: Array<[string, string]> = [
+    ['cancelled', 'INTEGER NOT NULL DEFAULT 0'],
+    ['duration_ms', 'INTEGER'],
+    ['target_url', 'TEXT'],
+    ['artifacts', 'TEXT'],
+    ['logs', 'TEXT']
+  ]
+  for (const [col, ddl] of extras) {
+    if (!existing.has(col)) {
+      handle.exec(`ALTER TABLE runs ADD COLUMN ${col} ${ddl}`)
+    }
+  }
+}
 
 function open(): DatabaseSync {
   if (db) return db
@@ -53,13 +79,19 @@ function open(): DatabaseSync {
       workflow_name TEXT,
       node TEXT,
       ok INTEGER NOT NULL,
+      cancelled INTEGER NOT NULL DEFAULT 0,
+      duration_ms INTEGER,
+      target_url TEXT,
       error TEXT,
       screenshot TEXT,
       started_at INTEGER NOT NULL,
       outputs TEXT,
-      files TEXT
+      files TEXT,
+      artifacts TEXT,
+      logs TEXT
     )
   `)
+  ensureColumns(handle)
   handle.exec('CREATE INDEX IF NOT EXISTS runs_started ON runs (started_at DESC)')
   handle.exec('CREATE INDEX IF NOT EXISTS runs_workflow ON runs (workflow_id, started_at DESC)')
   db = handle
@@ -73,6 +105,9 @@ function toRun(row: RunRow): StoredRun {
     at: row.started_at,
     ok: row.ok === 1
   }
+  if (row.cancelled) run.cancelled = row.cancelled === 1
+  if (typeof row.duration_ms === 'number') run.durationMs = row.duration_ms
+  if (row.target_url) run.targetUrl = row.target_url
   if (row.workflow_name) run.title = row.workflow_name
   if (row.node) run.node = row.node
   if (row.error) run.error = row.error
@@ -92,6 +127,25 @@ function toRun(row: RunRow): StoredRun {
       /* 同上 */
     }
   }
+  if (row.artifacts) {
+    try {
+      const parsed = JSON.parse(row.artifacts) as unknown
+      if (Array.isArray(parsed)) run.artifacts = parsed as WorkflowArtifact[]
+    } catch {
+      /* 同上 */
+    }
+  } else if ((run.files && run.files.length > 0) || run.outputs) {
+    const derived = collectArtifacts(run.files ?? [], run.outputs)
+    if (derived.length > 0) run.artifacts = derived
+  }
+  if (row.logs) {
+    try {
+      const parsed = JSON.parse(row.logs) as unknown
+      if (Array.isArray(parsed)) run.logs = parsed as WorkflowLogEntry[]
+    } catch {
+      /* 同上 */
+    }
+  }
   return run
 }
 
@@ -104,8 +158,8 @@ export function insertRun(run: StoredRun): void {
   open()
     .prepare(
       `INSERT OR REPLACE INTO runs
-         (id, workflow_id, workflow_name, node, ok, error, screenshot, started_at, outputs, files)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         (id, workflow_id, workflow_name, node, ok, cancelled, duration_ms, target_url, error, screenshot, started_at, outputs, files, artifacts, logs)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       run.id,
@@ -113,11 +167,16 @@ export function insertRun(run: StoredRun): void {
       run.title ?? null,
       run.node ?? null,
       run.ok ? 1 : 0,
+      run.cancelled ? 1 : 0,
+      run.durationMs ?? null,
+      run.targetUrl ?? null,
       run.error ?? null,
       run.screenshot ?? null,
       run.at,
       run.outputs === undefined ? null : JSON.stringify(run.outputs),
-      run.files === undefined ? null : JSON.stringify(run.files)
+      run.files === undefined ? null : JSON.stringify(run.files),
+      run.artifacts === undefined ? null : JSON.stringify(run.artifacts),
+      run.logs === undefined ? null : JSON.stringify(run.logs)
     )
 }
 
@@ -139,17 +198,12 @@ export function countRuns(): number {
   return Number(row?.total ?? 0)
 }
 
-/**
- * 把老的 runs.json 搬进来，然后把原文件改名 `.migrated`。
- * 内容坏掉时不动原文件——留着让人能查。
- */
 export function migrateRunsJson(file: string): { moved: number; skipped: boolean } {
   if (!existsSync(file)) return { moved: 0, skipped: false }
   let raw: unknown
   try {
     raw = JSON.parse(readFileSync(file, 'utf8'))
   } catch (error) {
-    // 坏文件不改名成 .migrated：留一份 .corrupt-<ts> 让人能翻
     const quarantine = `${file}.corrupt-${Date.now()}`
     try {
       renameSync(file, quarantine)

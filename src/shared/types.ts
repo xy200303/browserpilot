@@ -86,6 +86,7 @@ export type TabInfo = {
   audible?: boolean
   hibernated?: boolean
   control: Control
+  lastActiveAt?: number
 }
 
 export type SuggestionKind = 'search' | 'history' | 'bookmark' | 'tab'
@@ -200,12 +201,82 @@ export type WorkflowParam = {
   options: string[]
 }
 
+export type WorkflowTargetMode = 'auto' | 'new-tab' | 'active-page' | 'pure'
+
+export type WorkflowArtifactKind = 'csv' | 'json' | 'markdown' | 'video' | 'image' | 'audio' | 'archive' | 'file'
+
+export type WorkflowArtifact = {
+  path: string
+  name: string
+  ext: string
+  kind: WorkflowArtifactKind
+  bytes: number
+}
+
+export type WorkflowLogEntry = {
+  at: number
+  level: 'step' | 'info' | 'warn' | 'error'
+  nodeId?: string
+  nodeTitle?: string
+  text: string
+}
+
+export type ActiveWorkflowRun = {
+  runId: string
+  workflowId: string
+  workflowName: string
+  envId: string
+  tabId?: string
+  stepIndex: number
+  totalSteps: number
+  nodeId: string
+  nodeTitle: string
+  startedAt: number
+}
+
+export type WorkflowRunTarget = {
+  mode?: 'tab' | 'url' | 'new-tab' | 'pure'
+  tabId?: string
+  url?: string
+  background?: boolean
+}
+
+export type WorkflowRunResult = {
+  ok?: boolean
+  cancelled?: boolean
+  runId?: string
+  workflow?: string
+  title?: string
+  targetUrl?: string
+  durationMs?: number
+  node?: string
+  error?: string
+  screenshot?: string
+  outputs?: Record<string, unknown>
+  files?: string[]
+  artifacts?: WorkflowArtifact[]
+  logs?: WorkflowLogEntry[]
+  takenOver?: boolean
+}
+
+export type ArtifactPreview =
+  | { kind: 'csv'; headers: string[]; rows: string[][]; totalRows: number; truncated: boolean }
+  | { kind: 'text'; text: string; truncated: boolean }
+  | { kind: 'image'; dataUrl: string }
+  | { kind: 'unsupported' }
+
 export type WorkflowInfo = {
   id: string
   name: string
   remark: string
   icon: string
   params: WorkflowParam[]
+  matches: string[]
+  declaredMatches: string[]
+  targetMode: Exclude<WorkflowTargetMode, 'auto'>
+  declaredTargetMode: WorkflowTargetMode
+  site: string
+  nodeCount: number
   graph: { nodes: WorkflowNode[]; edges: WorkflowEdge[] }
 }
 
@@ -231,6 +302,7 @@ export type UiState = {
   railPinned: boolean
   downloads: DownloadItem[]
   runRevision?: number
+  activeRuns?: ActiveWorkflowRun[]
 }
 
 export type DownloadItem = {
@@ -255,7 +327,7 @@ export type LayerPayload =
   | { kind: 'context'; x: number; y: number; tab: TabInfo }
   | { kind: 'about' }
   | { kind: 'settings'; section?: string }
-  | { kind: 'workflow'; id: string }
+  | { kind: 'workflow'; id?: string; x: number; y: number }
   | { kind: 'tabs' }
   | { kind: 'bookmarks'; x: number; y: number }
   | { kind: 'suggest' }
@@ -284,7 +356,14 @@ export type WorkflowApp = {
   version: '0.3.0'
   /** 文件名与唯一键；缺省时由 app.name 推导。改显示名不影响它。 */
   slug?: string
-  app: { name: string; mode: 'workflow'; description: string; icon?: string }
+  app: {
+    name: string
+    mode: 'workflow'
+    description: string
+    icon?: string
+    matches?: string[]
+    targetMode?: WorkflowTargetMode
+  }
   workflow: {
     environment_variables: { name: string; value: string }[]
     conversation_variables: []

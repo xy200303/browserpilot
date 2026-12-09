@@ -1,49 +1,255 @@
-import { useState } from 'react'
-import { Activity, Bot, CheckCircle2, Play, XCircle } from 'lucide-react'
-import type { UiState, WorkflowParam } from '../../shared/types'
+import { useEffect, useMemo, useState } from 'react'
+import { Activity, Bot, ExternalLink, Globe, Layers, Play, Sparkles, Square } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import type { TabInfo, UiState, WorkflowParam, WorkflowRunResult, WorkflowRunTarget } from '../../shared/types'
+import { formatMatchSummary, isHttpWebUrl, urlMatchesAny } from '../../shared/workflow-match'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { ResultWorkbench } from './components/ResultWorkbench'
 import i18n from './i18n'
 
-type RunResult = { ok?: boolean; error?: string; outputs?: Record<string, unknown> }
 type Field =
   | { kind: 'time-range'; start: WorkflowParam; end: WorkflowParam }
   | { kind: 'single'; param: WorkflowParam }
 
-export function WorkflowUse({ workflow }: { workflow: UiState['workflows'][number] }) {
+function cleanExplain(reason: unknown, fallback: string): string {
+  const raw = reason instanceof Error ? reason.message : fallback
+  return raw.replace(/^Error invoking remote method '[^']+': Error: /, '') || fallback
+}
+
+function hostLabel(url: string): string {
+  try {
+    return new URL(url).hostname
+  } catch {
+    return url
+  }
+}
+
+export function WorkflowUse({
+  workflow,
+  state,
+  fixedTab,
+  compact = false
+}: {
+  workflow: UiState['workflows'][number]
+  state?: UiState | null
+  fixedTab?: TabInfo
+  compact?: boolean
+}) {
+  const { t } = useTranslation()
   const [inputs, setInputs] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
-  const [lastResult, setLastResult] = useState<RunResult | null>(null)
+  const [lastResult, setLastResult] = useState<WorkflowRunResult | null>(null)
+
+  const webTabs = useMemo(() => {
+    const list = (state?.tabs ?? []).filter((tab) => tab.kind === 'page' && isHttpWebUrl(tab.url))
+    return [...list].sort((a, b) => (b.lastActiveAt ?? 0) - (a.lastActiveAt ?? 0))
+  }, [state?.tabs])
+
+  const matchingTabs = useMemo(() => {
+    if (!workflow.matches.length) return webTabs
+    return webTabs.filter((tab) => urlMatchesAny(tab.url, workflow.matches))
+  }, [webTabs, workflow.matches])
+
+  const [targetChoice, setTargetChoice] = useState<'tab' | 'url'>(() =>
+    workflow.targetMode === 'active-page' && matchingTabs.length === 0 ? 'url' : 'tab'
+  )
+  const [selectedTabId, setSelectedTabId] = useState<string>(() => fixedTab?.id || matchingTabs[0]?.id || '')
+  const [targetUrl, setTargetUrl] = useState('')
+  const [stayInView, setStayInView] = useState(() => !fixedTab)
+
+  useEffect(() => {
+    if (fixedTab) {
+      setSelectedTabId(fixedTab.id)
+      setTargetChoice('tab')
+      return
+    }
+    if (workflow.targetMode !== 'active-page') return
+    if (matchingTabs.length > 0) {
+      if (!matchingTabs.some((item) => item.id === selectedTabId)) {
+        setSelectedTabId(matchingTabs[0].id)
+      }
+      setTargetChoice('tab')
+    } else {
+      setSelectedTabId('')
+      setTargetChoice('url')
+    }
+  }, [fixedTab, workflow.id, workflow.targetMode, matchingTabs, selectedTabId])
+
+  const activeRun = state?.activeRuns?.find((r) => r.workflowId === workflow.id)
+  const isRunning = busy || Boolean(activeRun)
   const fields = groupParams(workflow.params)
+  const matchSummary = formatMatchSummary(workflow.matches)
+
   const setValue = (name: string, value: string): void => {
     setInputs((current) => ({ ...current, [name]: value }))
   }
 
+  const buildTarget = (): WorkflowRunTarget => {
+    if (workflow.targetMode === 'pure') {
+      return { mode: 'pure', background: true }
+    }
+    if (workflow.targetMode === 'new-tab') {
+      return { mode: 'new-tab', background: stayInView }
+    }
+    if (fixedTab) {
+      return { mode: 'tab', tabId: fixedTab.id, background: false }
+    }
+    if (targetChoice === 'url') {
+      return { mode: 'url', url: targetUrl.trim(), background: stayInView }
+    }
+    return { mode: 'tab', tabId: selectedTabId || undefined, background: stayInView }
+  }
+
+  const canSubmit =
+    workflow.targetMode !== 'active-page' ||
+    Boolean(fixedTab) ||
+    (targetChoice === 'tab' ? Boolean(selectedTabId) : Boolean(targetUrl.trim()))
+
   return (
     <form
-      className="grid gap-4 rounded-2xl border border-border bg-bp-surface p-4"
+      className={`grid gap-3.5 rounded-2xl border border-border bg-bp-surface ${compact ? 'p-3' : 'p-4'}`}
       onSubmit={(event) => {
         event.preventDefault()
+        if (!canSubmit || isRunning) return
         setBusy(true)
         setNotice('')
         setLastResult(null)
         void window.browser
-          .runWorkflow({ workflow: workflow.id, inputs })
+          .runWorkflow({ workflow: workflow.id, inputs, target: buildTarget() })
           .then((result) => {
             setLastResult(result)
-            setNotice(summarize(result))
           })
           .catch((reason: unknown) => {
-            const err = reason instanceof Error ? reason.message : i18n.t('market.runFailed')
+            const err = cleanExplain(reason, i18n.t('market.runFailed'))
             setLastResult({ ok: false, error: err })
-            setNotice(err)
           })
           .finally(() => setBusy(false))
       }}
     >
-      {fields.length === 0 && <p className="text-xs text-muted-foreground">{i18n.t('market.noParams')}</p>}
+      {/* 目标网页与 Chrome 插件式匹配范围区 */}
+      <div className="grid gap-2 rounded-xl border border-border/80 bg-bp-canvas/80 p-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 font-medium text-foreground">
+            {workflow.targetMode === 'pure' ? (
+              <Sparkles className="size-3.5 text-bp-agent" />
+            ) : workflow.targetMode === 'new-tab' ? (
+              <ExternalLink className="size-3.5 text-bp-agent" />
+            ) : (
+              <Layers className="size-3.5 text-bp-agent" />
+            )}
+            <span>
+              {workflow.targetMode === 'pure'
+                ? t('workflow.target.pureTitle')
+                : workflow.targetMode === 'new-tab'
+                  ? t('workflow.target.newTabTitle')
+                  : t('workflow.target.activePageTitle')}
+            </span>
+          </div>
+
+          {matchSummary && (
+            <span className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-bp-surface px-2 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+              <Globe className="size-3 text-bp-agent" />
+              {matchSummary === '<all_urls>' ? t('workflow.target.allUrls') : matchSummary}
+            </span>
+          )}
+        </div>
+
+        {workflow.targetMode === 'active-page' && !fixedTab && (
+          <div className="grid gap-2 pt-0.5">
+            <div className="inline-flex w-fit rounded-lg border border-border/80 bg-bp-surface p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setTargetChoice('tab')}
+                className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                  targetChoice === 'tab' ? 'bg-bp-agent/12 text-bp-agent' : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {t('workflow.target.pickOpenTab')} ({matchingTabs.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTargetChoice('url')}
+                className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                  targetChoice === 'url' ? 'bg-bp-agent/12 text-bp-agent' : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {t('workflow.target.enterUrl')}
+              </button>
+            </div>
+
+            {targetChoice === 'tab' ? (
+              matchingTabs.length > 0 ? (
+                <div className="grid max-h-36 gap-1 overflow-y-auto">
+                  {matchingTabs.map((tab) => {
+                    const picked = tab.id === selectedTabId
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setSelectedTabId(tab.id)}
+                        className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
+                          picked
+                            ? 'border-bp-agent bg-bp-agent/10 text-foreground'
+                            : 'border-border/70 bg-bp-surface text-muted-foreground hover:bg-bp-surface-hover hover:text-foreground'
+                        }`}
+                      >
+                        {tab.favicon ? (
+                          <img src={tab.favicon} alt="" className="size-3.5 shrink-0 rounded-[3px] object-cover" />
+                        ) : (
+                          <Globe className="size-3.5 shrink-0 text-muted-foreground" />
+                        )}
+                        <span className="min-w-0 flex-1 truncate text-xs font-medium">{tab.title || tab.url}</span>
+                        <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">{hostLabel(tab.url)}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              ) : (
+                <p className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
+                  {t('workflow.target.noMatchTabHint', {
+                    pattern: matchSummary === '<all_urls>' ? t('workflow.target.allUrls') : matchSummary || '<all_urls>'
+                  })}
+                </p>
+              )
+            ) : (
+              <Input
+                value={targetUrl}
+                onChange={(event) => setTargetUrl(event.target.value)}
+                placeholder={
+                  workflow.site
+                    ? `${workflow.site}/...`
+                    : t('workflow.target.urlPlaceholder')
+                }
+                className="solid-field h-8 font-mono text-xs"
+              />
+            )}
+          </div>
+        )}
+
+        {workflow.targetMode === 'active-page' && fixedTab && (
+          <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+            <span>{t('workflow.target.currentTab')}：</span>
+            <span className="min-w-0 flex-1 truncate font-medium text-foreground">{fixedTab.title || fixedTab.url}</span>
+          </div>
+        )}
+
+        {workflow.targetMode !== 'pure' && !fixedTab && (
+          <label className="inline-flex cursor-pointer items-center gap-2 pt-0.5 text-[11px] text-muted-foreground select-none">
+            <input
+              type="checkbox"
+              checked={stayInView}
+              onChange={(event) => setStayInView(event.target.checked)}
+              className="size-3.5 rounded border-border accent-blue-600"
+            />
+            <span>{t('workflow.target.stayInView')}</span>
+          </label>
+        )}
+      </div>
+
+      {fields.length === 0 && !compact && <p className="text-xs text-muted-foreground">{i18n.t('market.noParams')}</p>}
       {fields.map((field) =>
         field.kind === 'time-range' ? (
           <div key={`${field.start.name}-${field.end.name}`} className="grid gap-2.5 sm:grid-cols-2">
@@ -68,65 +274,88 @@ export function WorkflowUse({ workflow }: { workflow: UiState['workflows'][numbe
         )
       )}
 
-      <div className="flex flex-wrap items-center gap-2 pt-1">
-        <Button type="submit" size="sm" className="gap-1.5" disabled={busy}>
-          <Play className="size-3.5 fill-current" />
-          {busy ? i18n.t('market.running') : i18n.t('market.run')}
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="gap-1.5"
-          onClick={() => {
-            void window.browser
-              .copyAgentPrompt(workflow.id)
-              .then(() => {
-                setLastResult(null)
-                setNotice(i18n.t('market.copiedPrompt'))
-              })
-              .catch((reason: unknown) => {
-                setNotice(reason instanceof Error ? reason.message : i18n.t('market.copyFailed'))
-              })
-          }}
-        >
-          <Bot className="size-3.5" />
-          {i18n.t('market.giveToAgent')}
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="gap-1.5"
-          onClick={() => void window.browser.openWorkflowRuns(workflow.id)}
-        >
-          <Activity className="size-3.5" />
-          {i18n.t('market.runs')}
-        </Button>
+      {activeRun && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-bp-agent/30 bg-bp-agent/10 px-3 py-2 text-xs">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="bp-pulse size-2 shrink-0 rounded-full bg-bp-agent" />
+            <span className="truncate font-medium text-foreground">
+              {t('workflow.run.progress', {
+                step: activeRun.stepIndex,
+                total: activeRun.totalSteps,
+                node: activeRun.nodeTitle
+              })}
+            </span>
+          </div>
+          <Button
+            type="button"
+            variant="destructive"
+            size="xs"
+            className="shrink-0 gap-1"
+            onClick={() => void window.browser.cancelWorkflow({ runId: activeRun.runId, workflowId: workflow.id })}
+          >
+            <Square className="size-2.5 fill-current" />
+            {t('workflow.run.stop')}
+          </Button>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        {isRunning ? (
+          <Button
+            type="button"
+            variant="destructive"
+            size="sm"
+            className="gap-1.5"
+            onClick={() => void window.browser.cancelWorkflow({ runId: activeRun?.runId, workflowId: workflow.id })}
+          >
+            <Square className="size-3 fill-current" />
+            {t('workflow.run.stop')}
+          </Button>
+        ) : (
+          <Button type="submit" size="sm" className="gap-1.5" disabled={!canSubmit}>
+            <Play className="size-3.5 fill-current" />
+            {i18n.t('market.run')}
+          </Button>
+        )}
+
+        {!compact && (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              onClick={() => {
+                void window.browser
+                  .copyAgentPrompt(workflow.id)
+                  .then(() => {
+                    setLastResult(null)
+                    setNotice(i18n.t('market.copiedPrompt'))
+                  })
+                  .catch((reason: unknown) => {
+                    setNotice(reason instanceof Error ? reason.message : i18n.t('market.copyFailed'))
+                  })
+              }}
+            >
+              <Bot className="size-3.5" />
+              {i18n.t('market.giveToAgent')}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              onClick={() => void window.browser.openWorkflowRuns(workflow.id)}
+            >
+              <Activity className="size-3.5" />
+              {i18n.t('market.runs')}
+            </Button>
+          </>
+        )}
       </div>
 
       {lastResult ? (
-        <div
-          className={`grid gap-2 rounded-xl border p-3 text-xs ${
-            lastResult.ok === false
-              ? 'border-destructive/30 bg-destructive/10 text-destructive'
-              : 'border-bp-success/30 bg-bp-success/10 text-foreground'
-          }`}
-        >
-          <div className="flex items-center gap-1.5 font-medium">
-            {lastResult.ok === false ? (
-              <XCircle className="size-4 shrink-0 text-destructive" />
-            ) : (
-              <CheckCircle2 className="size-4 shrink-0 text-bp-success" />
-            )}
-            <span>{lastResult.ok === false ? lastResult.error || i18n.t('market.runFailed') : i18n.t('market.runDone')}</span>
-          </div>
-          {lastResult.outputs && Object.keys(lastResult.outputs).length > 0 && (
-            <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-lg border border-border/70 bg-bp-surface p-2.5 font-mono text-[11px] text-foreground">
-              {JSON.stringify(lastResult.outputs, null, 2)}
-            </pre>
-          )}
-        </div>
+        <ResultWorkbench result={lastResult} compact={compact} />
       ) : (
         notice && <p className="text-xs text-muted-foreground">{notice}</p>
       )}
@@ -293,13 +522,4 @@ function splitRange(value: string): [string, string] {
 function joinRange(start: string, end: string): string {
   if (!start && !end) return ''
   return `${start} ~ ${end}`
-}
-
-function summarize(result: RunResult): string {
-  if (result.ok === false) return result.error || i18n.t('market.runFailed')
-  const outputs = result.outputs ?? {}
-  const text = Object.entries(outputs)
-    .map(([key, value]) => `${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}`)
-    .join('；')
-  return text ? text.slice(0, 240) : i18n.t('market.runDone')
 }

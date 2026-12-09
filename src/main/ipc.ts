@@ -1,12 +1,23 @@
 import { clipboard, dialog, ipcMain, nativeTheme } from 'electron'
 import { copyFile, unlink, appendFile, writeFile } from 'fs/promises'
 import { join } from 'path'
-import type { Settings, WorkflowEdge, WorkflowNode, WorkflowParam } from '@shared/types'
+import { DEFAULT_ENV, type Settings, type WorkflowEdge, type WorkflowNode, type WorkflowParam, type WorkflowRunTarget, type WorkflowTargetMode } from '@shared/types'
+import { formatMatchSummary, inferWorkflowSpec, isHttpWebUrl, urlMatchesAny } from '@shared/workflow-match'
 import { searchEngines } from '@shared/types'
 import { storage } from './services/store'
 import { findWorkflow as findStoredWorkflow } from './services/workflow-store'
 import { buildEnvPrompt, buildTabPrompt } from './services/PromptService'
-import { deleteWorkflow, exportWorkflow, findWorkflow, importWorkflow, runWorkflow, workflowParams, workflowUpdate } from './services/RecordService'
+import {
+  cancelWorkflowRun,
+  deleteWorkflow,
+  exportWorkflow,
+  findWorkflow,
+  importWorkflow,
+  runWorkflow,
+  workflowParams,
+  workflowUpdate
+} from './services/RecordService'
+import { openArtifactFile, previewArtifact, revealArtifactFile } from './services/ArtifactService'
 import { installMarketFile, installMarketUrl, listMarket } from './services/MarketService'
 import { downloadCopyLink, downloadOpen, downloadPause, downloadResume, downloadRetry, downloadShow, downloadCancel, downloadTargetDir, downloadsClear } from './services/DownloadService'
 import { runFfmpeg } from './services/ffmpeg'
@@ -40,7 +51,7 @@ import {
   takeoverActive,
   windowFromSender
 } from './windows'
-import { normalizeUrl, startUrl } from './page'
+import { normalizeUrl, settleNavigation, startUrl } from './page'
 import { abortScreenRecording, screenParts, screenStartWaiters, screenWaiters } from './services/screen-waiters'
 import { createId } from './ids'
 import { buildState, broadcast } from './ipc/state'
@@ -308,19 +319,116 @@ export function wireIpc(): void {
     return saved
   })
 
-  ipcMain.handle('workflow:run', async (event, input: { workflow: string; inputs?: Record<string, string> }) => {
-    const runtime = windowFromSender(event.sender)
-    const resolved = resolveTab({ env: runtime?.envId }, true)
-    if (runtime && resolved.win.envId === runtime.envId) activateTab(runtime, resolved.tab.id)
-    try {
-      const result = await runWorkflow(resolved.tab, findWorkflow(input.workflow), input.inputs ?? {})
-      if (resolved.tab.control === 'agent') shareControl(resolved.tab, false)
-      return result
-    } catch (error) {
-      if (resolved.tab.control === 'agent') shareControl(resolved.tab, false)
-      throw error
+  ipcMain.handle(
+    'workflow:run',
+    async (event, input: { workflow: string; inputs?: Record<string, string>; target?: WorkflowRunTarget }) => {
+      const runtime = windowFromSender(event.sender)
+      const envId = runtime?.envId || DEFAULT_ENV
+      const appItem = findWorkflow(input.workflow)
+      const spec = inferWorkflowSpec({
+        graph: appItem.workflow.graph,
+        declaredMatches: appItem.app.matches,
+        declaredTargetMode: appItem.app.targetMode
+      })
+      const requestedMode = input.target?.mode
+      const mode =
+        requestedMode ??
+        (spec.targetMode === 'pure'
+          ? 'pure'
+          : spec.targetMode === 'new-tab'
+            ? 'new-tab'
+            : 'tab')
+
+      if (mode === 'pure') {
+        const stub: import('./runtime').TabRuntime = {
+          id: '',
+          envId,
+          groupId: null,
+          kind: 'page',
+          title: appItem.app.name,
+          url: '',
+          loading: false,
+          progress: 0,
+          control: 'free',
+          handoffMessage: '',
+          userTookOver: false,
+          refs: new Map()
+        }
+        return runWorkflow(stub, appItem, input.inputs ?? {}, { pure: true })
+      }
+
+      const win = openEnvironment(envId, windows.get(envId)?.headless ?? false)
+      const focusTarget = !input.target?.background
+      let targetTab: import('./runtime').TabRuntime | undefined
+
+      if (mode === 'url') {
+        const rawUrl = String(input.target?.url || '').trim()
+        if (!rawUrl) throw new Error(mt('main.wf.targetUrlRequired'))
+        const targetUrl = normalizeUrl(rawUrl)
+        if (!isHttpWebUrl(targetUrl)) throw new Error(mt('main.wf.targetUrlRequired'))
+        if (spec.isSiteSpecific && !urlMatchesAny(targetUrl, spec.matches)) {
+          throw new Error(mt('main.wf.urlNotMatched', { patterns: formatMatchSummary(spec.matches) }))
+        }
+        targetTab = addTab(win, targetUrl, null, null, focusTarget)
+        await settleNavigation(targetTab).catch(() => undefined)
+      } else if (mode === 'new-tab') {
+        targetTab = addTab(win, 'about:blank', null, null, focusTarget)
+      } else {
+        if (input.target?.tabId) {
+          targetTab = win.tabs.find((t) => t.id === input.target?.tabId && t.kind === 'page')
+          if (!targetTab) throw new Error(mt('main.err.noTab', { id: input.target.tabId }))
+        } else {
+          const candidates = win.tabs
+            .filter((t) => t.kind === 'page' && isHttpWebUrl(t.url))
+            .sort((a, b) => (b.lastActiveAt ?? 0) - (a.lastActiveAt ?? 0))
+          targetTab =
+            (spec.matches.length > 0 ? candidates.find((t) => urlMatchesAny(t.url, spec.matches)) : candidates[0]) ??
+            undefined
+        }
+        if (!targetTab || !isHttpWebUrl(targetTab.url)) {
+          throw new Error(
+            mt('main.wf.noMatchingTab', {
+              patterns: formatMatchSummary(spec.matches) || '<all_urls>'
+            })
+          )
+        }
+        if (spec.isSiteSpecific && !urlMatchesAny(targetTab.url, spec.matches)) {
+          throw new Error(mt('main.wf.urlNotMatched', { patterns: formatMatchSummary(spec.matches) }))
+        }
+        if (targetTab.hibernated) {
+          targetTab.hibernated = false
+          restoreTabView(targetTab)
+          await settleNavigation(targetTab).catch(() => undefined)
+        }
+        if (focusTarget && runtime && win.envId === runtime.envId) {
+          activateTab(runtime, targetTab.id)
+        }
+      }
+
+      try {
+        const result = await runWorkflow(targetTab, appItem, input.inputs ?? {})
+        if (targetTab.control === 'agent') shareControl(targetTab, false)
+        return result
+      } catch (error) {
+        if (targetTab.control === 'agent') shareControl(targetTab, false)
+        throw error
+      }
     }
+  )
+
+  ipcMain.handle('workflow:cancel', (event, input?: { runId?: string; workflowId?: string; tabId?: string }) => {
+    const runtime = windowFromSender(event.sender)
+    return cancelWorkflowRun({
+      ...(input?.runId ? { runId: input.runId } : {}),
+      ...(input?.workflowId ? { workflowId: input.workflowId } : {}),
+      ...(input?.tabId ? { tabId: input.tabId } : {}),
+      ...(runtime && !input?.runId && !input?.workflowId && !input?.tabId ? { envId: runtime.envId } : {})
+    })
   })
+
+  ipcMain.handle('artifact:preview', (_event, filePath: string) => previewArtifact(String(filePath || '')))
+  ipcMain.handle('artifact:open', (_event, filePath: string) => openArtifactFile(String(filePath || '')))
+  ipcMain.handle('artifact:show', (_event, filePath: string) => revealArtifactFile(String(filePath || '')))
 
   ipcMain.handle('workflow:agent', (_event, id: string) => {
     const appItem = findWorkflow(id)
@@ -339,6 +447,10 @@ export function wireIpc(): void {
 
   ipcMain.handle('workflow:update', (_event, input: {
     workflow: string
+    description?: string
+    rename?: string
+    matches?: string[]
+    targetMode?: WorkflowTargetMode
     nodes?: (WorkflowNode & { parent?: string })[]
     removeNodes?: string[]
     edges?: WorkflowEdge[]
@@ -482,6 +594,18 @@ export function wireIpc(): void {
 
   ipcMain.on('control:takeover', (event) => {
     takeoverActive(event.sender)
+  })
+
+  ipcMain.on('workflow:stopTab', (event) => {
+    const runtime = windowFromSender(event.sender)
+    if (!runtime) return
+    const active = runtime.tabs.find((t) => t.id === runtime.activeTabId)
+    if (active) {
+      cancelWorkflowRun({ tabId: active.id })
+      if (active.control === 'agent') shareControl(active, false)
+    } else {
+      cancelWorkflowRun({ envId: runtime.envId })
+    }
   })
 
   ipcMain.handle('screen:ready', (event) => {

@@ -310,7 +310,12 @@ export const zhMain = {
       whNumber: '截图宽高要是数字',
       nodeNoLocator: '节点缺少定位',
       labelScript: '页面脚本',
-      labelCode: '代码节点'
+      labelCode: '代码节点',
+      cancelled: '已手动停止工作流',
+      noCaptchaOnPage: '当前页面未检测到极验验证码弹窗，请先在目标网页点出验证码后再运行',
+      targetUrlRequired: '请输入有效的 http/https 目标网址',
+      urlNotMatched: '目标网页不符合该工作流的适用网址规则（{{patterns}}）',
+      noMatchingTab: '当前没有匹配规则（{{patterns}}）的已打开网页标签，请先打开目标网页或输入目标网址运行'
     },
     tc: {
       needXY: '画布坐标要同时写 x 和 y',
@@ -400,7 +405,8 @@ export const zhMain = {
     },
     lock: {
       working: 'Agent 正在操作浏览器',
-      takeOver: '接管'
+      takeOver: '接管',
+      stop: '停止'
     },
     screen: {
       notStarted: '录屏没有开始',

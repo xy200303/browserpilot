@@ -1,6 +1,19 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { GridRenderRequest } from '../shared/grid'
-import type { HistoryEntry, LayerPayload, PasswordEntry, Settings, SuggestPayload, UiState, WorkflowEdge, WorkflowNode } from '../shared/types'
+import type {
+  ArtifactPreview,
+  HistoryEntry,
+  LayerPayload,
+  PasswordEntry,
+  Settings,
+  SuggestPayload,
+  UiState,
+  WorkflowEdge,
+  WorkflowNode,
+  WorkflowRunResult,
+  WorkflowRunTarget,
+  WorkflowTargetMode
+} from '../shared/types'
 
 const api = {
   getState: (): Promise<UiState | null> => ipcRenderer.invoke('state:get'),
@@ -122,10 +135,23 @@ const api = {
   openMarket: (): Promise<void> => ipcRenderer.invoke('market:open'),
   listMarket: (): Promise<{ items: { slug: string; name: string; description: string; author: string; category: string; site: string; icon: string; file: string }[]; source: string }> => ipcRenderer.invoke('market:list'),
   installMarket: (input: { file?: string; url?: string; slug?: string }): Promise<{ workflow: string; name: string }> => ipcRenderer.invoke('market:install', input),
-  runWorkflow: (input: { workflow: string; inputs?: Record<string, string> }): Promise<{ ok?: boolean; error?: string; outputs?: Record<string, unknown> }> => ipcRenderer.invoke('workflow:run', input),
+  runWorkflow: (input: {
+    workflow: string
+    inputs?: Record<string, string>
+    target?: WorkflowRunTarget
+  }): Promise<WorkflowRunResult> => ipcRenderer.invoke('workflow:run', input),
+  cancelWorkflow: (input?: { runId?: string; workflowId?: string; tabId?: string }): Promise<{ cancelled: number }> =>
+    ipcRenderer.invoke('workflow:cancel', input),
+  previewArtifact: (filePath: string): Promise<ArtifactPreview> => ipcRenderer.invoke('artifact:preview', filePath),
+  openArtifact: (filePath: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('artifact:open', filePath),
+  showArtifact: (filePath: string): Promise<{ ok: boolean }> => ipcRenderer.invoke('artifact:show', filePath),
   copyAgentPrompt: (id: string): Promise<{ copied: boolean }> => ipcRenderer.invoke('workflow:agent', id),
   updateWorkflow: (input: {
     workflow: string
+    description?: string
+    rename?: string
+    matches?: string[]
+    targetMode?: WorkflowTargetMode
     nodes?: (WorkflowNode & { parent?: string })[]
     removeNodes?: string[]
     edges?: WorkflowEdge[]
@@ -176,6 +202,8 @@ contextBridge.exposeInMainWorld('browser', api)
 window.addEventListener('DOMContentLoaded', () => {
   const button = document.getElementById('take')
   button?.addEventListener('click', () => ipcRenderer.send('control:takeover'))
+  const stopBtn = document.getElementById('stop')
+  stopBtn?.addEventListener('click', () => ipcRenderer.send('workflow:stopTab'))
 })
 
 export type BrowserApi = typeof api

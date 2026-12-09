@@ -1,8 +1,39 @@
 /// <reference types="vite/client" />
 import type { GridRenderRequest } from '../../shared/grid'
-import type { HistoryEntry, LayerPayload, PasswordEntry, Settings, SuggestPayload, UiState, WorkflowEdge, WorkflowNode } from '../../shared/types'
+import type {
+  ArtifactPreview,
+  HistoryEntry,
+  LayerPayload,
+  PasswordEntry,
+  Settings,
+  SuggestPayload,
+  UiState,
+  WorkflowArtifact,
+  WorkflowEdge,
+  WorkflowLogEntry,
+  WorkflowNode,
+  WorkflowRunResult,
+  WorkflowRunTarget,
+  WorkflowTargetMode
+} from '../../shared/types'
 
-type RunLog = { id: string; workflowId: string; at: number; ok: boolean; node?: string; title?: string; error?: string; screenshot?: string; outputs?: Record<string, unknown>; files?: string[] }
+type RunLog = {
+  id: string
+  workflowId: string
+  at: number
+  ok: boolean
+  cancelled?: boolean
+  durationMs?: number
+  targetUrl?: string
+  node?: string
+  title?: string
+  error?: string
+  screenshot?: string
+  outputs?: Record<string, unknown>
+  files?: string[]
+  artifacts?: WorkflowArtifact[]
+  logs?: WorkflowLogEntry[]
+}
 
 export type BrowserApi = {
   getState: () => Promise<UiState | null>
@@ -92,10 +123,22 @@ export type BrowserApi = {
   openMarket: () => Promise<void>
   listMarket: () => Promise<{ items: { slug: string; name: string; description: string; author: string; category: string; site: string; icon: string; file: string }[]; source: string }>
   installMarket: (input: { file?: string; url?: string; slug?: string }) => Promise<{ workflow: string; name: string }>
-  runWorkflow: (input: { workflow: string; inputs?: Record<string, string> }) => Promise<{ ok?: boolean; error?: string; outputs?: Record<string, unknown> }>
+  runWorkflow: (input: {
+    workflow: string
+    inputs?: Record<string, string>
+    target?: WorkflowRunTarget
+  }) => Promise<WorkflowRunResult>
+  cancelWorkflow: (input?: { runId?: string; workflowId?: string; tabId?: string }) => Promise<{ cancelled: number }>
+  previewArtifact: (filePath: string) => Promise<ArtifactPreview>
+  openArtifact: (filePath: string) => Promise<{ ok: boolean; error?: string }>
+  showArtifact: (filePath: string) => Promise<{ ok: boolean }>
   copyAgentPrompt: (id: string) => Promise<{ copied: boolean }>
   updateWorkflow: (input: {
     workflow: string
+    description?: string
+    rename?: string
+    matches?: string[]
+    targetMode?: WorkflowTargetMode
     nodes?: (WorkflowNode & { parent?: string })[]
     removeNodes?: string[]
     edges?: WorkflowEdge[]

@@ -8,6 +8,7 @@ import { SuggestionsPanel } from './panels/SuggestionsPanel'
 import { EnvPanel } from './panels/EnvPanel'
 import { BookmarksPanel } from './panels/BookmarksPanel'
 import { TabSearch } from './panels/TabSearch'
+import { WorkflowQuickPanel } from './panels/WorkflowQuickPanel'
 
 export function PopupApp() {
   const [state, setState] = useState<UiState | null>(null)
@@ -89,6 +90,16 @@ export function PopupApp() {
       {layer.kind === 'suggest' && suggestData && <SuggestionsPanel data={suggestData} />}
       {layer.kind === 'env' && state && (
         <EnvPanel key={`env:${layer.envId}:${layer.x}:${layer.y}`} x={layer.x} y={layer.y} envId={layer.envId} state={state} close={close} />
+      )}
+      {layer.kind === 'workflow' && state && (
+        <WorkflowQuickPanel
+          key={`wf:${layer.id ?? ''}:${layer.x}:${layer.y}`}
+          x={layer.x}
+          y={layer.y}
+          initialId={layer.id}
+          state={state}
+          close={close}
+        />
       )}
     </div>
   )
