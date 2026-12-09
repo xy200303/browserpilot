@@ -47,8 +47,64 @@ export const zhWorkflow = {
       panel: '点一个节点，在这里改输入和输出。输入从上游产出里选。'
     },
     run: {
-      collapse: '收起运行记录', recent: '最近运行', none: '还没跑过',
-      ok: '成功', failed: '失败', node: '节点 {{name}}', screenshot: '现场截图：{{path}}'
+      collapse: '收起运行记录',
+      recent: '最近运行',
+      none: '还没跑过',
+      ok: '成功',
+      failed: '失败',
+      cancelled: '已停止',
+      stop: '停止',
+      trialRun: '试运行',
+      runningBadge: '执行中',
+      progress: '第 {{step}}/{{total}} 步：{{node}}',
+      node: '节点 {{name}}',
+      screenshot: '现场截图：{{path}}'
+    },
+    target: {
+      pureTitle: '纯逻辑脚本 · 无需网页标签',
+      newTabTitle: '自带入口网址 · 新建独立标签运行',
+      activePageTitle: '网页挂载工作流 · 需指定目标网页',
+      allUrls: '任意网页 (<all_urls>)',
+      pickOpenTab: '已开匹配标签',
+      enterUrl: '输入目标网址',
+      noMatchTabHint: '当前没有匹配「{{pattern}}」的已打开网页，请切换到「输入目标网址」或先打开目标页面。',
+      urlPlaceholder: 'https://example.com/...',
+      currentTab: '当前标签页',
+      stayInView: '后台执行并留在当前页查看结果',
+      badgePure: '纯脚本',
+      badgeNewTab: '新标签',
+      badgeAllPages: '任意网页',
+      badgeActivePage: '当前页',
+      scopeTitle: '适用网页规则（Matches）',
+      modeLabel: '运行目标模式',
+      modeAuto: '自动推导',
+      modeActive: '挂载目标网页',
+      modeNewTab: '新建独立标签',
+      modePure: '纯逻辑脚本',
+      matchesHint: '与 Chrome 插件一致，每行一条规则（如 <all_urls> 或 *://*.zhipin.com/*）',
+      addAllUrls: '+ 任意网页',
+      saveRules: '保存规则',
+      savedRules: '已保存'
+    },
+    quick: {
+      title: '当前页工作流',
+      siteMatch: '当前站点',
+      matchedSection: '匹配当前网页 ({{count}})',
+      noneMatched: '当前网页暂无匹配的工作流',
+      otherSection: '其他工作流 ({{count}})',
+      openMarket: '打开工作流市场'
+    },
+    wb: {
+      smartView: '结果与产物',
+      logs: '打印日志',
+      allLogs: '全部轨迹',
+      onlyPrints: '仅打印输出',
+      copy: '复制',
+      preview: '预览',
+      openFile: '打开文件',
+      revealFolder: '打开所在文件夹',
+      csvRows: '预览前 {{shown}} 行（共 {{total}} 行）',
+      failureShot: '失败现场截图'
     }
   }
 } as const

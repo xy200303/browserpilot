@@ -3,6 +3,7 @@ import { ArrowLeft, Briefcase, ChartColumn, Download, Globe, Play, Plus, Search,
 import { Dialog } from 'radix-ui'
 import type { UiState } from '../../shared/types'
 import { workflowSite } from '../../shared/icon'
+import { formatMatchSummary } from '../../shared/workflow-match'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -166,6 +167,7 @@ export function MarketPage({ state: external }: { state?: UiState }) {
     return (
       <SavedDetail
         workflow={savedItem}
+        state={state}
         notice={notice}
         onBack={() => {
           setPicked(null)
@@ -184,6 +186,7 @@ export function MarketPage({ state: external }: { state?: UiState }) {
       <MarketDetail
         item={catalogItem}
         installed={installed}
+        state={state}
         busy={busy === catalogItem.slug}
         notice={notice}
         error={importError}
@@ -313,15 +316,24 @@ export function MarketPage({ state: external }: { state?: UiState }) {
             {installedOnly
               ? savedVisible.map((workflow) => {
                   const listed = items.find((item) => item.name === workflow.name)
-                  const site = workflowSite(workflow.graph.nodes) || listed?.site || ''
+                  const site = workflow.site || workflowSite(workflow.graph.nodes) || listed?.site || ''
+                  const matchLabel = formatMatchSummary(workflow.matches)
+                  const scopeBadge =
+                    workflow.targetMode === 'pure'
+                      ? i18n.t('workflow.target.badgePure')
+                      : workflow.targetMode === 'new-tab'
+                        ? i18n.t('workflow.target.badgeNewTab')
+                        : matchLabel === '<all_urls>'
+                          ? i18n.t('workflow.target.badgeAllPages')
+                          : matchLabel || i18n.t('workflow.target.badgeActivePage')
                   return (
                     <FlowCard
                       key={workflow.id}
                       name={workflow.name}
                       description={savedDescription(workflow, listed)}
                       icon={workflow.icon || listed?.icon}
-                      site={site}
-                      badge={`${workflow.graph.nodes.length}N`}
+                      site={site || (matchLabel && matchLabel !== '<all_urls>' ? matchLabel : '')}
+                      badge={`${scopeBadge} · ${workflow.nodeCount || workflow.graph.nodes.length}N`}
                       mark={<Workflow className="size-4" />}
                       onOpen={() => {
                         setNotice('')
@@ -620,6 +632,7 @@ function ImportDialog({
 function MarketDetail({
   item,
   installed,
+  state,
   busy,
   notice,
   error,
@@ -628,6 +641,7 @@ function MarketDetail({
 }: {
   item: MarketItem
   installed: SavedWorkflow | undefined
+  state: UiState | null
   busy: boolean
   notice: string
   error: string
@@ -668,7 +682,7 @@ function MarketDetail({
             )}
           </div>
         </div>
-        {installed && <SavedActions workflow={installed} />}
+        {installed && <SavedActions workflow={installed} state={state} />}
         {notice && <p className="text-xs text-bp-success">{notice}</p>}
         {error && <p className="text-xs text-destructive">{error}</p>}
       </div>
@@ -677,17 +691,19 @@ function MarketDetail({
 }
 
 function markSource(item: MarketItem, local?: SavedWorkflow): { icon: string; site: string } {
-  const fromGraph = local ? workflowSite(local.graph.nodes) : ''
+  const fromGraph = local ? local.site || workflowSite(local.graph.nodes) : ''
   return { icon: local?.icon || item.icon, site: fromGraph || item.site }
 }
 
 function SavedDetail({
   workflow,
+  state,
   notice,
   onBack,
   onDeleted
 }: {
   workflow: SavedWorkflow
+  state: UiState | null
   notice: string
   onBack: () => void
   onDeleted: () => void
@@ -709,7 +725,7 @@ function SavedDetail({
       <div className="mx-auto grid max-w-3xl gap-4 px-6 py-6">
         <div className="flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-border bg-bp-surface p-5">
           <div className="flex min-w-0 items-start gap-3.5">
-            <WorkflowMark icon={workflow.icon} site={workflowSite(workflow.graph.nodes)} large>
+            <WorkflowMark icon={workflow.icon} site={workflow.site || workflowSite(workflow.graph.nodes)} large>
               <Workflow className="size-5" />
             </WorkflowMark>
             <div className="min-w-0">
@@ -727,7 +743,7 @@ function SavedDetail({
             }}
           />
         </div>
-        <WorkflowUse workflow={workflow} />
+        <WorkflowUse workflow={workflow} state={state} />
         {notice && <p className="text-xs text-muted-foreground">{notice}</p>}
       </div>
       {rootRef.current && (
@@ -793,13 +809,13 @@ function SavedHeaderButtons({ workflow, onDelete }: { workflow: SavedWorkflow; o
   )
 }
 
-function SavedActions({ workflow }: { workflow: SavedWorkflow }) {
+function SavedActions({ workflow, state }: { workflow: SavedWorkflow; state: UiState | null }) {
   return (
     <>
       <div className="flex justify-end">
         <SavedHeaderButtons workflow={workflow} />
       </div>
-      <WorkflowUse workflow={workflow} />
+      <WorkflowUse workflow={workflow} state={state} />
     </>
   )
 }

@@ -1,10 +1,12 @@
 import { app } from 'electron'
 import { sessionForEnv } from '../services/env-path'
 import { DEFAULT_ENV, type UiState } from '@shared/types'
+import { inferWorkflowSpec } from '@shared/workflow-match'
 import { workflowPage } from '@shared/market'
 import type { StoredEnv } from '../services/StorageService'
 import { storage } from '../services/store'
-import { workflowParams } from '../services/RecordService'
+import { listActiveWorkflowRuns, workflowParams } from '../services/RecordService'
+import { syncLockHud } from '../windows'
 import { listWorkflows } from '../services/workflow-store'
 import { listDownloads } from '../services/DownloadService'
 import { netList } from '../services/NetService'
@@ -94,7 +96,8 @@ export async function buildState(runtime: WindowRuntime, full = true): Promise<U
       muted: Boolean(tab.muted),
       audible: Boolean(tab.audible),
       hibernated: Boolean(tab.hibernated),
-      control: tab.control === 'handoff' ? 'handoff' : tab.control === 'agent' ? 'agent' : 'shared'
+      control: tab.control === 'handoff' ? 'handoff' : tab.control === 'agent' ? 'agent' : 'shared',
+      lastActiveAt: tab.lastActiveAt ?? 0
     })),
     groups: storage.groups
       .filter((group) => group.envId === runtime.envId)
@@ -103,14 +106,27 @@ export async function buildState(runtime: WindowRuntime, full = true): Promise<U
         tabIds: runtime.tabs.filter((tab) => tab.groupId === group.id).map((tab) => tab.id)
       })),
     envs: await Promise.all(storage.envs.map((item) => envView(item))),
-    workflows: workflows.map((item) => ({
-      id: item.id,
-      name: item.app.name,
-      remark: item.app.description,
-      icon: item.app.icon || '',
-      params: workflowParams(item),
-      graph: heavy ? item.workflow.graph : { nodes: [], edges: [] }
-    })),
+    workflows: workflows.map((item) => {
+      const spec = inferWorkflowSpec({
+        graph: item.workflow.graph,
+        declaredMatches: item.app.matches,
+        declaredTargetMode: item.app.targetMode
+      })
+      return {
+        id: item.id,
+        name: item.app.name,
+        remark: item.app.description,
+        icon: item.app.icon || '',
+        params: workflowParams(item),
+        matches: spec.matches,
+        declaredMatches: item.app.matches ?? [],
+        targetMode: spec.targetMode,
+        declaredTargetMode: item.app.targetMode ?? 'auto',
+        site: spec.site,
+        nodeCount: item.workflow.graph.nodes.length,
+        graph: heavy ? item.workflow.graph : { nodes: [], edges: [] }
+      }
+    }),
     captures: heavy && active ? netList(active.id) : [],
     canBack: Boolean(nav?.canGoBack()),
     canForward: Boolean(nav?.canGoForward()),
@@ -123,7 +139,8 @@ export async function buildState(runtime: WindowRuntime, full = true): Promise<U
     maximized: runtime.win.isMaximized(),
     railPinned: runtime.railPinned,
     downloads: listDownloads(),
-    runRevision: storage.runRevision
+    runRevision: storage.runRevision,
+    activeRuns: listActiveWorkflowRuns(runtime.envId)
   }
 }
 
@@ -136,6 +153,8 @@ async function flushState(runtime: WindowRuntime): Promise<void> {
   const full = active?.kind === 'market' || active?.kind === 'settings' || active?.kind === 'workflow'
   const state = await buildState(runtime, full)
   if (runtime.win.isDestroyed()) return
+  const tabRun = active ? state.activeRuns?.find((r) => r.tabId === active.id) : undefined
+  syncLockHud(runtime, tabRun)
   runtime.win.webContents.send('state', state)
   if (runtime.popupOpen && runtime.popupView && !runtime.popupView.webContents.isDestroyed()) {
     runtime.popupView.webContents.send('state', state)

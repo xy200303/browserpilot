@@ -108,7 +108,9 @@ export function findTabByWebContentsId(wcId: number): TabRuntime | undefined {
 export function activePage(win: WindowRuntime): TabRuntime | undefined {
   const active = win.tabs.find((tab) => tab.id === win.activeTabId && tab.kind === 'page')
   if (active) return active
-  return win.tabs.find((tab) => tab.kind === 'page')
+  const pages = win.tabs.filter((tab) => tab.kind === 'page')
+  if (!pages.length) return undefined
+  return pages.reduce((best, cur) => ((cur.lastActiveAt ?? 0) > (best.lastActiveAt ?? 0) ? cur : best), pages[0])
 }
 
 export const bridge = {

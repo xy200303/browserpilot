@@ -27,6 +27,7 @@ import {
   type TabInfo,
   type UiState
 } from '../../shared/types'
+import { isHttpWebUrl, urlMatchesAny } from '../../shared/workflow-match'
 import { SearchEngineIcon } from '@/components/SearchEngineIcon'
 import { Button } from '@/components/ui/button'
 import { TipButton } from '@/components/ui/tip-button'
@@ -312,6 +313,19 @@ export function AddressBar({
   const isHttps = !builtin && address.startsWith('https://')
   const isHttp = !builtin && address.startsWith('http://')
   const activeDownloads = state.downloads.filter((d) => d.state === 'progressing').length
+  const isWebPage = active?.kind === 'page' && isHttpWebUrl(active.url)
+  const matchedWorkflowsCount = useMemo(() => {
+    if (!isWebPage || !active) return 0
+    return state.workflows.filter((wf) => wf.matches.length > 0 && urlMatchesAny(active.url, wf.matches)).length
+  }, [isWebPage, active, state.workflows])
+  const activeWorkflowRun = useMemo(() => {
+    if (!state.activeRuns?.length) return undefined
+    if (active) {
+      const onThis = state.activeRuns.find((r) => r.tabId === active.id)
+      if (onThis) return onThis
+    }
+    return state.activeRuns[0]
+  }, [state.activeRuns, active])
 
   return (
     <div className="relative flex h-11 items-center gap-1.5 border-b border-border/80 bg-bp-surface px-2.5">
@@ -481,17 +495,40 @@ export function AddressBar({
         <Button
           variant="ghost"
           size="sm"
-          className="no-drag h-8 gap-1.5 rounded-lg px-2.5 text-xs font-medium text-foreground hover:bg-bp-surface-hover"
+          className={`no-drag h-8 gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors ${
+            activeWorkflowRun
+              ? 'bg-bp-agent/14 text-bp-agent hover:bg-bp-agent/20'
+              : 'text-foreground hover:bg-bp-surface-hover'
+          }`}
           title={i18n.t('address.market')}
-          onClick={() => void window.browser.openMarket()}
+          onClick={(event) => {
+            if (isWebPage) {
+              const rect = event.currentTarget.getBoundingClientRect()
+              void window.browser.openLayer({ kind: 'workflow', x: Math.round(rect.right), y: Math.round(rect.bottom) })
+              return
+            }
+            void window.browser.openMarket()
+          }}
         >
-          <Workflow className="size-3.5 text-bp-agent" />
+          {activeWorkflowRun ? (
+            <span className="bp-pulse size-2 shrink-0 rounded-full bg-bp-agent" />
+          ) : (
+            <Workflow className="size-3.5 text-bp-agent" />
+          )}
           <span className="hidden sm:inline">{i18n.t('address.market')}</span>
-          {state.workflows.length > 0 && (
+          {activeWorkflowRun ? (
+            <span className="rounded-full bg-bp-agent/20 px-1.5 py-0 font-mono text-[10px] tabular-nums text-bp-agent">
+              {activeWorkflowRun.stepIndex}/{activeWorkflowRun.totalSteps}
+            </span>
+          ) : isWebPage && matchedWorkflowsCount > 0 ? (
+            <span className="rounded-full bg-bp-agent/15 px-1.5 py-0 font-mono text-[10px] font-semibold tabular-nums text-bp-agent">
+              {matchedWorkflowsCount}
+            </span>
+          ) : state.workflows.length > 0 ? (
             <span className="rounded-full bg-secondary px-1.5 py-0 text-[10px] tabular-nums text-muted-foreground">
               {state.workflows.length}
             </span>
-          )}
+          ) : null}
         </Button>
 
         <TipButton

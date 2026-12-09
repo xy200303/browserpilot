@@ -26,8 +26,10 @@ import {
   Send,
   ShieldCheck,
   Sparkles,
+  Square,
   TextCursorInput,
-  Upload
+  Upload,
+  X
 } from 'lucide-react'
 import {
   Background,
@@ -47,7 +49,9 @@ import {
   type NodeProps
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import type { WorkflowEdge, WorkflowInfo, WorkflowNode } from '../../shared/types'
+import type { UiState, WorkflowEdge, WorkflowInfo, WorkflowNode, WorkflowTargetMode } from '../../shared/types'
+import { isHttpWebUrl, normalizeMatchPattern } from '../../shared/workflow-match'
+import { WorkflowUse } from './Market'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -64,6 +68,7 @@ type CardData = {
   kindText: string
   summary: string
   loopCount?: number
+  running?: boolean
   hasTarget: boolean
   sources: HandleInfo[]
   inputs: string[]
@@ -72,6 +77,8 @@ type CardData = {
 type FlowNode = Node<CardData, 'card'>
 type Graph = { nodes: WorkflowNode[]; edges: WorkflowEdge[] }
 type Patch = {
+  matches?: string[]
+  targetMode?: WorkflowTargetMode
   nodes?: (WorkflowNode & { parent?: string })[]
   removeNodes?: string[]
   edges?: WorkflowEdge[]
@@ -487,7 +494,11 @@ function CardNode({ data, selected }: NodeProps<FlowNode>) {
     <div
       className={cn(
         'w-52 rounded-xl border bg-bp-surface text-foreground transition-all',
-        selected ? 'border-bp-agent ring-3 ring-bp-agent/25' : 'border-border hover:border-muted-foreground/40'
+        data.running
+          ? 'border-bp-agent ring-3 ring-bp-agent/35'
+          : selected
+            ? 'border-bp-agent ring-3 ring-bp-agent/25'
+            : 'border-border hover:border-muted-foreground/40'
       )}
     >
       {data.hasTarget && (
@@ -513,6 +524,12 @@ function CardNode({ data, selected }: NodeProps<FlowNode>) {
             {data.kindText}
           </div>
         </div>
+        {data.running && (
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-bp-agent/15 px-1.5 py-0.5 text-[10px] font-medium text-bp-agent">
+            <span className="bp-pulse size-1.5 rounded-full bg-bp-agent" />
+            {i18n.t('workflow.run.runningBadge')}
+          </span>
+        )}
         {data.kind === 'loop' && data.loopCount !== undefined && (
           <span className="shrink-0 rounded-md bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
             {data.loopCount}
@@ -1312,10 +1329,160 @@ function NodePanel({
   )
 }
 
-function EditorCanvas({ workflow, onBack }: { workflow: WorkflowInfo; onBack: () => void }) {
+function WorkflowScopeCard({
+  workflow,
+  state,
+  onSave
+}: {
+  workflow: WorkflowInfo
+  state?: UiState
+  onSave: (patch: { matches: string[]; targetMode: WorkflowTargetMode }) => Promise<void>
+}) {
+  const sourceMatches = (workflow.declaredMatches ?? workflow.matches).join('\n')
+  const sourceMode: WorkflowTargetMode = workflow.declaredTargetMode || 'auto'
+  const [mode, setMode] = useState<WorkflowTargetMode>(sourceMode)
+  const [text, setText] = useState(sourceMatches)
+  const [savedFlag, setSavedFlag] = useState(false)
+
+  useEffect(() => {
+    setMode(sourceMode)
+  }, [workflow.id, sourceMode])
+
+  useEffect(() => {
+    setText(sourceMatches)
+  }, [workflow.id, sourceMatches])
+
+  const openHostPatterns = useMemo(() => {
+    const out: string[] = []
+    const seen = new Set<string>()
+    for (const tab of state?.tabs ?? []) {
+      if (tab.kind !== 'page' || !isHttpWebUrl(tab.url)) continue
+      try {
+        const host = new URL(tab.url).hostname.toLowerCase()
+        if (!host) continue
+        const clean = host.startsWith('www.') ? host.slice(4) : host
+        const pattern =
+          clean === 'localhost' || /^\d+\.\d+\.\d+\.\d+$/.test(clean) || !clean.includes('.')
+            ? `*://${clean}/*`
+            : `*://*.${clean}/*`
+        if (!seen.has(pattern)) {
+          seen.add(pattern)
+          out.push(pattern)
+        }
+      } catch {
+        /* ignore malformed url */
+      }
+      if (out.length >= 3) break
+    }
+    return out
+  }, [state?.tabs])
+
+  const appendPattern = (pattern: string): void => {
+    const lines = text
+      .split(/[\r\n,]+/)
+      .map((line) => normalizeMatchPattern(line))
+      .filter(Boolean)
+    if (!lines.includes(pattern)) lines.push(pattern)
+    setText(lines.join('\n'))
+  }
+
+  return (
+    <div className="grid gap-2.5 rounded-xl border border-border/85 bg-bp-canvas/70 p-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+          <Globe className="size-3.5 text-bp-agent" />
+          <span>{i18n.t('workflow.target.scopeTitle')}</span>
+        </div>
+        {savedFlag && (
+          <span className="rounded-full bg-bp-success/15 px-2 py-0.5 text-[10px] font-medium text-bp-success">
+            {i18n.t('workflow.target.savedRules')}
+          </span>
+        )}
+      </div>
+
+      <Label className="grid gap-1 text-xs text-muted-foreground">
+        {i18n.t('workflow.target.modeLabel')}
+        <Select value={mode} onValueChange={(next) => setMode(next as WorkflowTargetMode)}>
+          <SelectTrigger className="h-8 text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="auto">{i18n.t('workflow.target.modeAuto')}</SelectItem>
+            <SelectItem value="active-page">{i18n.t('workflow.target.modeActive')}</SelectItem>
+            <SelectItem value="new-tab">{i18n.t('workflow.target.modeNewTab')}</SelectItem>
+            <SelectItem value="pure">{i18n.t('workflow.target.modePure')}</SelectItem>
+          </SelectContent>
+        </Select>
+      </Label>
+
+      {mode !== 'pure' && (
+        <div className="grid gap-1.5">
+          <span className="text-[11px] leading-snug text-muted-foreground">{i18n.t('workflow.target.matchesHint')}</span>
+          <Textarea
+            rows={3}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            placeholder="<all_urls>&#10;*://*.example.com/*"
+            className="font-mono text-[11px]"
+          />
+          <div className="flex flex-wrap gap-1">
+            <button
+              type="button"
+              onClick={() => appendPattern('<all_urls>')}
+              className="rounded-md border border-border/80 bg-bp-surface px-2 py-0.5 font-mono text-[10px] text-muted-foreground transition-colors hover:border-bp-agent/40 hover:text-foreground"
+            >
+              {i18n.t('workflow.target.addAllUrls')}
+            </button>
+            {openHostPatterns.map((pat) => (
+              <button
+                key={pat}
+                type="button"
+                onClick={() => appendPattern(pat)}
+                className="max-w-44 truncate rounded-md border border-border/80 bg-bp-surface px-2 py-0.5 font-mono text-[10px] text-muted-foreground transition-colors hover:border-bp-agent/40 hover:text-foreground"
+                title={pat}
+              >
+                + {pat.replace(/^\*:\/\//, '').replace(/\/\*$/, '')}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="h-7 text-xs"
+        onClick={() => {
+          const parsed =
+            mode === 'pure'
+              ? []
+              : Array.from(
+                  new Set(
+                    text
+                      .split(/[\r\n,]+/)
+                      .map((line) => normalizeMatchPattern(line))
+                      .filter(Boolean)
+                  )
+                )
+          void onSave({ matches: parsed, targetMode: mode }).then(() => {
+            setSavedFlag(true)
+            window.setTimeout(() => setSavedFlag(false), 1600)
+          })
+        }}
+      >
+        {i18n.t('workflow.target.saveRules')}
+      </Button>
+    </div>
+  )
+}
+
+function EditorCanvas({ workflow, state, onBack }: { workflow: WorkflowInfo; state?: UiState; onBack: () => void }) {
   const [stack, setStack] = useState<string[]>([])
   const [selectedId, setSelectedId] = useState('')
+  const [trialOpen, setTrialOpen] = useState(false)
   const [error, setError] = useState('')
+  const activeRun = state?.activeRuns?.find((run) => run.workflowId === workflow.id)
   const level = useMemo(() => levelAt(workflow.graph, stack), [workflow.graph, stack])
   useEffect(() => {
     if (level.missing && stack.length > 0) setStack([])
@@ -1335,8 +1502,13 @@ function EditorCanvas({ workflow, onBack }: { workflow: WorkflowInfo; onBack: ()
   }, [graphKey, flow])
 
   const displayNodes = useMemo(
-    () => nodes.map((node) => ({ ...node, selected: node.id === selectedId })),
-    [nodes, selectedId]
+    () =>
+      nodes.map((node) => ({
+        ...node,
+        selected: node.id === selectedId,
+        data: activeRun?.nodeId === node.id ? { ...node.data, running: true } : node.data
+      })),
+    [nodes, selectedId, activeRun?.nodeId]
   )
 
   useEffect(() => {
@@ -1451,6 +1623,38 @@ function EditorCanvas({ workflow, onBack }: { workflow: WorkflowInfo; onBack: ()
           <span className="hidden rounded-md bg-secondary px-2 py-1 font-mono text-[11px] text-muted-foreground sm:inline-block">
             {nodeCount}N · {edgeCount}E
           </span>
+          {activeRun ? (
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              className="h-7 gap-1 px-2.5 text-xs"
+              onClick={() => void window.browser.cancelWorkflow({ runId: activeRun.runId, workflowId: workflow.id })}
+            >
+              <Square className="size-3 fill-current" />
+              <span>
+                {i18n.t('workflow.run.stop')} ({activeRun.stepIndex}/{activeRun.totalSteps})
+              </span>
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant={trialOpen && !selected ? 'default' : 'outline'}
+              size="sm"
+              className="h-7 gap-1 px-2.5 text-xs"
+              onClick={() => {
+                if (trialOpen && !selected) {
+                  setTrialOpen(false)
+                } else {
+                  setSelectedId('')
+                  setTrialOpen(true)
+                }
+              }}
+            >
+              <Play className="size-3 fill-current" />
+              {i18n.t('workflow.run.trialRun')}
+            </Button>
+          )}
           <Button
             type="button"
             variant="ghost"
@@ -1589,6 +1793,19 @@ function EditorCanvas({ workflow, onBack }: { workflow: WorkflowInfo; onBack: ()
                 })
               }}
             />
+          ) : trialOpen ? (
+            <div className="grid gap-2.5 p-3">
+              <div className="flex items-center justify-between px-0.5">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <Play className="size-3.5 fill-current text-bp-agent" />
+                  <span>{i18n.t('workflow.run.trialRun')}</span>
+                </div>
+                <Button type="button" variant="ghost" size="icon-xs" onClick={() => setTrialOpen(false)}>
+                  <X className="size-3.5" />
+                </Button>
+              </div>
+              <WorkflowUse workflow={workflow} state={state} compact />
+            </div>
           ) : (
             <div className="grid gap-4 p-3.5">
               <div className="rounded-xl border border-border/80 bg-bp-canvas/70 p-3">
@@ -1596,6 +1813,7 @@ function EditorCanvas({ workflow, onBack }: { workflow: WorkflowInfo; onBack: ()
                 <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{i18n.t('workflow.hint.canvas')}</p>
                 <p className="mt-1.5 text-[11px] text-muted-foreground">{i18n.t('workflow.hint.panel')}</p>
               </div>
+              <WorkflowScopeCard workflow={workflow} state={state} onSave={(patch) => save(patch)} />
               <div className="grid gap-2">
                 <div className="text-xs font-semibold text-foreground">{i18n.t('workflow.add.step')}</div>
                 <div className="grid grid-cols-2 gap-1.5">
@@ -1628,10 +1846,18 @@ function EditorCanvas({ workflow, onBack }: { workflow: WorkflowInfo; onBack: ()
   )
 }
 
-export function WorkflowEditor({ workflow, onBack }: { workflow: WorkflowInfo; onBack: () => void }) {
+export function WorkflowEditor({
+  workflow,
+  state,
+  onBack
+}: {
+  workflow: WorkflowInfo
+  state?: UiState
+  onBack: () => void
+}) {
   return (
     <ReactFlowProvider>
-      <EditorCanvas workflow={workflow} onBack={onBack} />
+      <EditorCanvas workflow={workflow} state={state} onBack={onBack} />
     </ReactFlowProvider>
   )
 }

@@ -683,7 +683,7 @@ function WorkflowPage({ state, tab }: { state: UiState; tab: TabInfo }) {
       </div>
     )
   }
-  return <WorkflowEditor workflow={workflow} onBack={() => void window.browser.closeTab(tab.id)} />
+  return <WorkflowEditor workflow={workflow} state={state} onBack={() => void window.browser.closeTab(tab.id)} />
 }
 
 export function TabGlyph({ tab }: { tab: TabInfo }) {

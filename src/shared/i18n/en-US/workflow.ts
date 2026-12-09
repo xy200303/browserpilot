@@ -50,8 +50,64 @@ export const enWorkflow: MessageShape<typeof zhWorkflow> = {
       panel: 'Pick a node to edit its inputs and outputs. Inputs come from upstream outputs.'
     },
     run: {
-      collapse: 'Hide runs', recent: 'Recent runs', none: 'No runs yet',
-      ok: 'ok', failed: 'failed', node: 'node {{name}}', screenshot: 'Screenshot: {{path}}'
+      collapse: 'Hide runs',
+      recent: 'Recent runs',
+      none: 'No runs yet',
+      ok: 'ok',
+      failed: 'failed',
+      cancelled: 'Stopped',
+      stop: 'Stop',
+      trialRun: 'Test Run',
+      runningBadge: 'Running',
+      progress: 'Step {{step}}/{{total}}: {{node}}',
+      node: 'node {{name}}',
+      screenshot: 'Screenshot: {{path}}'
+    },
+    target: {
+      pureTitle: 'Pure script · No webpage needed',
+      newTabTitle: 'Built-in entry URL · Runs in a new tab',
+      activePageTitle: 'Page workflow · Select a target page',
+      allUrls: 'All webpages (<all_urls>)',
+      pickOpenTab: 'Matching Tabs',
+      enterUrl: 'Enter Target URL',
+      noMatchTabHint: 'No open tab matches "{{pattern}}". Enter a target URL or open the page first.',
+      urlPlaceholder: 'https://example.com/...',
+      currentTab: 'Current tab',
+      stayInView: 'Run in background and stay here for results',
+      badgePure: 'Pure',
+      badgeNewTab: 'New Tab',
+      badgeAllPages: 'All Pages',
+      badgeActivePage: 'Active Page',
+      scopeTitle: 'Supported Webpages (Matches)',
+      modeLabel: 'Target Mode',
+      modeAuto: 'Auto-detect',
+      modeActive: 'Target Webpage',
+      modeNewTab: 'New Tab',
+      modePure: 'Pure Script',
+      matchesHint: 'Chrome extension match patterns, one per line (e.g. <all_urls> or *://*.zhipin.com/*)',
+      addAllUrls: '+ All URLs',
+      saveRules: 'Save Rules',
+      savedRules: 'Saved'
+    },
+    quick: {
+      title: 'Page Workflows',
+      siteMatch: 'This Site',
+      matchedSection: 'Matched for this page ({{count}})',
+      noneMatched: 'No workflows match this page',
+      otherSection: 'Other workflows ({{count}})',
+      openMarket: 'Workflow Market'
+    },
+    wb: {
+      smartView: 'Results',
+      logs: 'Console',
+      allLogs: 'All Steps',
+      onlyPrints: 'Prints Only',
+      copy: 'Copy',
+      preview: 'Preview',
+      openFile: 'Open',
+      revealFolder: 'Show in Folder',
+      csvRows: 'Showing first {{shown}} of {{total}} rows',
+      failureShot: 'Failure Screenshot'
     }
   }
 }

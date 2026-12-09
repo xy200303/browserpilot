@@ -42,17 +42,20 @@ const lockHtml = (): string => `<!doctype html><html><head><meta charset="utf-8"
 *{box-sizing:border-box}
 html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;font-family:'Inter','Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;user-select:none}
 .frame{position:fixed;inset:0;pointer-events:none;box-shadow:inset 0 0 0 2px rgba(37,99,235,.72),inset 0 0 22px rgba(37,99,235,.16);animation:framePulse 2.4s ease-in-out infinite}
-.hud{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);display:inline-flex;align-items:center;gap:12px;padding:7px 8px 7px 14px;border-radius:999px;background:rgba(15,23,42,.86);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 12px 30px -4px rgba(15,23,42,.36),0 0 0 1px rgba(255,255,255,.12);color:#f8fafc}
+.hud{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);display:inline-flex;align-items:center;gap:10px;padding:7px 8px 7px 14px;border-radius:999px;background:rgba(15,23,42,.88);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 12px 30px -4px rgba(15,23,42,.36),0 0 0 1px rgba(255,255,255,.12);color:#f8fafc;max-width:min(90vw,640px)}
 .dot{width:8px;height:8px;border-radius:999px;background:#60a5fa;box-shadow:0 0 10px #3b82f6;animation:dotPulse 1.6s ease-in-out infinite;flex-shrink:0}
-.label{font-size:12.5px;font-weight:500;letter-spacing:.01em;white-space:nowrap}
-#take{border:0;border-radius:999px;padding:5px 13px;background:#3b82f6;color:#fff;font-size:12px;font-weight:600;cursor:pointer;transition:background .15s ease,transform .1s ease;white-space:nowrap}
+.label{font-size:12.5px;font-weight:500;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#take,#stop{border:0;border-radius:999px;padding:5px 13px;color:#fff;font-size:12px;font-weight:600;cursor:pointer;transition:background .15s ease,transform .1s ease;white-space:nowrap;flex-shrink:0}
+#take{background:#3b82f6}
 #take:hover{background:#2563eb}
-#take:active{transform:scale(.97)}
-#take:focus-visible{outline:2px solid #93c5fd;outline-offset:2px}
+#stop{display:none;background:#ef4444}
+#stop:hover{background:#dc2626}
+#take:active,#stop:active{transform:scale(.97)}
+#take:focus-visible,#stop:focus-visible{outline:2px solid #93c5fd;outline-offset:2px}
 @keyframes framePulse{0%,100%{opacity:.95}50%{opacity:.52}}
 @keyframes dotPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.82)}}
 @media(prefers-reduced-motion:reduce){.frame,.dot{animation:none}}
-</style></head><body><div class="frame" aria-hidden="true"></div><div class="hud"><span class="dot" aria-hidden="true"></span><span class="label">${mt('main.lock.working')}</span><button id="take" type="button">${mt('main.lock.takeOver')}</button></div></body></html>`
+</style></head><body><div class="frame" aria-hidden="true"></div><div class="hud"><span class="dot" aria-hidden="true"></span><span id="hud-label" class="label">${mt('main.lock.working')}</span><button id="take" type="button">${mt('main.lock.takeOver')}</button><button id="stop" type="button">${mt('main.lock.stop')}</button></div></body></html>`
 
 const DEFAULT_BOUNDS: Bounds = { x: 0, y: 96, width: 1280, height: 704 }
 
@@ -1283,6 +1286,28 @@ export function beginHandoff(tab: TabRuntime, message: string): void {
 export function beginAgentAction(tab: TabRuntime): void {
   if (tab.control === 'shared') return
   showAgentMask(tab)
+}
+
+export function syncLockHud(
+  runtime: WindowRuntime,
+  activeRun?: { workflowName: string; stepIndex: number; totalSteps: number; nodeTitle: string }
+): void {
+  const lock = runtime.lockView
+  if (!lock || lock.webContents.isDestroyed()) return
+  const text = activeRun
+    ? `${activeRun.workflowName} (${activeRun.stepIndex}/${activeRun.totalSteps} · ${activeRun.nodeTitle})`
+    : mt('main.lock.working')
+  const showStop = Boolean(activeRun)
+  void lock.webContents
+    .executeJavaScript(
+      `(() => {
+        const lbl = document.getElementById('hud-label');
+        if (lbl) lbl.textContent = ${JSON.stringify(text)};
+        const st = document.getElementById('stop');
+        if (st) st.style.display = ${showStop ? "'inline-block'" : "'none'"};
+      })()`
+    )
+    .catch(() => undefined)
 }
 
 const watchedSessions = new WeakSet<Electron.Session>()

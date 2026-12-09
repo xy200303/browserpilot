@@ -1,10 +1,24 @@
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 import vm from 'vm'
-import type { ActVia, GestureVia, Locator, WorkflowApp, WorkflowEdge, WorkflowNode, WorkflowParam, WorkflowParamType } from '@shared/types'
+import type {
+  ActVia,
+  ActiveWorkflowRun,
+  GestureVia,
+  Locator,
+  WorkflowApp,
+  WorkflowEdge,
+  WorkflowLogEntry,
+  WorkflowNode,
+  WorkflowParam,
+  WorkflowParamType,
+  WorkflowTargetMode
+} from '@shared/types'
+import { normalizeMatchPattern } from '@shared/workflow-match'
 import { createId } from '../ids'
-import { enterRun, leaveRun, type TabRuntime } from '../runtime'
+import { bridge, enterRun, leaveRun, type TabRuntime } from '../runtime'
 import { storage } from './store'
+import { collectArtifacts } from './ArtifactService'
 import { findWorkflow as findStoredWorkflow, listWorkflows, removeWorkflow, saveWorkflow, slugFromName, workflowsDir } from './workflow-store'
 import {
   clickLocator,
@@ -35,7 +49,7 @@ import {
   waitForGone,
   waitForLocator
 } from '../page'
-import { beginAgentAction, beginHandoff, showAgentMask } from '../windows'
+import { beginAgentAction, beginHandoff, shareControl, showAgentMask } from '../windows'
 import { saveMedia } from '../page'
 import { netExport, isWatching } from './NetService'
 import { solveCaptcha } from '../captcha'
@@ -81,7 +95,13 @@ function paramType(raw: unknown, name: string, label: string): WorkflowParamType
 
 export function workflowWrite(
   raw: {
-    app: { name: string; description?: string; icon?: string }
+    app: {
+      name: string
+      description?: string
+      icon?: string
+      matches?: string[]
+      targetMode?: WorkflowTargetMode
+    }
     workflow: WorkflowApp['workflow']
   },
   options: { slug?: string } = {}
@@ -99,12 +119,24 @@ export function workflowWrite(
   // 没有 slug 命中时退回按显示名找，避免同名重复出现两份
   const existing = bySlug ?? listWorkflows().find((item) => item.app.name === name)
   const icon = raw.app.icon?.trim() || existing?.app.icon || ''
+  const matches =
+    raw.app.matches !== undefined
+      ? raw.app.matches.map(normalizeMatchPattern).filter(Boolean)
+      : existing?.app.matches
+  const targetMode = raw.app.targetMode ?? existing?.app.targetMode
   const saved: WorkflowApp = {
     id: existing?.id ?? createId('wf'),
     kind: 'app',
     version: '0.3.0',
     slug: existing?.slug,
-    app: { name, mode: 'workflow', description: raw.app.description?.trim() ?? '', ...(icon ? { icon } : {}) },
+    app: {
+      name,
+      mode: 'workflow',
+      description: raw.app.description?.trim() ?? '',
+      ...(icon ? { icon } : {}),
+      ...(matches && matches.length ? { matches } : {}),
+      ...(targetMode && targetMode !== 'auto' ? { targetMode } : {})
+    },
     workflow: {
       environment_variables: raw.workflow.environment_variables ?? [],
       conversation_variables: [],
@@ -155,7 +187,14 @@ export function importWorkflowText(text: string, options: { slug?: string } = {}
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(mt('main.wf.notWorkflow'))
   const doc = raw as {
     slug?: unknown
-    app?: { name?: unknown; description?: unknown; mode?: unknown; icon?: unknown }
+    app?: {
+      name?: unknown
+      description?: unknown
+      mode?: unknown
+      icon?: unknown
+      matches?: unknown
+      targetMode?: unknown
+    }
     workflow?: { graph?: { nodes?: unknown; edges?: unknown }; environment_variables?: { name: string; value: string }[] }
   }
   const name = typeof doc.app?.name === 'string' ? doc.app.name : ''
@@ -164,12 +203,20 @@ export function importWorkflowText(text: string, options: { slug?: string } = {}
   if (!name || !Array.isArray(nodes) || !Array.isArray(edges)) throw new Error(mt('main.wf.noGraph'))
   if (doc.app?.mode && doc.app.mode !== 'workflow') throw new Error(mt('main.wf.onlyWorkflow'))
   const docSlug = typeof doc.slug === 'string' && doc.slug.trim() ? doc.slug.trim() : undefined
+  const docMatches = Array.isArray(doc.app?.matches)
+    ? doc.app.matches.filter((item): item is string => typeof item === 'string')
+    : undefined
+  const rawMode = doc.app?.targetMode
+  const docTargetMode: WorkflowTargetMode | undefined =
+    rawMode === 'auto' || rawMode === 'new-tab' || rawMode === 'active-page' || rawMode === 'pure' ? rawMode : undefined
   return workflowWrite(
     {
       app: {
         name,
         description: typeof doc.app?.description === 'string' ? doc.app.description : '',
-        icon: typeof doc.app?.icon === 'string' ? doc.app.icon : ''
+        icon: typeof doc.app?.icon === 'string' ? doc.app.icon : '',
+        ...(docMatches ? { matches: docMatches } : {}),
+        ...(docTargetMode ? { targetMode: docTargetMode } : {})
       },
       workflow: {
         environment_variables: doc.workflow?.environment_variables ?? [],
@@ -222,6 +269,8 @@ export function workflowUpdate(
   patch: {
     description?: string
     rename?: string
+    matches?: string[]
+    targetMode?: WorkflowTargetMode
     nodes?: (WorkflowNode & { parent?: string })[]
     removeNodes?: string[]
     edges?: WorkflowEdge[]
@@ -234,6 +283,17 @@ export function workflowUpdate(
   let changed = false
   if (typeof patch.description === 'string') {
     draft.app.description = patch.description
+    changed = true
+  }
+  if (Array.isArray(patch.matches)) {
+    const clean = patch.matches.map(normalizeMatchPattern).filter(Boolean)
+    if (clean.length > 0) draft.app.matches = clean
+    else delete draft.app.matches
+    changed = true
+  }
+  if (patch.targetMode !== undefined) {
+    if (patch.targetMode === 'auto') delete draft.app.targetMode
+    else draft.app.targetMode = patch.targetMode
     changed = true
   }
   if (typeof patch.rename === 'string' && patch.rename.trim() && patch.rename.trim() !== draft.app.name) {
@@ -478,60 +538,274 @@ function assertLoop(ownerId: string, data: Data, used: Set<string>): void {
   }
 }
 
+class WorkflowAbortError extends Error {
+  constructor() {
+    super('WORKFLOW_ABORTED')
+    this.name = 'WorkflowAbortError'
+  }
+}
+
+type RunContext = {
+  runId: string
+  signal: AbortSignal
+  logs: WorkflowLogEntry[]
+  standaloneCaptcha: boolean
+  stepIndex: number
+  totalSteps: number
+  onStep: (node: WorkflowNode) => void
+  log: (level: WorkflowLogEntry['level'], text: string, node?: { id?: string; title?: string }) => void
+}
+
+const activeRunsMap = new Map<string, { info: ActiveWorkflowRun; controller: AbortController }>()
+
+export function listActiveWorkflowRuns(envId?: string): ActiveWorkflowRun[] {
+  const out: ActiveWorkflowRun[] = []
+  for (const entry of activeRunsMap.values()) {
+    if (!envId || entry.info.envId === envId) out.push({ ...entry.info })
+  }
+  return out
+}
+
+export function cancelWorkflowRun(filter?: {
+  runId?: string
+  workflowId?: string
+  tabId?: string
+  envId?: string
+}): { cancelled: number; runIds: string[] } {
+  const runIds: string[] = []
+  for (const [id, entry] of activeRunsMap.entries()) {
+    const info = entry.info
+    if (filter?.runId && info.runId !== filter.runId) continue
+    if (filter?.workflowId && info.workflowId !== filter.workflowId) continue
+    if (filter?.tabId && info.tabId !== filter.tabId) continue
+    if (filter?.envId && info.envId !== filter.envId) continue
+    runIds.push(id)
+    entry.controller.abort()
+  }
+  return { cancelled: runIds.length, runIds }
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new WorkflowAbortError()
+}
+
+function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise
+  if (signal.aborted) return Promise.reject(new WorkflowAbortError())
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(new WorkflowAbortError())
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (val) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(val)
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(err)
+      }
+    )
+  })
+}
+
+function formatLogArg(arg: unknown): string {
+  if (typeof arg === 'string') return arg
+  if (arg === undefined) return 'undefined'
+  if (arg === null) return 'null'
+  if (typeof arg === 'number' || typeof arg === 'boolean') return String(arg)
+  try {
+    return JSON.stringify(arg)
+  } catch {
+    return String(arg)
+  }
+}
+
 export async function runWorkflow(
   tab: TabRuntime,
   app: WorkflowApp,
-  inputs: Record<string, string>
+  inputs: Record<string, string>,
+  options: { pure?: boolean } = {}
 ): Promise<Record<string, unknown>> {
   enterRun()
+  const runId = createId('run')
+  const startedAt = Date.now()
+  const controller = new AbortController()
   const failed = { node: '' }
   const exported = { files: [] as string[] }
-    const outputs: Record<string, unknown> = {}
-    const produced = { id: '' }
+  const outputs: Record<string, unknown> = {}
+  const produced = { id: '' }
+  const logs: WorkflowLogEntry[] = []
+  const actionNodes = app.workflow.graph.nodes.filter((n) => n.data.type !== 'start' && n.data.type !== 'end')
+  const totalSteps = Math.max(1, actionNodes.length)
+  const standaloneCaptcha = actionNodes.length === 1 && actionNodes[0]?.data.type === 'captcha'
+
+  const activeInfo: ActiveWorkflowRun = {
+    runId,
+    workflowId: app.id,
+    workflowName: app.app.name,
+    envId: tab.envId,
+    tabId: options.pure ? undefined : tab.id,
+    stepIndex: 0,
+    totalSteps,
+    nodeId: 'start',
+    nodeTitle: app.app.name,
+    startedAt
+  }
+  activeRunsMap.set(runId, { info: activeInfo, controller })
+  bridge.broadcast(tab.envId)
+
+  const ctx: RunContext = {
+    runId,
+    signal: controller.signal,
+    logs,
+    standaloneCaptcha,
+    stepIndex: 0,
+    totalSteps,
+    onStep: (node) => {
+      ctx.stepIndex += 1
+      activeInfo.stepIndex = Math.min(ctx.stepIndex, totalSteps)
+      activeInfo.nodeId = node.id
+      activeInfo.nodeTitle = String(node.data?.title || node.data?.type || node.id)
+      bridge.broadcast(tab.envId)
+    },
+    log: (level, text, node) => {
+      if (logs.length >= 250) return
+      const clean = text.length > 4000 ? `${text.slice(0, 4000)}...` : text
+      logs.push({
+        at: Date.now(),
+        level,
+        ...(node?.id ? { nodeId: node.id } : {}),
+        ...(node?.title ? { nodeTitle: node.title } : {}),
+        text: clean
+      })
+    }
+  }
+
   try {
-    if (tab.control !== 'shared') beginAgentAction(tab)
+    if (!options.pure && tab.control !== 'shared') beginAgentAction(tab)
     const pool = seed(app, tab, inputs)
     const nodes = new Map(app.workflow.graph.nodes.map((node) => [node.id, node]))
     const start = app.workflow.graph.nodes.find((node) => node.data.type === 'start')
     if (!start) throw new Error(mt('main.wf.startRequired'))
-    await walk(tab, nodes, app.workflow.graph.edges, pool, exported, outputs, start.id, new Set(), failed, produced)
+    await walk(tab, nodes, app.workflow.graph.edges, pool, exported, outputs, start.id, new Set(), failed, produced, ctx)
     if (!Object.keys(outputs).length && produced.id && pool[produced.id]) Object.assign(outputs, pool[produced.id])
-    const takenOver = tab.control === 'shared'
-    storage.addRun({ id: createId('run'), workflowId: app.id, at: Date.now(), ok: true, title: tab.title, outputs, files: exported.files })
-    return { ok: true, workflow: app.id, title: tab.title, files: exported.files, outputs, takenOver }
+    const takenOver = !options.pure && tab.control === 'shared'
+    const durationMs = Math.max(0, Date.now() - startedAt)
+    const targetUrl = options.pure ? '' : tab.url
+    const artifacts = collectArtifacts(exported.files, outputs)
+    storage.addRun({
+      id: runId,
+      workflowId: app.id,
+      at: startedAt,
+      ok: true,
+      durationMs,
+      targetUrl: targetUrl || undefined,
+      title: options.pure ? app.app.name : tab.title,
+      outputs,
+      files: exported.files,
+      artifacts,
+      logs
+    })
+    return {
+      ok: true,
+      runId,
+      workflow: app.id,
+      title: options.pure ? app.app.name : tab.title,
+      targetUrl,
+      durationMs,
+      files: exported.files,
+      artifacts,
+      logs,
+      outputs,
+      takenOver
+    }
   } catch (error) {
+    const durationMs = Math.max(0, Date.now() - startedAt)
+    const targetUrl = options.pure ? '' : tab.url
+    const artifacts = collectArtifacts(exported.files, outputs)
+    if (error instanceof WorkflowAbortError || controller.signal.aborted) {
+      if (!options.pure && tab.control === 'agent') shareControl(tab, false)
+      const cancelMsg = mt('main.wf.cancelled')
+      ctx.log('warn', cancelMsg, { id: failed.node })
+      storage.addRun({
+        id: runId,
+        workflowId: app.id,
+        at: startedAt,
+        ok: false,
+        cancelled: true,
+        durationMs,
+        targetUrl: targetUrl || undefined,
+        node: failed.node || undefined,
+        title: options.pure ? app.app.name : tab.title,
+        error: cancelMsg,
+        files: exported.files,
+        artifacts,
+        logs
+      })
+      return {
+        ok: false,
+        cancelled: true,
+        runId,
+        workflow: app.id,
+        node: failed.node,
+        error: cancelMsg,
+        title: options.pure ? app.app.name : tab.title,
+        targetUrl,
+        durationMs,
+        files: exported.files,
+        artifacts,
+        logs,
+        takenOver: false
+      }
+    }
+
     const message = error instanceof Error ? error.message : String(error)
+    ctx.log('error', message, { id: failed.node })
     let shot = ''
     let shotError = ''
-    try {
-      shot = (await screenshot(tab, storage.dir('runs'))).path
-    } catch (shotFailure) {
-      shotError = shotFailure instanceof Error ? shotFailure.message : String(shotFailure)
+    if (!options.pure && tab.view && !tab.view.webContents.isDestroyed()) {
+      try {
+        shot = (await screenshot(tab, storage.dir('runs'))).path
+      } catch (shotFailure) {
+        shotError = shotFailure instanceof Error ? shotFailure.message : String(shotFailure)
+      }
     }
-    const har = isWatching(tab.id) ? netExport(tab.id, storage.dir('runs')) : undefined
+    const har = !options.pure && isWatching(tab.id) ? netExport(tab.id, storage.dir('runs')) : undefined
     storage.addRun({
-      id: createId('run'),
+      id: runId,
       workflowId: app.id,
-      at: Date.now(),
+      at: startedAt,
       ok: false,
+      durationMs,
+      targetUrl: targetUrl || undefined,
       node: failed.node,
-      title: tab.title,
+      title: options.pure ? app.app.name : tab.title,
       error: message,
-      screenshot: shot
+      screenshot: shot,
+      files: exported.files,
+      artifacts,
+      logs
     })
     return {
       ok: false,
+      runId,
       workflow: app.id,
       node: failed.node,
       error: shotError ? mt('main.wf.shotFailed', { message, error: shotError }) : message,
       screenshot: shot,
       har,
-      title: tab.title,
+      title: options.pure ? app.app.name : tab.title,
+      targetUrl,
+      durationMs,
       files: exported.files,
+      artifacts,
+      logs,
       takenOver: false
     }
   } finally {
+    activeRunsMap.delete(runId)
     leaveRun()
+    bridge.broadcast(tab.envId)
   }
 }
 
@@ -581,22 +855,36 @@ async function walk(
   id: string,
   ran: Set<string>,
   failed: { node: string },
-  produced: { id: string }
+  produced: { id: string },
+  ctx: RunContext
 ): Promise<void> {
+  throwIfAborted(ctx.signal)
   if (ran.has(id)) throw new Error(mt('main.wf.ranTwice', { id }))
   const node = nodes.get(id)
   if (!node) throw new Error(mt('main.wf.noNode', { id }))
   ran.add(id)
   failed.node = id
   const data = node.data as Data
+  const nodeTitle = String(data.title || data.type || id)
   let handle = 'source'
-  if (data.type === 'if-else') handle = await chooseCase(tab, data, pool)
-  else if (data.type === 'end') collectEnd(data, pool, outputs)
-  else if (data.type !== 'start') await execNode(tab, nodes, edges, node, data, pool, exported, outputs, failed, produced)
+  if (data.type === 'if-else') {
+    ctx.onStep(node)
+    const t0 = Date.now()
+    handle = await raceAbort(chooseCase(tab, data, pool), ctx.signal)
+    ctx.log('step', `${nodeTitle} -> ${handle} (${Date.now() - t0}ms)`, { id, title: nodeTitle })
+  } else if (data.type === 'end') {
+    collectEnd(data, pool, outputs)
+  } else if (data.type !== 'start') {
+    ctx.onStep(node)
+    const t0 = Date.now()
+    await raceAbort(execNode(tab, nodes, edges, node, data, pool, exported, outputs, failed, produced, ctx), ctx.signal)
+    ctx.log('step', `${nodeTitle} (${Date.now() - t0}ms)`, { id, title: nodeTitle })
+  }
+  throwIfAborted(ctx.signal)
   if (data.type === 'end') return
   syncSys(pool, tab)
   for (const next of outgoing(edges, id, handle)) {
-    await walk(tab, nodes, edges, pool, exported, outputs, next, ran, failed, produced)
+    await walk(tab, nodes, edges, pool, exported, outputs, next, ran, failed, produced, ctx)
   }
 }
 
@@ -651,6 +939,24 @@ function collectEnd(data: Data, pool: Pool, outputs: Record<string, unknown>): v
   }
 }
 
+async function detectCaptchaPresent(tab: TabRuntime, signal: AbortSignal): Promise<boolean> {
+  const probe = `(() => {
+    const sel = '[class*=geetest_bg],[class*=geetest_slider],[class*=geetest_slice],[class*=geetest_holder],[class*=geetest_box],[class*=gt_slider]';
+    if (document.querySelector(sel)) return true;
+    for (const f of document.querySelectorAll('iframe')) {
+      try { if (f.contentDocument && f.contentDocument.querySelector(sel)) return true; } catch {}
+    }
+    return false;
+  })()`
+  for (let i = 0; i < 4; i += 1) {
+    throwIfAborted(signal)
+    const found = Boolean(await evalSource(tab, probe))
+    if (found) return true
+    if (i < 3) await raceAbort(sleep(300), signal)
+  }
+  return false
+}
+
 async function execNode(
   tab: TabRuntime,
   nodes: Map<string, WorkflowNode>,
@@ -661,9 +967,11 @@ async function execNode(
   exported: { files: string[] },
   outputs: Record<string, unknown>,
   failed: { node: string },
-  produced: { id: string }
+  produced: { id: string },
+  ctx: RunContext
 ): Promise<void> {
   const id = node.id
+  const nodeTitle = String(data.title || data.type || id)
   if (data.type === 'goto') {
     await navigate(tab, textOf(data, 'url', pool))
     return
@@ -689,6 +997,7 @@ async function execNode(
       : undefined
     // 冷启动吃掉第一笔、落笔前页面又撑高了一截，这两种都会让这一笔不在预期位置，各补一次
     for (let attempt = 0; attempt < 2; attempt += 1) {
+      throwIfAborted(ctx.signal)
       const { box, guard } = await strokeTarget(tab, data, pool)
       const subpaths = svgPathToPoints(path, box, viewBox)
       const baseline = data.verify === false ? undefined : await strokeBaseline(tab, subpaths.flat())
@@ -700,7 +1009,7 @@ async function execNode(
       }
       const moved = await strokeDrift(tab, data, pool, box)
       if (!result.empty && moved < 2) return
-      if (attempt === 0) await sleep(200)
+      if (attempt === 0) await raceAbort(sleep(200), ctx.signal)
     }
     throw new Error(mt('main.wf.strokeMissed'))
   }
@@ -754,7 +1063,7 @@ async function execNode(
     if (nextIds.length === 1) {
       const next = nodes.get(nextIds[0])
       const locator = next ? locatorFrom((next.data as Data).locator, pool) : undefined
-      if (locator) await waitForLocator(tab, locator, 10 * 60_000)
+      if (locator) await raceAbort(waitForLocator(tab, locator, 10 * 60_000), ctx.signal)
     }
     showAgentMask(tab)
     return
@@ -763,40 +1072,47 @@ async function execNode(
     const locator = mustLocator(data.locator, pool)
     const gone = textOf(data, 'state', pool) === 'gone'
     const timeout = Math.max(1, Number(textOf(data, 'timeout', pool) || 10)) * 1000
-    if (gone) await waitForGone(tab, locator, timeout)
-    else await waitForLocator(tab, locator, timeout)
+    if (gone) await raceAbort(waitForGone(tab, locator, timeout), ctx.signal)
+    else await raceAbort(waitForLocator(tab, locator, timeout), ctx.signal)
     return
   }
   if (data.type === 'download') {
     const locator = mustLocator(data.locator, pool)
     const savePath = textOf(data, 'savePath', pool) || undefined
-    const saved = await saveMedia(tab, { locator }, downloadTargetDir(), savePath)
+    const saved = await raceAbort(saveMedia(tab, { locator }, downloadTargetDir(), savePath), ctx.signal)
+    exported.files.push(saved.path)
     pool[id] = { path: saved.path, kind: saved.kind, bytes: saved.bytes }
     produced.id = id
     return
   }
   if (data.type === 'captcha') {
-    const present = (await evalSource(tab, `!!document.querySelector('[class*=geetest_bg],[class*=geetest_slider]')`)) as boolean
+    const present = await detectCaptchaPresent(tab, ctx.signal)
     if (!present) {
-      pool[id] = { solved: true, attempts: 0, skipped: true }
+      if (ctx.standaloneCaptcha || data.strict === true) {
+        throw new Error(mt('main.wf.noCaptchaOnPage'))
+      }
+      pool[id] = { detected: false, solved: true, attempts: 0, skipped: true }
       produced.id = id
       return
     }
     const engine = textOf(data, 'engine', pool) || 'auto'
     const retries = Number(textOf(data, 'retries', pool) || 2)
-    const result = await solveCaptcha(
-      tab,
-      'auto',
-      'cdp',
-      Number.isFinite(retries) ? Math.max(0, Math.min(5, retries)) : 2,
-      (['auto', 'ddddocr', 'onnx', 'cv'].includes(engine) ? engine : 'auto') as 'auto' | 'ddddocr' | 'onnx' | 'cv'
+    const result = await raceAbort(
+      solveCaptcha(
+        tab,
+        'auto',
+        'cdp',
+        Number.isFinite(retries) ? Math.max(0, Math.min(5, retries)) : 2,
+        (['auto', 'ddddocr', 'onnx', 'cv'].includes(engine) ? engine : 'auto') as 'auto' | 'ddddocr' | 'onnx' | 'cv'
+      ),
+      ctx.signal
     )
-    pool[id] = { solved: result.solved, attempts: result.attempts, detail: result.detail }
+    pool[id] = { detected: true, solved: result.solved, attempts: result.attempts, detail: result.detail }
     produced.id = id
     return
   }
   if (data.type === 'script') {
-    pool[id] = await runScript(tab, data, pool)
+    pool[id] = await runScript(tab, data, pool, ctx, { id, title: nodeTitle })
     produced.id = id
     await settleNavigation(tab)
     return
@@ -814,12 +1130,12 @@ async function execNode(
     return
   }
   if (data.type === 'code') {
-    pool[id] = await runCode(data, pool)
+    pool[id] = await runCode(data, pool, ctx, { id, title: nodeTitle })
     produced.id = id
     return
   }
   if (data.type === 'loop') {
-    pool[id] = await runLoop(tab, nodes, node, data, pool, exported, outputs, failed, produced)
+    pool[id] = await runLoop(tab, nodes, node, data, pool, exported, outputs, failed, produced, ctx)
     produced.id = id
     return
   }
@@ -900,25 +1216,71 @@ function nodeInputs(data: Data, pool: Pool): Record<string, unknown> {
   return { ...base, ...declaredInputs(data, pool) }
 }
 
-async function runScript(tab: TabRuntime, data: Data, pool: Pool): Promise<Record<string, unknown>> {
+async function runScript(
+  tab: TabRuntime,
+  data: Data,
+  pool: Pool,
+  ctx: RunContext,
+  meta: { id: string; title: string }
+): Promise<Record<string, unknown>> {
   const source = typeof data.source === 'string' ? data.source : ''
   if (!source.trim()) throw new Error(mt('main.wf.scriptNoSource'))
   const inputs = nodeInputs(data, pool)
-  const result = await evalSource(
+  const wrapped = (await evalSource(
     tab,
     `(async () => {
       const inputs = ${JSON.stringify(inputs)};
-      return await (async () => { ${source} })();
+      const __bpLogs = [];
+      const __fmt = (v) => {
+        if (typeof v === 'string') return v;
+        try { return JSON.stringify(v); } catch { return String(v); }
+      };
+      const __push = (lv, args) => {
+        if (__bpLogs.length < 100) __bpLogs.push([lv, args.map(__fmt).join(' ')]);
+      };
+      const console = {
+        ...window.console,
+        log: (...a) => { __push('info', a); window.console.log(...a); },
+        info: (...a) => { __push('info', a); window.console.info(...a); },
+        warn: (...a) => { __push('warn', a); window.console.warn(...a); },
+        error: (...a) => { __push('error', a); window.console.error(...a); }
+      };
+      const __bpOut = await (async () => { ${source} })();
+      return { __bpOut, __bpLogs };
     })()`
-  )
-  return checkOutput(result, data, mt('main.wf.labelScript'))
+  )) as { __bpOut?: unknown; __bpLogs?: Array<[string, string]> } | undefined
+  const rawLogs = Array.isArray(wrapped?.__bpLogs) ? wrapped.__bpLogs : []
+  for (const [lv, line] of rawLogs) {
+    const level: WorkflowLogEntry['level'] = lv === 'warn' ? 'warn' : lv === 'error' ? 'error' : 'info'
+    ctx.log(level, String(line), meta)
+  }
+  const out = wrapped?.__bpOut === undefined && rawLogs.length > 0 && !data.outputs ? {} : wrapped?.__bpOut
+  return checkOutput(out, data, mt('main.wf.labelScript'))
 }
 
-async function runCode(data: Data, pool: Pool): Promise<Record<string, unknown>> {
+async function runCode(
+  data: Data,
+  pool: Pool,
+  ctx: RunContext,
+  meta: { id: string; title: string }
+): Promise<Record<string, unknown>> {
   const source = typeof data.code === 'string' ? data.code : ''
   if (!source.trim()) throw new Error(mt('main.wf.codeNoCode'))
   const rawInputs = JSON.stringify(nodeInputs(data, pool) ?? {})
-  const context = vm.createContext(Object.create(null), {
+  let capturedCount = 0
+  const emitLog = (level: WorkflowLogEntry['level'], args: unknown[]): void => {
+    capturedCount += 1
+    ctx.log(level, args.map(formatLogArg).join(' '), meta)
+  }
+  const sandbox = Object.assign(Object.create(null), {
+    console: Object.freeze({
+      log: (...args: unknown[]) => emitLog('info', args),
+      info: (...args: unknown[]) => emitLog('info', args),
+      warn: (...args: unknown[]) => emitLog('warn', args),
+      error: (...args: unknown[]) => emitLog('error', args)
+    })
+  })
+  const context = vm.createContext(sandbox, {
     codeGeneration: { strings: false, wasm: false }
   })
   const script = new vm.Script(
@@ -930,14 +1292,18 @@ async function runCode(data: Data, pool: Pool): Promise<Record<string, unknown>>
   )
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    const rawOut = await Promise.race([
-      Promise.resolve(script.runInContext(context, { timeout: 15_000 }) as Promise<string | undefined>),
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error(mt('main.wf.codeTimeout'))), 120_000)
-        timer.unref?.()
-      })
-    ])
-    const result = typeof rawOut === 'string' ? (JSON.parse(rawOut) as unknown) : undefined
+    const rawOut = await raceAbort(
+      Promise.race([
+        Promise.resolve(script.runInContext(context, { timeout: 15_000 }) as Promise<string | undefined>),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error(mt('main.wf.codeTimeout'))), 120_000)
+          timer.unref?.()
+        })
+      ]),
+      ctx.signal
+    )
+    const parsed = typeof rawOut === 'string' ? (JSON.parse(rawOut) as unknown) : undefined
+    const result = parsed === undefined && capturedCount > 0 && !data.outputs ? {} : parsed
     return checkOutput(result, data, mt('main.wf.labelCode'))
   } finally {
     if (timer) clearTimeout(timer)
@@ -953,7 +1319,8 @@ async function runLoop(
   exported: { files: string[] },
   _outputs: Record<string, unknown>,
   failed: { node: string },
-  _produced: { id: string }
+  _produced: { id: string },
+  ctx: RunContext
 ): Promise<Record<string, unknown>> {
   const bodyNodes = (Array.isArray(data.nodes) ? data.nodes : []) as WorkflowNode[]
   const bodyEdges = (Array.isArray(data.edges) ? data.edges : []) as WorkflowEdge[]
@@ -975,6 +1342,7 @@ async function runLoop(
   let stopped = mode === 'list'
   try {
     for (let index = 0; index < rounds; index += 1) {
+      throwIfAborted(ctx.signal)
       const state: Record<string, unknown> = { index: index + 1 }
       if (mode === 'list') state.item = items[index]
       pool.loop = state
@@ -983,17 +1351,17 @@ async function runLoop(
       const keepGoing = String(data.continueOnError) === 'true'
       try {
         for (const entry of entries) {
-          await walk(tab, map, bodyEdges, pool, exported, local, entry, new Set(), failed, innerProduced)
+          await walk(tab, map, bodyEdges, pool, exported, local, entry, new Set(), failed, innerProduced, ctx)
         }
       } catch (error) {
-        if (!keepGoing) throw error
+        if (error instanceof WorkflowAbortError || ctx.signal.aborted || !keepGoing) throw error
         local.error = error instanceof Error ? error.message : String(error)
         local.failedAt = index + 1
         failed.node = ''
       }
       const snapshot = Object.keys(local).length ? local : innerProduced.id ? pool[innerProduced.id] : {}
       collected.push({ ...snapshot })
-      if (mode === 'until' && (await conditionMatches(tab, data.until, pool))) {
+      if (mode === 'until' && (await raceAbort(conditionMatches(tab, data.until, pool), ctx.signal))) {
         stopped = true
         break
       }

@@ -313,7 +313,12 @@ export const enMain: MessageShape<typeof zhMain> = {
       whNumber: 'Screenshot width and height must be numbers',
       nodeNoLocator: 'The node has no locator',
       labelScript: 'Page script',
-      labelCode: 'Code node'
+      labelCode: 'Code node',
+      cancelled: 'Workflow stopped by user',
+      noCaptchaOnPage: 'No Geetest captcha detected on this page. Trigger the captcha first, then run again.',
+      targetUrlRequired: 'Enter a valid http/https target URL',
+      urlNotMatched: 'Target page does not match this workflow URL rule ({{patterns}})',
+      noMatchingTab: 'No open web tab matches ({{patterns}}). Open a matching page or enter a target URL.'
     },
     tc: {
       needXY: 'Canvas coordinates need both x and y',
@@ -403,7 +408,8 @@ export const enMain: MessageShape<typeof zhMain> = {
     },
     lock: {
       working: 'The agent is operating the browser',
-      takeOver: 'Take over'
+      takeOver: 'Take over',
+      stop: 'Stop'
     },
     screen: {
       notStarted: 'Recording did not start',
