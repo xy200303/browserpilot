@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, Briefcase, ChartColumn, Download, Globe, Play, Plus, Search, Trash2, Type, Upload, Workflow, X } from 'lucide-react'
 import { Dialog } from 'radix-ui'
 import type { UiState } from '../../shared/types'
-import { workflowSite } from '../../shared/icon'
 import { formatMatchSummary } from '../../shared/workflow-match'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -244,6 +243,21 @@ export function MarketPage({ state: external }: { state?: UiState }) {
 
           <Button
             type="button"
+            size="sm"
+            className="h-9 gap-1.5"
+            onClick={() => {
+              setImportError('')
+              void window.browser.createWorkflow().catch((reason: unknown) => {
+                setListError(explain(reason, i18n.t('marketPage.importFailed')))
+              })
+            }}
+          >
+            <Plus className="size-3.5" />
+            {i18n.t('marketPage.newScript')}
+          </Button>
+
+          <Button
+            type="button"
             variant="outline"
             size="sm"
             className="h-9 gap-1.5"
@@ -314,9 +328,9 @@ export function MarketPage({ state: external }: { state?: UiState }) {
 
           <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
             {installedOnly
-              ? savedVisible.map((workflow) => {
+                ? savedVisible.map((workflow) => {
                   const listed = items.find((item) => item.name === workflow.name)
-                  const site = workflow.site || workflowSite(workflow.graph.nodes) || listed?.site || ''
+                  const site = workflow.site || listed?.site || ''
                   const matchLabel = formatMatchSummary(workflow.matches)
                   const scopeBadge =
                     workflow.targetMode === 'pure'
@@ -333,7 +347,7 @@ export function MarketPage({ state: external }: { state?: UiState }) {
                       description={savedDescription(workflow, listed)}
                       icon={workflow.icon || listed?.icon}
                       site={site || (matchLabel && matchLabel !== '<all_urls>' ? matchLabel : '')}
-                      badge={`${scopeBadge} · ${workflow.nodeCount || workflow.graph.nodes.length}N`}
+                      badge={`${scopeBadge} · ${workflow.stepCount}S`}
                       mark={<Workflow className="size-4" />}
                       onOpen={() => {
                         setNotice('')
@@ -691,8 +705,8 @@ function MarketDetail({
 }
 
 function markSource(item: MarketItem, local?: SavedWorkflow): { icon: string; site: string } {
-  const fromGraph = local ? local.site || workflowSite(local.graph.nodes) : ''
-  return { icon: local?.icon || item.icon, site: fromGraph || item.site }
+  const fromLocal = local ? local.site : ''
+  return { icon: local?.icon || item.icon, site: fromLocal || item.site }
 }
 
 function SavedDetail({
@@ -725,7 +739,7 @@ function SavedDetail({
       <div className="mx-auto grid max-w-3xl gap-4 px-6 py-6">
         <div className="flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-border bg-bp-surface p-5">
           <div className="flex min-w-0 items-start gap-3.5">
-            <WorkflowMark icon={workflow.icon} site={workflow.site || workflowSite(workflow.graph.nodes)} large>
+            <WorkflowMark icon={workflow.icon} site={workflow.site} large>
               <Workflow className="size-5" />
             </WorkflowMark>
             <div className="min-w-0">

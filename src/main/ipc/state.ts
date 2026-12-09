@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import { sessionForEnv } from '../services/env-path'
 import { DEFAULT_ENV, type UiState } from '@shared/types'
-import { inferWorkflowSpec } from '@shared/workflow-match'
+import { inferScriptWorkflowSpec } from '@shared/workflow-match'
 import { workflowPage } from '@shared/market'
 import type { StoredEnv } from '../services/StorageService'
 import { storage } from '../services/store'
@@ -63,7 +63,7 @@ export async function buildState(runtime: WindowRuntime, full = true): Promise<U
   // 普通浏览时只发轻状态；工作流图、抓包正文这类重字段等真正打开对应页面再发
   const heavy = full || active?.kind === 'market' || active?.kind === 'settings' || active?.kind === 'workflow'
   const workflows = listWorkflows()
-  const workflowTitles = new Map(workflows.map((item) => [workflowPage(item.id), item.app.name]))
+  const workflowTitles = new Map(workflows.map((item) => [workflowPage(item.id), item.meta.name]))
   return {
     envId: runtime.envId,
     envName: storage.envs.find((item) => item.id === runtime.envId)?.name ?? runtime.envId,
@@ -107,24 +107,27 @@ export async function buildState(runtime: WindowRuntime, full = true): Promise<U
       })),
     envs: await Promise.all(storage.envs.map((item) => envView(item))),
     workflows: workflows.map((item) => {
-      const spec = inferWorkflowSpec({
-        graph: item.workflow.graph,
-        declaredMatches: item.app.matches,
-        declaredTargetMode: item.app.targetMode
+      const spec = inferScriptWorkflowSpec({
+        code: item.code,
+        declaredMatches: item.meta.matches,
+        declaredTargetMode: item.meta.targetMode
       })
       return {
         id: item.id,
-        name: item.app.name,
-        remark: item.app.description,
-        icon: item.app.icon || '',
+        slug: item.slug,
+        name: item.meta.name,
+        remark: item.meta.description,
+        icon: item.meta.icon || '',
         params: workflowParams(item),
         matches: spec.matches,
-        declaredMatches: item.app.matches ?? [],
+        declaredMatches: item.meta.matches ?? [],
         targetMode: spec.targetMode,
-        declaredTargetMode: item.app.targetMode ?? 'auto',
+        declaredTargetMode: item.meta.targetMode ?? 'auto',
         site: spec.site,
-        nodeCount: item.workflow.graph.nodes.length,
-        graph: heavy ? item.workflow.graph : { nodes: [], edges: [] }
+        stepCount: item.steps.length,
+        nodeCount: item.steps.length,
+        steps: heavy ? item.steps : [],
+        code: heavy ? item.code : ''
       }
     }),
     captures: heavy && active ? netList(active.id) : [],

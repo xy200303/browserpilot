@@ -1,8 +1,8 @@
 import { clipboard, dialog, ipcMain, nativeTheme } from 'electron'
 import { copyFile, unlink, appendFile, writeFile } from 'fs/promises'
 import { join } from 'path'
-import { DEFAULT_ENV, type Settings, type WorkflowEdge, type WorkflowNode, type WorkflowParam, type WorkflowRunTarget, type WorkflowTargetMode } from '@shared/types'
-import { formatMatchSummary, inferWorkflowSpec, isHttpWebUrl, urlMatchesAny } from '@shared/workflow-match'
+import { DEFAULT_ENV, type Settings, type WorkflowParam, type WorkflowRunTarget, type WorkflowTargetMode } from '@shared/types'
+import { formatMatchSummary, inferScriptWorkflowSpec, isHttpWebUrl, urlMatchesAny } from '@shared/workflow-match'
 import { searchEngines } from '@shared/types'
 import { storage } from './services/store'
 import { findWorkflow as findStoredWorkflow } from './services/workflow-store'
@@ -14,6 +14,7 @@ import {
   findWorkflow,
   importWorkflow,
   runWorkflow,
+  workflowCreateBlank,
   workflowParams,
   workflowUpdate
 } from './services/RecordService'
@@ -272,26 +273,34 @@ export function wireIpc(): void {
     if (!appItem) throw new Error(mt('main.err.noWorkflow', { id }))
     const options = {
       title: mt('main.dialog.exportWorkflow'),
-      defaultPath: `${appItem.app.name}.json`,
-      filters: [{ name: mt('main.dialog.json'), extensions: ['json'] }]
+      defaultPath: `${appItem.meta.name}.js`,
+      filters: [{ name: mt('main.dialog.workflowJs'), extensions: ['js'] }]
     }
     const picked = runtime ? await dialog.showSaveDialog(runtime.win, options) : await dialog.showSaveDialog(options)
     if (picked.canceled || !picked.filePath) return { canceled: true }
-    return { canceled: false, path: exportWorkflow(id, picked.filePath), name: appItem.app.name }
+    return { canceled: false, path: exportWorkflow(id, picked.filePath), name: appItem.meta.name }
   })
 
   ipcMain.handle('workflow:import', async (event) => {
     const runtime = windowFromSender(event.sender)
     const options = {
       title: mt('main.dialog.importWorkflow'),
-      filters: [{ name: mt('main.dialog.json'), extensions: ['json'] }],
+      filters: [{ name: mt('main.dialog.workflowFiles'), extensions: ['js', 'mjs', 'json'] }],
       properties: ['openFile'] as 'openFile'[]
     }
     const picked = runtime ? await dialog.showOpenDialog(runtime.win, options) : await dialog.showOpenDialog(options)
     if (picked.canceled || !picked.filePaths[0]) return { canceled: true }
     const saved = importWorkflow(picked.filePaths[0])
     broadcast()
-    return { canceled: false, workflow: saved.id, name: saved.app.name }
+    return { canceled: false, workflow: saved.id, name: saved.meta.name }
+  })
+
+  ipcMain.handle('workflow:create', (event, baseName?: string) => {
+    const runtime = windowFromSender(event.sender)
+    const created = workflowCreateBlank(typeof baseName === 'string' ? baseName : undefined)
+    if (runtime) openWorkflowPage(runtime, created.id)
+    broadcast()
+    return { id: created.id, slug: created.slug, name: created.meta.name }
   })
 
   ipcMain.handle('workflow:delete', (_event, id: string) => {
@@ -325,10 +334,10 @@ export function wireIpc(): void {
       const runtime = windowFromSender(event.sender)
       const envId = runtime?.envId || DEFAULT_ENV
       const appItem = findWorkflow(input.workflow)
-      const spec = inferWorkflowSpec({
-        graph: appItem.workflow.graph,
-        declaredMatches: appItem.app.matches,
-        declaredTargetMode: appItem.app.targetMode
+      const spec = inferScriptWorkflowSpec({
+        code: appItem.code,
+        declaredMatches: appItem.meta.matches,
+        declaredTargetMode: appItem.meta.targetMode
       })
       const requestedMode = input.target?.mode
       const mode =
@@ -345,7 +354,7 @@ export function wireIpc(): void {
           envId,
           groupId: null,
           kind: 'page',
-          title: appItem.app.name,
+          title: appItem.meta.name,
           url: '',
           loading: false,
           progress: 0,
@@ -434,8 +443,8 @@ export function wireIpc(): void {
     const appItem = findWorkflow(id)
     const params = workflowParams(appItem)
     const lines = [
-      mt('main.agent.runInstalled', { name: appItem.app.name }),
-      mt('main.agent.runHint', { name: appItem.app.name }),
+      mt('main.agent.runInstalled', { name: appItem.meta.name }),
+      mt('main.agent.runHint', { name: appItem.meta.name }),
       params.length
         ? mt('main.agent.inputs', { list: params.map((item) => `${item.name} (${paramHint(item)}): `).join('\n') })
         : mt('main.agent.noParams'),
@@ -447,17 +456,25 @@ export function wireIpc(): void {
 
   ipcMain.handle('workflow:update', (_event, input: {
     workflow: string
+    code?: string
     description?: string
     rename?: string
     matches?: string[]
     targetMode?: WorkflowTargetMode
-    nodes?: (WorkflowNode & { parent?: string })[]
-    removeNodes?: string[]
-    edges?: WorkflowEdge[]
-    removeEdges?: string[]
+    params?: WorkflowParam[]
   }) => {
     workflowUpdate(input.workflow, input)
     broadcast()
+  })
+
+  ipcMain.handle('tools:catalog', async () => {
+    const mod = await import('./services/tool-catalog')
+    return mod.listFullToolCatalogWithGroup()
+  })
+
+  ipcMain.handle('tools:snippet', async (_event, input: { tool: string; args?: Record<string, unknown> }) => {
+    const mod = await import('./services/tool-catalog')
+    return { code: mod.generateToolJsSnippet(String(input.tool || ''), input.args ?? {}) }
   })
 
   ipcMain.handle('menu:devtools', (event) => {

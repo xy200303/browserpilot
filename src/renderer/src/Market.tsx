@@ -38,10 +38,24 @@ export function WorkflowUse({
   compact?: boolean
 }) {
   const { t } = useTranslation()
-  const [inputs, setInputs] = useState<Record<string, string>>({})
+  const [inputs, setInputs] = useState<Record<string, string>>(() => {
+    const init: Record<string, string> = {}
+    for (const p of workflow.params) {
+      if (p.defaultValue !== undefined) init[p.name] = p.defaultValue
+    }
+    return init
+  })
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [lastResult, setLastResult] = useState<WorkflowRunResult | null>(null)
+
+  useEffect(() => {
+    const init: Record<string, string> = {}
+    for (const p of workflow.params) {
+      if (p.defaultValue !== undefined) init[p.name] = p.defaultValue
+    }
+    setInputs(init)
+  }, [workflow.id])
 
   const webTabs = useMemo(() => {
     const list = (state?.tabs ?? []).filter((tab) => tab.kind === 'page' && isHttpWebUrl(tab.url))

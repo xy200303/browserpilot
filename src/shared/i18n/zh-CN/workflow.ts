@@ -105,6 +105,33 @@ export const zhWorkflow = {
       revealFolder: '打开所在文件夹',
       csvRows: '预览前 {{shown}} 行（共 {{total}} 行）',
       failureShot: '失败现场截图'
+    },
+    studio: {
+      unsaved: '未保存',
+      insertToolBtn: '插入工具动作',
+      saveBtn: '保存',
+      timelineTab: '步骤轨迹',
+      rulesTab: '网页与配置',
+      emptyStepsHint: '还没有步骤。在右侧编写 page.* 代码，或点击顶栏「插入工具动作」从 100+ 个工具表单自动生成。',
+      quickInsert: '快捷片段',
+      stepsUnit: '步',
+      saveBeforeRunHint: '代码有未保存修改，试运行前请先保存。',
+      descLabel: '工作流说明',
+      snipStep: '步骤 step()',
+      snipGoto: '打开网页',
+      snipCsv: '提取导 CSV',
+      snipFetch: '代发请求 fetch',
+      snipDoc: '在线文档提取',
+      snipSubflow: '调子工作流',
+      snipHandoff: '人工交接',
+      toolLibraryTitle: '插入浏览器工具动作（Schema 可视化表单 → 自动生成代码）',
+      searchToolsPlaceholder: '搜索 {{count}} 个内置工具（名称 / 分组 / 用途）',
+      featuredTools: '常用推荐',
+      noToolParams: '该工具无需额外参数，可直接插入调用。',
+      showAmbientParams: '+ 显示高级环境 / 标签覆盖参数（默认自动绑定当前标签）',
+      hideAmbientParams: '− 隐藏高级环境 / 标签覆盖参数',
+      generatedCodePreview: '即将插入的脚本代码',
+      insertAction: '插入到脚本'
     }
   }
 } as const

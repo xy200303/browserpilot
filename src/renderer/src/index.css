@@ -273,66 +273,6 @@ html.page #root {
   border-color: var(--bp-agent);
 }
 
-/* ReactFlow 画布亮暗双主题适配 */
-.react-flow svg {
-  display: block;
-  max-width: none;
-}
-
-.react-flow__edge-path {
-  stroke: var(--bp-flow-edge);
-  stroke-width: 1.75;
-  fill: none;
-  transition: stroke 0.15s ease, stroke-width 0.15s ease;
-}
-
-.react-flow__edge.selected .react-flow__edge-path {
-  stroke: var(--bp-agent);
-  stroke-width: 2.4;
-}
-
-.react-flow__edge-textbg {
-  fill: var(--bp-surface);
-  stroke: var(--border);
-  stroke-width: 1;
-  rx: 4;
-  ry: 4;
-}
-
-.react-flow__edge-text {
-  fill: var(--muted-foreground);
-  font-size: 10px;
-  font-weight: 600;
-}
-
-.react-flow {
-  --xy-controls-button-background-color-default: var(--bp-surface);
-  --xy-controls-button-background-color-hover-default: var(--bp-surface-hover);
-  --xy-controls-button-color-default: var(--foreground);
-  --xy-controls-button-color-hover-default: var(--foreground);
-  --xy-controls-button-border-color-default: var(--border);
-  --xy-controls-box-shadow-default: none;
-}
-
-.react-flow .react-flow__controls {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  overflow: hidden;
-  background: var(--bp-surface);
-  box-shadow: none;
-}
-
-.react-flow .react-flow__controls-button {
-  background: var(--bp-surface);
-  border-bottom-color: var(--border);
-  color: var(--foreground);
-  fill: var(--foreground);
-}
-
-.react-flow .react-flow__controls-button:hover {
-  background: var(--bp-surface-hover);
-}
-
 /* 地址栏底部流畅加载进度线 */
 .nav-progress {
   position: absolute;

@@ -944,7 +944,7 @@ export function openWorkflowPage(runtime: WindowRuntime, workflowId: string): Ta
   const url = workflowPage(workflowId)
   const existing = runtime.tabs.find((tab) => tab.kind === 'workflow' && tab.url === url)
   if (existing) {
-    existing.title = app.app.name
+    existing.title = app.meta.name
     activateTab(runtime, existing.id)
     return existing
   }
@@ -953,7 +953,7 @@ export function openWorkflowPage(runtime: WindowRuntime, workflowId: string): Ta
     envId: runtime.envId,
     groupId: null,
     kind: 'workflow',
-    title: app.app.name,
+    title: app.meta.name,
     url,
     loading: false,
     progress: 0,

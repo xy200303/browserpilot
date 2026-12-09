@@ -7,11 +7,11 @@ import type {
   PasswordEntry,
   Settings,
   SuggestPayload,
+  ToolSchemaMeta,
   UiState,
   WorkflowArtifact,
-  WorkflowEdge,
   WorkflowLogEntry,
-  WorkflowNode,
+  WorkflowParam,
   WorkflowRunResult,
   WorkflowRunTarget,
   WorkflowTargetMode
@@ -117,7 +117,8 @@ export type BrowserApi = {
   pickDownloadDir: () => Promise<{ canceled: boolean; dir?: string }>
   exportWorkflow: (id: string) => Promise<{ canceled: boolean; path?: string; name?: string }>
   importWorkflow: () => Promise<{ canceled: boolean; workflow?: string; name?: string }>
-  deleteWorkflow: (id: string) => Promise<{ id: string; name: string }>
+  createWorkflow: (baseName?: string) => Promise<{ id: string; slug: string; name: string }>
+  deleteWorkflow: (id: string) => Promise<{ id: string; slug?: string; name: string }>
   openWorkflow: (id: string) => Promise<void>
   listRuns: (id?: string) => Promise<RunLog[]>
   openMarket: () => Promise<void>
@@ -135,15 +136,15 @@ export type BrowserApi = {
   copyAgentPrompt: (id: string) => Promise<{ copied: boolean }>
   updateWorkflow: (input: {
     workflow: string
+    code?: string
     description?: string
     rename?: string
     matches?: string[]
     targetMode?: WorkflowTargetMode
-    nodes?: (WorkflowNode & { parent?: string })[]
-    removeNodes?: string[]
-    edges?: WorkflowEdge[]
-    removeEdges?: string[]
+    params?: WorkflowParam[]
   }) => Promise<void>
+  listToolSchemas: () => Promise<ToolSchemaMeta[]>
+  buildToolSnippet: (input: { tool: string; args?: Record<string, unknown> }) => Promise<{ code: string }>
   find: (text: string) => Promise<void>
   stopFind: () => Promise<void>
   onScreenStart: (callback: () => void) => () => void

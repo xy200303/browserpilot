@@ -46,7 +46,9 @@ export const enMain: MessageShape<typeof zhMain> = {
       selectDownloadDir: 'Choose download folder',
       exportWorkflow: 'Export workflow',
       importWorkflow: 'Import workflow',
-      json: 'JSON file'
+      json: 'JSON file',
+      workflowJs: 'JavaScript workflow (*.js)',
+      workflowFiles: 'Workflow files (*.js, *.json)'
     },
     label: {
       mp4: 'MP4 video',
@@ -318,7 +320,11 @@ export const enMain: MessageShape<typeof zhMain> = {
       noCaptchaOnPage: 'No Geetest captcha detected on this page. Trigger the captcha first, then run again.',
       targetUrlRequired: 'Enter a valid http/https target URL',
       urlNotMatched: 'Target page does not match this workflow URL rule ({{patterns}})',
-      noMatchingTab: 'No open web tab matches ({{patterns}}). Open a matching page or enter a target URL.'
+      noMatchingTab: 'No open web tab matches ({{patterns}}). Open a matching page or enter a target URL.',
+      syntaxError: 'Workflow script syntax error: {{error}}',
+      runFnRequired: 'Workflow script must export a default async function: export default async function run(ctx) { ... }',
+      maxSubflowDepth: 'Sub-workflow nesting exceeded maximum depth (6)',
+      newScriptName: 'New Workflow'
     },
     tc: {
       needXY: 'Canvas coordinates need both x and y',

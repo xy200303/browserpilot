@@ -5,8 +5,8 @@ import { envDataDir, isSafeEnvId, profileRoot, sessionForEnv } from './env-path'
 import { existsSync, mkdirSync } from 'fs'
 import { rm } from 'fs/promises'
 import { isAbsolute, join } from 'path'
-import { DEFAULT_ENV, type ActVia, type Control, type Locator, type WorkflowApp, type WorkflowNode, type WorkflowTargetMode } from '@shared/types'
-import { formatMatchSummary, inferWorkflowSpec, isHttpWebUrl, urlMatchesAny } from '@shared/workflow-match'
+import { DEFAULT_ENV, type ActVia, type Control, type Locator, type ToolSchemaMeta, type WorkflowApp, type WorkflowTargetMode } from '@shared/types'
+import { formatMatchSummary, inferScriptWorkflowSpec, isHttpWebUrl, urlMatchesAny } from '@shared/workflow-match'
 import { searchEngines } from '@shared/types'
 import { createId } from '../ids'
 import { applyMainLanguage } from '../i18n'
@@ -142,6 +142,7 @@ import {
   workflowUpdate,
   workflowWrite
 } from './RecordService'
+import { recordedCallsToWorkflowJs, toolCallToJsStep } from './workflow-codegen'
 import { netExport, netGet, netList, netLog, netMock, netMockOff, netStart, netStop } from './NetService'
 import { pageFetch, type MultipartFileInput } from './PageFetchService'
 import { extractPageDoc } from './DocExtractService'
@@ -208,85 +209,22 @@ type RecordedCall = { tool: string; args: Record<string, unknown> }
 let recording: { startedAt: number; calls: RecordedCall[] } | null = null
 
 const RECORDABLE = new Set([
-  'page_navigate', 'page_click', 'page_type', 'page_key', 'page_scroll', 'page_select', 'page_upload', 'page_draw', 'page_wait'
+  'page_navigate',
+  'page_click',
+  'page_type',
+  'page_key',
+  'page_scroll',
+  'page_select',
+  'page_upload',
+  'page_drag',
+  'page_draw',
+  'page_wait',
+  'page_fetch',
+  'page_extract_doc',
+  'page_save_media',
+  'captcha_solve',
+  'page_handoff'
 ])
-
-const NODE_TYPE: Record<string, string> = {
-  page_navigate: 'goto',
-  page_click: 'click',
-  page_type: 'fill',
-  page_key: 'press',
-  page_scroll: 'scroll',
-  page_select: 'select',
-  page_upload: 'upload',
-  page_draw: 'stroke',
-  page_wait: 'wait'
-}
-
-/**
- * 把一个工具调用翻成工作流节点。定位只认 xpath / selector：按文字、角色、标签点的调用没法写成节点，
- * 返回 skip 说明原因，让录制结果诚实，而不是悄悄少一步。
- */
-function recordedNode(call: RecordedCall, index: number): { node?: WorkflowNode; skip?: string } {
-  const args = call.args
-  const selector = typeof args.selector === 'string' && args.selector ? args.selector : ''
-  const xpath = typeof args.xpath === 'string' && args.xpath ? args.xpath : ''
-  const locator = selector || xpath ? { ...(selector ? { selector } : {}), ...(xpath ? { xpath } : {}) } : undefined
-  const id = `step-${index + 1}`
-  const base = (title: string, extra: Record<string, unknown>): { node: WorkflowNode } => ({ node: { id, data: { type: NODE_TYPE[call.tool] || 'wait', title, ...extra } } })
-
-  if (call.tool === 'page_navigate') {
-    const url = typeof args.url === 'string' ? args.url : ''
-    if (!url) return { skip: mt('main.tc.skipUrl') }
-    return { node: { id, data: { type: 'goto', title: mt('workflow.node.goto'), url } } }
-  }
-  if (call.tool === 'page_click') {
-    if (!locator) {
-      const text = typeof args.text === 'string' ? args.text : ''
-      const role = typeof args.role === 'string' ? args.role : ''
-      const name = typeof args.name === 'string' ? args.name : ''
-      if (text || role) {
-        return base(mt('workflow.node.click'), {
-          locator: {
-            ...(text ? { text } : {}),
-            ...(role ? { role } : {}),
-            ...(name ? { name } : {}),
-            ...(args.textMatch === 'exact' ? { textMatch: 'exact' } : {}),
-            ...(args.nameMatch === 'exact' ? { nameMatch: 'exact' } : {})
-          }
-        })
-      }
-      if (args.x === undefined || args.y === undefined) return { skip: mt('main.tc.skipClick') }
-      return { node: { id, data: { type: 'click', title: mt('workflow.node.click'), x: Number(args.x), y: Number(args.y) } } }
-    }
-    return base(mt('workflow.node.click'), { locator })
-  }
-  if (call.tool === 'page_type') {
-    if (!locator) return { skip: mt('main.tc.skipType') }
-    return base(mt('workflow.node.fill'), { locator, text: String(args.text ?? ''), entry: args.entry === 'paste' ? 'paste' : 'type' })
-  }
-  if (call.tool === 'page_key') return base(mt('workflow.node.press'), { shortcut: String(args.shortcut ?? '') })
-  if (call.tool === 'page_scroll') return base(mt('workflow.node.scroll'), { direction: args.direction === 'up' ? 'up' : 'down' })
-  if (call.tool === 'page_select') {
-    if (!locator) return { skip: mt('main.tc.skipSelect') }
-    return base(mt('workflow.node.select'), { locator, option: String(args.option ?? '') })
-  }
-  if (call.tool === 'page_upload') {
-    if (!locator) return { skip: mt('main.tc.skipUpload') }
-    return base(mt('workflow.node.upload'), { locator, paths: Array.isArray(args.paths) ? args.paths : [] })
-  }
-  if (call.tool === 'page_draw') {
-    if (!selector) return { skip: mt('main.tc.skipStrokeSelector') }
-    if (typeof args.path !== 'string' || !args.path) return { skip: mt('main.tc.skipStrokePath') }
-    return base(mt('workflow.node.stroke'), { locator: { selector }, path: args.path, viewBox: Array.isArray(args.viewBox) ? args.viewBox : undefined })
-  }
-  if (call.tool === 'page_wait') {
-    if (typeof args.stable === 'number') return base(mt('workflow.field.settle'), { stable: args.stable })
-    if (!locator) return { skip: mt('main.tc.skipWait') }
-    return base(mt('workflow.node.wait'), { locator, state: args.state === 'gone' ? 'gone' : 'appear', timeout: args.timeout ?? 10 })
-  }
-  return { skip: mt('main.tc.skipTool', { tool: call.tool }) }
-}
 
 const tools: Tool[] = []
 const shapes = new Map<string, z.ZodRawShape>()
@@ -488,9 +426,10 @@ const TOOL_KEYWORDS: Record<string, string> = {
   captcha_detect: 'measure offset',
   captcha_read: 'ocr characters text',
   captcha_solve: 'slider captcha drag bypass auto',
-  workflow_record: 'record macro capture steps',
-  workflow_write: 'author workflow nodes edges json',
-  workflow_update: 'edit patch workflow',
+  workflow_record: 'record macro capture steps codegen',
+  workflow_write: 'author workflow userscript js macro',
+  workflow_update: 'edit patch workflow script',
+  workflow_get: 'inspect view userscript definition',
   workflow_list: 'catalog macros',
   workflow_run: 'play execute macro',
   workflow_cancel: 'abort kill halt',
@@ -2174,7 +2113,58 @@ tool('captcha_solve', 'Recognise and drag a slider captcha in one call: detect, 
   return { tabId: tabRef.id, ...result }
 })
 
-const graphSchema = z.object({
+const recordingCall = z.object({
+  action: z.enum(['start', 'stop']),
+  name: z.string().optional(),
+  description: z.string().optional()
+})
+
+tool('workflow_record', 'Record the next tool calls directly into a Workflow 2.0 JavaScript module (Playwright-style page.* codegen). action start begins, action stop ends; with name it saves the .js workflow, otherwise returns the generated code.', recordingCall, async (args) => {
+  if (String(args.action) === 'start') {
+    recording = { startedAt: Date.now(), calls: [] }
+    return { recording: true, startedAt: recording.startedAt }
+  }
+  if (!recording) throw new Error(mt('main.tc.notRecording'))
+  const calls = recording.calls
+  recording = null
+  const name = typeof args.name === 'string' && args.name.trim() ? args.name.trim() : 'Recorded Workflow'
+  const generated = recordedCallsToWorkflowJs({
+    name,
+    description: args.description ? String(args.description) : mt('main.tc.recordDesc', { count: calls.length }),
+    calls
+  })
+  if (typeof args.name === 'string' && args.name.trim()) {
+    const saved = workflowWrite({ code: generated.code })
+    bridge.broadcast()
+    return {
+      calls: calls.length,
+      steps: generated.steps,
+      skipped: generated.skipped,
+      workflow: saved.id,
+      slug: saved.slug,
+      name: saved.meta.name,
+      code: saved.code
+    }
+  }
+  return {
+    calls: calls.length,
+    steps: generated.steps,
+    skipped: generated.skipped,
+    code: generated.code
+  }
+})
+
+const paramDefSchema = z.object({
+  name: z.string(),
+  label: z.string().optional(),
+  description: z.string().optional(),
+  type: z.enum(['text', 'number', 'time', 'time-range', 'select', 'checkbox']).optional(),
+  default: z.union([z.string(), z.number(), z.boolean()]).optional(),
+  required: z.boolean().optional(),
+  options: z.array(z.string()).optional()
+})
+
+const legacyGraphSchema = z.object({
   nodes: z.array(z.object({
     id: z.string(),
     data: z.object({ type: z.string(), title: z.string().optional() }).passthrough(),
@@ -2189,7 +2179,16 @@ const graphSchema = z.object({
   }).passthrough())
 })
 
-const workflowBody = z.object({
+tool('workflow_write', 'Create or replace a Workflow 2.0 JavaScript module (`export const meta = {...}; export default async function run({ page, bp, inputs, step, output, console }) {...}`). Pass `code` directly (recommended), or pass `name` + `body` (+ optional `matches`, `targetMode`, `params`), or legacy `{ app, workflow }` JSON.', z.object({
+  code: z.string().optional(),
+  slug: z.string().optional(),
+  name: z.string().optional(),
+  description: z.string().optional(),
+  icon: z.string().optional(),
+  matches: z.array(z.string()).optional(),
+  targetMode: z.enum(['auto', 'new-tab', 'active-page', 'pure']).optional(),
+  params: z.array(paramDefSchema).optional(),
+  body: z.string().optional(),
   app: z.object({
     name: z.string(),
     description: z.string().optional(),
@@ -2197,172 +2196,141 @@ const workflowBody = z.object({
     mode: z.literal('workflow').optional(),
     matches: z.array(z.string()).optional(),
     targetMode: z.enum(['auto', 'new-tab', 'active-page', 'pure']).optional()
-  }),
+  }).optional(),
   workflow: z.object({
     environment_variables: z.array(z.object({ name: z.string(), value: z.string() })).optional(),
     conversation_variables: z.array(z.unknown()).optional(),
-    graph: graphSchema
-  })
-})
-
-const recordingCall = z.object({
-  action: z.enum(['start', 'stop']),
-  name: z.string().optional(),
-  description: z.string().optional()
-})
-
-tool('workflow_record', 'Record the next tool calls into a workflow. action start begins, action stop ends; with name it is saved (overwriting a same-name workflow), otherwise the graph is returned. Recordable: navigate, click (text, role plus name, xpath or selector, or x and y), type (xpath or selector), key, scroll, select, upload, draw (selector plus SVG path), wait. Calls located by ref or by label cannot be recorded and appear in skipped with the reason.', recordingCall, async (args) => {
-  if (String(args.action) === 'start') {
-    recording = { startedAt: Date.now(), calls: [] }
-    return { recording: true, startedAt: recording.startedAt }
-  }
-  if (!recording) throw new Error(mt('main.tc.notRecording'))
-  const calls = recording.calls
-  recording = null
-  const nodes: WorkflowNode[] = [{ id: 'start', data: { type: 'start', title: mt('workflow.node.start'), variables: [] } }]
-  const skipped: Array<{ tool: string; reason: string }> = []
-  for (const call of calls) {
-    const mapped = recordedNode(call, nodes.length - 1)
-    if (mapped.node) nodes.push(mapped.node)
-    else skipped.push({ tool: call.tool, reason: mapped.skip || mt('main.tc.untranslatable') })
-  }
-  nodes.push({ id: 'end', data: { type: 'end', title: mt('workflow.node.end'), outputs: [] } })
-  const edges = nodes.slice(0, -1).map((node, index) => ({ id: `edge-${index + 1}`, source: node.id, target: nodes[index + 1].id }))
-  const name = typeof args.name === 'string' ? args.name.trim() : ''
-  let saved: { workflow: string; name: string } | undefined
-  if (name) {
-    const app = workflowWrite({
-      app: { name, description: args.description ? String(args.description) : mt('main.tc.recordDesc', { count: nodes.length - 2 }), icon: '' },
-      workflow: { environment_variables: [], conversation_variables: [], graph: { nodes, edges } }
+    graph: legacyGraphSchema
+  }).optional()
+}), async (args) => {
+  let saved
+  if (typeof args.code === 'string' && args.code.trim()) {
+    saved = workflowWrite({ code: args.code, slug: typeof args.slug === 'string' ? args.slug : undefined })
+  } else if (args.app && args.workflow) {
+    saved = workflowWrite(
+      {
+        app: args.app as WorkflowApp['app'],
+        workflow: {
+          environment_variables: (args.workflow as { environment_variables?: { name: string; value: string }[] }).environment_variables ?? [],
+          conversation_variables: [],
+          graph: (args.workflow as { graph: WorkflowApp['workflow']['graph'] }).graph
+        }
+      },
+      { slug: typeof args.slug === 'string' ? args.slug : undefined }
+    )
+  } else {
+    saved = workflowWrite({
+      name: String(args.name || ''),
+      description: typeof args.description === 'string' ? args.description : undefined,
+      icon: typeof args.icon === 'string' ? args.icon : undefined,
+      matches: Array.isArray(args.matches) ? (args.matches as string[]) : undefined,
+      targetMode: args.targetMode as WorkflowTargetMode | undefined,
+      params: Array.isArray(args.params) ? args.params : undefined,
+      body: typeof args.body === 'string' ? args.body : undefined,
+      slug: typeof args.slug === 'string' ? args.slug : undefined
     })
-    saved = { workflow: app.id, name: app.app.name }
   }
-  return { calls: calls.length, steps: nodes.length - 2, skipped, ...(saved ? { workflow: saved.workflow, name: saved.name } : { graph: { nodes, edges } }) }
-})
-
-tool('workflow_write', 'Create or fully replace a workflow from nodes and edges. script runs in the page, code runs in the main process. Use fill with entry type or paste, and loop for loops. Optional app.matches declares Chrome-extension-style URL patterns (such as <all_urls> or *://*.example.com/*) and app.targetMode sets new-tab, active-page or pure. Writing the same name replaces the graph and keeps its id; use workflow_update for partial edits.', workflowBody, async (args) => {
-  const body = args as {
-    app: {
-      name: string
-      description?: string
-      icon?: string
-      matches?: string[]
-      targetMode?: WorkflowTargetMode
-    }
-    workflow: {
-      environment_variables?: { name: string; value: string }[]
-      graph: WorkflowApp['workflow']['graph']
-    }
-  }
-  const saved = workflowWrite({
-    app: {
-      name: String(body.app.name),
-      description: body.app.description ? String(body.app.description) : '',
-      icon: body.app.icon ? String(body.app.icon) : '',
-      ...(Array.isArray(body.app.matches) ? { matches: body.app.matches } : {}),
-      ...(body.app.targetMode ? { targetMode: body.app.targetMode } : {})
-    },
-    workflow: {
-      environment_variables: body.workflow.environment_variables ?? [],
-      conversation_variables: [],
-      graph: body.workflow.graph
-    }
-  })
-  const spec = inferWorkflowSpec({
-    graph: saved.workflow.graph,
-    declaredMatches: saved.app.matches,
-    declaredTargetMode: saved.app.targetMode
+  bridge.broadcast()
+  const spec = inferScriptWorkflowSpec({
+    code: saved.code,
+    declaredMatches: saved.meta.matches,
+    declaredTargetMode: saved.meta.targetMode
   })
   return {
     workflow: saved.id,
-    name: saved.app.name,
+    slug: saved.slug,
+    name: saved.meta.name,
     params: workflowParams(saved),
     matches: spec.matches,
     targetMode: spec.targetMode,
-    nodes: saved.workflow.graph.nodes.length
+    steps: saved.steps.length
   }
 })
 
-const nodePatch = z.object({
-  id: z.string(),
-  parent: z.string().optional(),
-  data: z.object({ type: z.string(), title: z.string().optional() }).passthrough(),
-  position: z.object({ x: z.number(), y: z.number() }).optional()
-}).passthrough()
+tool('workflow_get', 'Read the JavaScript source code, meta header and step outline of a saved workflow.', z.object({
+  name: z.string().optional(),
+  workflow: z.string().optional()
+}), async (args) => {
+  const key = String(args.name || args.workflow || '')
+  if (!key) throw new Error(mt('main.tc.workflowKey'))
+  const doc = findWorkflow(key)
+  const spec = inferScriptWorkflowSpec({
+    code: doc.code,
+    declaredMatches: doc.meta.matches,
+    declaredTargetMode: doc.meta.targetMode
+  })
+  return {
+    workflow: doc.id,
+    slug: doc.slug,
+    name: doc.meta.name,
+    description: doc.meta.description,
+    matches: spec.matches,
+    targetMode: spec.targetMode,
+    params: doc.meta.params,
+    steps: doc.steps,
+    code: doc.code
+  }
+})
 
-const edgePatch = z.object({
-  id: z.string().optional(),
-  source: z.string(),
-  target: z.string(),
-  sourceHandle: z.string().optional(),
-  targetHandle: z.string().optional()
-}).passthrough()
-
-tool('workflow_update', 'Patch part of an existing workflow. nodes replace by id and append when new; parent puts a new node inside that loop. removeNodes deletes nodes and their edges. edges replace or append within their level. matches and targetMode update webpage scope rules. Untouched nodes and edges stay as they are.', z.object({
+tool('workflow_update', 'Update an existing workflow JavaScript code or patch its meta fields (rename, description, matches, targetMode).', z.object({
   name: z.string().optional(),
   workflow: z.string().optional(),
+  code: z.string().optional(),
   description: z.string().optional(),
   rename: z.string().optional(),
   matches: z.array(z.string()).optional(),
-  targetMode: z.enum(['auto', 'new-tab', 'active-page', 'pure']).optional(),
-  nodes: z.array(nodePatch).optional(),
-  removeNodes: z.array(z.string()).optional(),
-  edges: z.array(edgePatch).optional(),
-  removeEdges: z.array(z.string()).optional(),
-  environment_variables: z.array(z.object({ name: z.string(), value: z.string() })).optional()
+  targetMode: z.enum(['auto', 'new-tab', 'active-page', 'pure']).optional()
 }), async (args) => {
   const key = String(args.name || args.workflow || '')
   if (!key) throw new Error(mt('main.tc.workflowKey'))
   const saved = workflowUpdate(key, {
+    code: typeof args.code === 'string' ? args.code : undefined,
     description: typeof args.description === 'string' ? args.description : undefined,
     rename: typeof args.rename === 'string' ? args.rename : undefined,
     matches: Array.isArray(args.matches) ? (args.matches as string[]) : undefined,
-    targetMode: args.targetMode as WorkflowTargetMode | undefined,
-    nodes: args.nodes as WorkflowApp['workflow']['graph']['nodes'],
-    removeNodes: args.removeNodes as string[] | undefined,
-    edges: args.edges as WorkflowApp['workflow']['graph']['edges'],
-    removeEdges: args.removeEdges as string[] | undefined,
-    environment_variables: args.environment_variables as { name: string; value: string }[] | undefined
+    targetMode: args.targetMode as WorkflowTargetMode | undefined
   })
   bridge.broadcast()
-  const spec = inferWorkflowSpec({
-    graph: saved.workflow.graph,
-    declaredMatches: saved.app.matches,
-    declaredTargetMode: saved.app.targetMode
+  const spec = inferScriptWorkflowSpec({
+    code: saved.code,
+    declaredMatches: saved.meta.matches,
+    declaredTargetMode: saved.meta.targetMode
   })
   return {
     workflow: saved.id,
-    name: saved.app.name,
+    slug: saved.slug,
+    name: saved.meta.name,
     matches: spec.matches,
     targetMode: spec.targetMode,
-    nodes: saved.workflow.graph.nodes.length
+    steps: saved.steps.length
   }
 })
 
-tool('workflow_list', 'List saved workflows, their parameter names, URL match patterns and target modes.', z.object({}), async () => ({
+tool('workflow_list', 'List saved workflows, their parameter names, URL match patterns, target modes and step counts.', z.object({}), async () => ({
   workflows: listWorkflows().map((item) => {
-    const spec = inferWorkflowSpec({
-      graph: item.workflow.graph,
-      declaredMatches: item.app.matches,
-      declaredTargetMode: item.app.targetMode
+    const spec = inferScriptWorkflowSpec({
+      code: item.code,
+      declaredMatches: item.meta.matches,
+      declaredTargetMode: item.meta.targetMode
     })
     return {
       id: item.id,
-      name: item.app.name,
-      remark: item.app.description,
+      slug: item.slug,
+      name: item.meta.name,
+      remark: item.meta.description,
       params: workflowParams(item),
       matches: spec.matches,
       targetMode: spec.targetMode,
-      nodes: item.workflow.graph.nodes.length
+      steps: item.steps.length
     }
   }),
   activeRuns: listActiveWorkflowRuns()
 }))
 
-tool('workflow_run', 'Run the whole workflow by name with inputs in one call. Optional url opens a new tab at that address first; newTab runs in a fresh tab without overwriting existing tabs.', z.object({
+tool('workflow_run', 'Run a workflow script by name, slug or id with inputs in one call. Optional url opens a new tab at that address first; newTab runs in a fresh tab without overwriting existing tabs.', z.object({
   name: z.string().optional(),
   workflow: z.string().optional(),
-  inputs: z.record(z.string()).optional(),
+  inputs: z.record(z.unknown()).optional(),
   url: z.string().optional(),
   newTab: z.boolean().optional(),
   tabId: tab,
@@ -2370,20 +2338,21 @@ tool('workflow_run', 'Run the whole workflow by name with inputs in one call. Op
 }), async (args) => {
   const key = String(args.name || args.workflow || '')
   if (!key) throw new Error(mt('main.tc.workflowKey'))
-  const app = findWorkflow(key)
-  const spec = inferWorkflowSpec({
-    graph: app.workflow.graph,
-    declaredMatches: app.app.matches,
-    declaredTargetMode: app.app.targetMode
+  const doc = findWorkflow(key)
+  const spec = inferScriptWorkflowSpec({
+    code: doc.code,
+    declaredMatches: doc.meta.matches,
+    declaredTargetMode: doc.meta.targetMode
   })
   const envId = args.env ? String(args.env) : DEFAULT_ENV
+  const rawInputs = (args.inputs as Record<string, unknown>) ?? {}
   if (spec.targetMode === 'pure' && !args.tabId && !args.url && !args.newTab) {
     const stub: TabRuntime = {
       id: '',
       envId,
       groupId: null,
       kind: 'page',
-      title: app.app.name,
+      title: doc.meta.name,
       url: '',
       loading: false,
       progress: 0,
@@ -2392,7 +2361,7 @@ tool('workflow_run', 'Run the whole workflow by name with inputs in one call. Op
       userTookOver: false,
       refs: new Map()
     }
-    return runWorkflow(stub, app, (args.inputs as Record<string, string>) ?? {}, { pure: true })
+    return runWorkflow(stub, doc, rawInputs, { pure: true })
   }
   if (typeof args.url === 'string' && args.url.trim()) {
     const targetUrl = normalizeUrl(args.url.trim())
@@ -2402,18 +2371,18 @@ tool('workflow_run', 'Run the whole workflow by name with inputs in one call. Op
     const win = openEnvironment(envId, windows.get(envId)?.headless ?? false)
     const fresh = addTab(win, targetUrl, null, null, false)
     await settleNavigation(fresh).catch(() => undefined)
-    return runWorkflow(fresh, app, (args.inputs as Record<string, string>) ?? {})
+    return runWorkflow(fresh, doc, rawInputs)
   }
   if (args.newTab || (!args.tabId && spec.targetMode === 'new-tab')) {
     const win = openEnvironment(envId, windows.get(envId)?.headless ?? false)
     const fresh = addTab(win, 'about:blank', null, null, false)
-    return runWorkflow(fresh, app, (args.inputs as Record<string, string>) ?? {})
+    return runWorkflow(fresh, doc, rawInputs)
   }
   const resolved = resolveTab({ tabId: args.tabId ? String(args.tabId) : undefined, env: args.env ? String(args.env) : undefined }, true)
   if (spec.isSiteSpecific && isHttpWebUrl(resolved.tab.url) && !urlMatchesAny(resolved.tab.url, spec.matches)) {
     throw new Error(mt('main.wf.urlNotMatched', { patterns: formatMatchSummary(spec.matches) }))
   }
-  return runWorkflow(resolved.tab, app, (args.inputs as Record<string, string>) ?? {})
+  return runWorkflow(resolved.tab, doc, rawInputs)
 })
 
 tool('workflow_cancel', 'Stop a running workflow by runId, workflow, tabId or env.', z.object({
@@ -2491,12 +2460,12 @@ tool('workflow_delete', 'Delete a saved workflow from this machine. Copies in th
   return removed
 })
 
-tool('workflow_import', 'Import a workflow from a local JSON file. Same name overwrites, the id stays.', z.object({
+tool('workflow_import', 'Import a workflow from a local .js or legacy .json file. Same name overwrites, the id stays.', z.object({
   path: z.string()
 }), async (args) => {
   const saved = importWorkflow(String(args.path))
   bridge.broadcast()
-  return { workflow: saved.id, name: saved.app.name, nodes: saved.workflow.graph.nodes.length }
+  return { workflow: saved.id, slug: saved.slug, name: saved.meta.name, steps: saved.steps.length }
 })
 
 tool('net_start', 'Start recording HTTP for this tab. Request headers may contain cookies; everything stays local.', z.object({ tabId: z.string() }), async (args) => {
@@ -2944,6 +2913,20 @@ export function listToolMeta(): { name: string; description: string; inputSchema
     description: item.description,
     inputSchema: zodToJsonSchema(item.schema)
   }))
+}
+
+export function listFullToolCatalogWithGroup(): ToolSchemaMeta[] {
+  return tools.map((item) => ({
+    name: item.name,
+    group: groupOf(item.name),
+    description: item.description,
+    inputSchema: (zodToJsonSchema(item.schema, { target: 'jsonSchema7' }) as Record<string, unknown>) ?? {}
+  }))
+}
+
+export function generateToolJsSnippet(toolName: string, args: Record<string, unknown>): string {
+  const res = toolCallToJsStep({ tool: toolName, args })
+  return res.line ?? `await bp.call(${JSON.stringify(toolName)}, ${JSON.stringify(args)})`
 }
 
 const longToolTimeouts: Array<[string, number]> = [
