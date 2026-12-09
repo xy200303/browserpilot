@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react'
-import { Clock3, Moon, PanelTop, Search, Star } from 'lucide-react'
+import { Clock3, CornerDownLeft, Moon, PanelTop, Search, Star } from 'lucide-react'
 import type { AddressSuggestion, SuggestPayload } from '../../../shared/types'
 import i18n from '../i18n'
 
@@ -10,7 +10,11 @@ function suggestionHighlight(text: string, indices: number[], className: string)
   for (const index of indices) {
     if (index < last || index >= text.length) continue
     if (index > last) nodes.push(text.slice(last, index))
-    nodes.push(<mark key={index} className={'rounded-sm px-0 text-inherit ' + className}>{text[index]}</mark>)
+    nodes.push(
+      <mark key={index} className={'rounded-[3px] px-0 font-semibold text-inherit ' + className}>
+        {text[index]}
+      </mark>
+    )
     last = index + 1
   }
   if (last < text.length) nodes.push(text.slice(last))
@@ -29,60 +33,100 @@ export function SuggestionsPanel({ data }: { data: SuggestPayload }) {
   useEffect(() => {
     listRef.current?.querySelector<HTMLElement>('[data-highlighted="true"]')?.scrollIntoView({ block: 'nearest' })
   }, [data.highlight])
+
   return (
-    <div className="absolute top-0 overflow-hidden border-b border-neutral-200 bg-white shadow-lg" style={{ left: data.left, width: data.width }}>
-      <div ref={listRef} className="max-h-[70vh] overflow-y-auto">
-        {data.items.length === 0 && <p className="px-4 py-8 text-center text-sm text-neutral-500">{i18n.t('suggestions.noMatch')}</p>}
-        {data.items.map((item, index) => (
-          <button
-            key={item.key}
-            type="button"
-            data-highlighted={index === data.highlight ? 'true' : undefined}
-            className={'flex w-full items-center gap-2 px-4 py-2 text-left ' + (index === data.highlight ? 'bg-neutral-100' : 'hover:bg-neutral-50')}
-            onClick={() => window.browser.pickSuggestion(item.key)}
-          >
-            <span className="grid h-4 w-4 shrink-0 place-items-center">
-              {item.kind === 'search' ? (
-                <Search size={13} className="text-neutral-500" />
-              ) : item.kind === 'bookmark' ? (
-                <Star size={13} className="text-amber-500" />
-              ) : item.kind === 'history' ? (
-                <Clock3 size={13} className="text-neutral-400" />
-              ) : item.hibernated ? (
-                <Moon size={13} className="text-neutral-400" />
-              ) : item.favicon ? (
-                <img src={item.favicon} alt="" className="h-4 w-4 rounded-sm object-cover" />
-              ) : (
-                <PanelTop size={13} className="text-neutral-400" />
-              )}
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm text-neutral-900">{suggestionHighlight(item.title, item.titleIndices, 'bg-amber-100')}</span>
-              <span className="block truncate text-xs text-neutral-400">{suggestionHighlight(item.url, item.urlIndices, 'bg-blue-100 text-blue-600')}</span>
-            </span>
-            <span className="shrink-0 text-[10px] text-neutral-400">{suggestionKindLabel(item.kind)}</span>
-          </button>
-        ))}
+    <div
+      className="bp-popup-shadow bp-pop-in absolute top-1.5 overflow-hidden rounded-2xl border border-border bg-bp-elevated text-foreground"
+      style={{ left: Math.round(data.left), width: Math.round(data.width) }}
+      onMouseDown={(event) => event.stopPropagation()}
+    >
+      <div ref={listRef} className="max-h-[65vh] overflow-y-auto p-1.5">
+        {data.items.length === 0 && (
+          <p className="px-4 py-8 text-center text-xs text-muted-foreground">{i18n.t('suggestions.noMatch')}</p>
+        )}
+        {data.items.map((item, index) => {
+          const active = index === data.highlight
+          return (
+            <button
+              key={item.key}
+              type="button"
+              data-highlighted={active ? 'true' : undefined}
+              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition-colors ${
+                active ? 'bg-accent text-accent-foreground' : 'hover:bg-bp-surface-hover'
+              }`}
+              onClick={() => window.browser.pickSuggestion(item.key)}
+            >
+              <span className="grid size-5 shrink-0 place-items-center rounded-md bg-secondary/70">
+                {item.kind === 'search' ? (
+                  <Search className="size-3.5 text-bp-agent" />
+                ) : item.kind === 'bookmark' ? (
+                  <Star className="size-3.5 text-amber-500" />
+                ) : item.kind === 'history' ? (
+                  <Clock3 className="size-3.5 text-muted-foreground" />
+                ) : item.hibernated ? (
+                  <Moon className="size-3.5 text-muted-foreground" />
+                ) : item.favicon ? (
+                  <img src={item.favicon} alt="" className="size-3.5 rounded-[3px] object-cover" />
+                ) : (
+                  <PanelTop className="size-3.5 text-muted-foreground" />
+                )}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[13px] font-medium text-foreground">
+                  {suggestionHighlight(item.title, item.titleIndices, 'bg-amber-500/25')}
+                </span>
+                {item.kind !== 'search' && (
+                  <span className="block truncate font-mono text-[11px] text-muted-foreground">
+                    {suggestionHighlight(item.url, item.urlIndices, 'bg-bp-agent/20 text-bp-agent')}
+                  </span>
+                )}
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                {suggestionKindLabel(item.kind)}
+                {active && <CornerDownLeft className="size-2.5 text-bp-agent" />}
+              </span>
+            </button>
+          )
+        })}
       </div>
-      <div className="flex items-center gap-1 border-t border-neutral-100 px-4 py-1.5 text-[11px] text-neutral-500">
+      <div className="flex items-center gap-1.5 border-t border-border/80 bg-bp-canvas/60 px-3 py-1.5 text-[11px] text-muted-foreground">
         <span className="pr-1">{i18n.t('suggestions.filter')}</span>
-        <button
-          type="button"
-          className={'flex items-center gap-1 rounded px-1.5 py-0.5 ' + (data.filters.history ? 'bg-neutral-200 text-neutral-800' : 'text-neutral-400 hover:bg-neutral-100')}
+        <FilterPill
+          active={data.filters.history}
+          icon={<Clock3 className="size-3" />}
+          label={i18n.t('history.title')}
           onClick={() => window.browser.toggleSuggestFilter('history')}
-        ><Clock3 size={12} />{i18n.t('history.title')}</button>
-        <button
-          type="button"
-          className={'flex items-center gap-1 rounded px-1.5 py-0.5 ' + (data.filters.bookmarks ? 'bg-neutral-200 text-neutral-800' : 'text-neutral-400 hover:bg-neutral-100')}
+        />
+        <FilterPill
+          active={data.filters.bookmarks}
+          icon={<Star className="size-3" />}
+          label={i18n.t('address.bookmark.menu')}
           onClick={() => window.browser.toggleSuggestFilter('bookmarks')}
-        ><Star size={12} />{i18n.t('address.bookmark.menu')}</button>
-        <button
-          type="button"
-          className={'flex items-center gap-1 rounded px-1.5 py-0.5 ' + (data.filters.tabs ? 'bg-neutral-200 text-neutral-800' : 'text-neutral-400 hover:bg-neutral-100')}
+        />
+        <FilterPill
+          active={data.filters.tabs}
+          icon={<PanelTop className="size-3" />}
+          label={i18n.t('suggestions.tabs')}
           onClick={() => window.browser.toggleSuggestFilter('tabs')}
-        ><PanelTop size={12} />{i18n.t('suggestions.tabs')}</button>
+        />
       </div>
     </div>
   )
 }
 
+function FilterPill({ active, icon, label, onClick }: { active: boolean; icon: ReactNode; label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors ${
+        active
+          ? 'bg-bp-agent/15 text-bp-agent'
+          : 'text-muted-foreground hover:bg-bp-surface-hover hover:text-foreground'
+      }`}
+    >
+      {icon}
+      {label}
+    </button>
+  )
+}

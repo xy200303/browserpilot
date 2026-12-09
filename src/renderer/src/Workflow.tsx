@@ -1,4 +1,34 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react'
+import {
+  Activity,
+  ArrowDownUp,
+  ArrowLeft,
+  Braces,
+  ChevronRight,
+  Clock3,
+  Code2,
+  Cpu,
+  Download,
+  FileDown,
+  FileOutput,
+  Flag,
+  GitBranch,
+  Globe,
+  Hand,
+  Keyboard,
+  ListChecks,
+  Maximize2,
+  MousePointerClick,
+  PenTool,
+  Play,
+  Repeat,
+  ScanSearch,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  TextCursorInput,
+  Upload
+} from 'lucide-react'
 import {
   Background,
   Controls,
@@ -28,7 +58,17 @@ import { cn } from 'cn'
 import i18n from './i18n'
 
 type HandleInfo = { id: string; label: string }
-type CardData = { title: string; kind: string; kindText: string; hasTarget: boolean; sources: HandleInfo[]; inputs: string[]; outputs: string[] }
+type CardData = {
+  title: string
+  kind: string
+  kindText: string
+  summary: string
+  loopCount?: number
+  hasTarget: boolean
+  sources: HandleInfo[]
+  inputs: string[]
+  outputs: string[]
+}
 type FlowNode = Node<CardData, 'card'>
 type Graph = { nodes: WorkflowNode[]; edges: WorkflowEdge[] }
 type Patch = {
@@ -102,9 +142,9 @@ function sourceHandles(node: WorkflowNode): HandleInfo[] {
 
 function nodeHeight(node: WorkflowNode): number {
   const ports = portSummary(node)
-  const extra = (ports.inputs.length ? 16 : 0) + (ports.outputs.length ? 16 : 0)
+  const extra = (ports.inputs.length ? 18 : 0) + (ports.outputs.length ? 18 : 0)
   const count = sourceHandles(node).length
-  return (count <= 1 ? 58 : 34 + count * 28) + extra
+  return (count <= 1 ? 78 : 54 + count * 28) + extra
 }
 
 function autoPositions(nodes: WorkflowNode[], edges: WorkflowEdge[]): Map<string, { x: number; y: number }> {
@@ -132,11 +172,35 @@ function autoPositions(nodes: WorkflowNode[], edges: WorkflowEdge[]): Map<string
   for (const [column, list] of columns) {
     let y = 0
     for (const node of list) {
-      positions.set(node.id, node.position ?? { x: column * 240, y })
+      positions.set(node.id, node.position ?? { x: column * 272, y })
       y += nodeHeight(node) + 36
     }
   }
   return positions
+}
+
+function summarizeNode(node: WorkflowNode): string {
+  const d = node.data
+  const kind = String(d.type || '')
+  if (kind === 'goto' && d.url) return String(d.url)
+  if (kind === 'http-request') return `${String(d.method || 'GET')} ${String(d.url || '')}`.trim()
+  if ((kind === 'click' || kind === 'select' || kind === 'wait' || kind === 'upload' || kind === 'download') && d.locator && typeof d.locator === 'object') {
+    const loc = d.locator as Record<string, unknown>
+    const target = loc.text || loc.name || loc.selector || loc.xpath || loc.role
+    if (target) return String(target)
+  }
+  if (kind === 'fill') {
+    const text = String(d.text || '')
+    if (text) return text
+  }
+  if (kind === 'press' && d.shortcut) return String(d.shortcut)
+  if ((kind === 'scroll' || kind === 'swipe') && d.direction) return String(d.direction)
+  if (kind === 'handoff' && d.message) return String(d.message)
+  if (kind === 'cdp' && d.method) return String(d.method)
+  if (kind === 'extract' && d.pattern) return String(d.pattern)
+  if (kind === 'export' && d.filename) return String(d.filename)
+  if (kind === 'captcha' && d.engine) return String(d.engine)
+  return ''
 }
 
 function toFlow(nodes: WorkflowNode[], edges: WorkflowEdge[]): { nodes: FlowNode[]; edges: Edge[] } {
@@ -144,6 +208,7 @@ function toFlow(nodes: WorkflowNode[], edges: WorkflowEdge[]): { nodes: FlowNode
   return {
     nodes: nodes.map((node) => {
       const kind = String(node.data.type || '')
+      const subNodes = kind === 'loop' && Array.isArray(node.data.nodes) ? node.data.nodes.length : undefined
       return {
         id: node.id,
         type: 'card',
@@ -152,6 +217,8 @@ function toFlow(nodes: WorkflowNode[], edges: WorkflowEdge[]): { nodes: FlowNode
           title: String(node.data.title || getKindText(kind)),
           kind,
           kindText: getKindText(kind),
+          summary: summarizeNode(node),
+          loopCount: subNodes,
           hasTarget: kind !== 'start',
           sources: sourceHandles(node),
           inputs: portSummary(node).inputs,
@@ -381,26 +448,122 @@ function choiceList(graph: Graph, stack: string[], nodeId: string, insideLoop: b
   return list
 }
 
+type NodeVisual = { accent: string; Icon: ComponentType<{ className?: string }> }
+
+const NODE_VISUALS: Record<string, NodeVisual> = {
+  start: { accent: '#059669', Icon: Play },
+  end: { accent: '#64748b', Icon: Flag },
+  'if-else': { accent: '#7c3aed', Icon: GitBranch },
+  loop: { accent: '#7c3aed', Icon: Repeat },
+  goto: { accent: '#2563eb', Icon: Globe },
+  wait: { accent: '#2563eb', Icon: Clock3 },
+  scroll: { accent: '#2563eb', Icon: ArrowDownUp },
+  swipe: { accent: '#2563eb', Icon: ArrowDownUp },
+  click: { accent: '#0d9488', Icon: MousePointerClick },
+  fill: { accent: '#0d9488', Icon: TextCursorInput },
+  select: { accent: '#0d9488', Icon: ListChecks },
+  press: { accent: '#0d9488', Icon: Keyboard },
+  stroke: { accent: '#0d9488', Icon: PenTool },
+  upload: { accent: '#0d9488', Icon: Upload },
+  download: { accent: '#0d9488', Icon: FileDown },
+  handoff: { accent: '#d97706', Icon: Hand },
+  captcha: { accent: '#d97706', Icon: ShieldCheck },
+  script: { accent: '#4f46e5', Icon: Code2 },
+  code: { accent: '#4f46e5', Icon: Braces },
+  cdp: { accent: '#4f46e5', Icon: Cpu },
+  'http-request': { accent: '#4f46e5', Icon: Send },
+  extract: { accent: '#4f46e5', Icon: ScanSearch },
+  export: { accent: '#4f46e5', Icon: FileOutput }
+}
+
+function visualFor(kind: string): NodeVisual {
+  return NODE_VISUALS[kind] ?? { accent: '#2563eb', Icon: Sparkles }
+}
+
 function CardNode({ data, selected }: NodeProps<FlowNode>) {
+  const { accent, Icon } = visualFor(data.kind)
+  const hasDetails = Boolean(data.summary) || data.inputs.length > 0 || data.outputs.length > 0 || data.kind === 'loop'
   return (
-    <div className={cn('w-44 rounded-xl border bg-popover shadow-sm', selected && 'border-ring ring-3 ring-ring/40')}>
-      {data.hasTarget && <Handle type="target" position={Position.Left} id="target" className="!size-2.5 !border-2 !border-popover !bg-foreground" />}
-      <div className="px-3 py-2">
-        <div className="text-[10px] text-muted-foreground">{data.kindText}</div>
-        <div className="truncate text-xs" title={data.title}>{data.title}</div>
-        {data.inputs.length > 0 && <div className="truncate text-[10px] text-muted-foreground" title={data.inputs.join('、')}>{i18n.t('workflow.port.input')} {data.inputs.join('、')}</div>}
-        {data.outputs.length > 0 && <div className="truncate text-[10px] text-muted-foreground" title={data.outputs.join('、')}>{i18n.t('workflow.port.output')} {data.outputs.join('、')}</div>}
-        {data.kind === 'loop' && <div className="text-[10px] text-muted-foreground">{i18n.t('workflow.port.doubleClick')}</div>}
+    <div
+      className={cn(
+        'w-52 rounded-xl border bg-bp-surface text-foreground transition-all',
+        selected ? 'border-bp-agent ring-3 ring-bp-agent/25' : 'border-border hover:border-muted-foreground/40'
+      )}
+    >
+      {data.hasTarget && (
+        <Handle
+          type="target"
+          position={Position.Left}
+          id="target"
+          className="!size-2.5 !border-2 !border-bp-surface !bg-muted-foreground"
+        />
+      )}
+      <div className={cn('flex items-center gap-2 px-2.5 py-2', hasDetails && 'border-b border-border/65')}>
+        <span
+          className="grid size-6 shrink-0 place-items-center rounded-lg"
+          style={{ backgroundColor: `${accent}1c`, color: accent }}
+        >
+          <Icon className="size-3.5" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-xs font-semibold text-foreground" title={data.title}>
+            {data.title}
+          </div>
+          <div className="truncate text-[10px] font-medium" style={{ color: accent }}>
+            {data.kindText}
+          </div>
+        </div>
+        {data.kind === 'loop' && data.loopCount !== undefined && (
+          <span className="shrink-0 rounded-md bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+            {data.loopCount}
+          </span>
+        )}
       </div>
+
+      {hasDetails && (
+        <div className="grid gap-1 px-2.5 py-2">
+          {data.summary && (
+            <div className="truncate rounded-md bg-bp-canvas px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground" title={data.summary}>
+              {data.summary}
+            </div>
+          )}
+          {data.inputs.length > 0 && (
+            <div className="truncate text-[10px] text-muted-foreground" title={data.inputs.join('、')}>
+              <span className="font-medium text-foreground/75">{i18n.t('workflow.port.input')}:</span> {data.inputs.join(', ')}
+            </div>
+          )}
+          {data.outputs.length > 0 && (
+            <div className="truncate text-[10px] text-muted-foreground" title={data.outputs.join('、')}>
+              <span className="font-medium text-bp-agent">{i18n.t('workflow.port.output')}:</span> {data.outputs.join(', ')}
+            </div>
+          )}
+          {data.kind === 'loop' && (
+            <div className="text-[10px] text-muted-foreground/85">{i18n.t('workflow.port.doubleClick')}</div>
+          )}
+        </div>
+      )}
+
       {data.sources.length === 1 && (
-        <Handle type="source" position={Position.Right} id={data.sources[0].id} className="!size-2.5 !border-2 !border-popover !bg-foreground" />
+        <Handle
+          type="source"
+          position={Position.Right}
+          id={data.sources[0].id}
+          className="!size-2.5 !border-2 !border-bp-surface"
+          style={{ backgroundColor: accent }}
+        />
       )}
       {data.sources.length > 1 && (
-        <div className="border-t">
+        <div className="divide-y divide-border/60 border-t border-border/65 bg-bp-canvas/50 rounded-b-xl">
           {data.sources.map((source) => (
-            <div key={source.id} className="relative flex h-7 items-center justify-end pr-4 text-[10px] text-muted-foreground">
+            <div key={source.id} className="relative flex h-7 items-center justify-end pr-4 font-mono text-[10px] font-semibold text-muted-foreground">
               {source.label}
-              <Handle type="source" position={Position.Right} id={source.id} className="!size-2.5 !border-2 !border-popover !bg-foreground" />
+              <Handle
+                type="source"
+                position={Position.Right}
+                id={source.id}
+                className="!size-2.5 !border-2 !border-bp-surface"
+                style={{ backgroundColor: source.id === 'false' ? '#94a3b8' : accent }}
+              />
             </div>
           ))}
         </div>
@@ -1221,34 +1384,116 @@ function EditorCanvas({ workflow, onBack }: { workflow: WorkflowInfo; onBack: ()
 
   const selected = level.nodes.find((node) => node.id === selectedId)
 
+  const appendQuickNode = (type: string): void => {
+    const outgoing = new Set(level.edges.map((e) => e.source))
+    const tail = [...level.nodes]
+      .reverse()
+      .find((n) => n.data.type !== 'end' && n.data.type !== 'if-else' && !outgoing.has(n.id))
+    const tailFlow = tail ? nodes.find((n) => n.id === tail.id) : undefined
+    const maxX = nodes.reduce((acc, item) => Math.max(acc, item.position.x), 0)
+    const newId = nodeId()
+    const created: WorkflowNode & { parent?: string } = {
+      id: newId,
+      position: tailFlow ? { x: tailFlow.position.x + 272, y: tailFlow.position.y } : { x: nodes.length ? maxX + 272 : 0, y: 0 },
+      data: defaultData(type),
+      parent: level.parentId
+    }
+    const nextEdges: WorkflowEdge[] = tail
+      ? [
+          {
+            id: `${tail.id}-source-${newId}-target`,
+            source: tail.id,
+            target: newId,
+            sourceHandle: 'source',
+            targetHandle: 'target'
+          }
+        ]
+      : []
+    setSelectedId(newId)
+    void save({ nodes: [created], ...(nextEdges.length ? { edges: nextEdges } : {}) })
+  }
+
   return (
-    <section className="flex h-full min-h-0 flex-col gap-3">
-      <div className="flex items-center gap-2">
-        <Button type="button" variant="ghost" size="sm" onClick={onBack}>{i18n.t('workflow.btn.close')}</Button>
-        <Button type="button" variant="ghost" size="sm" className="max-w-36 truncate px-2" onClick={() => setStack([])}>{workflow.name}</Button>
-        {level.titles.map((title, index) => (
-          <Button key={stack[index]} type="button" variant="ghost" size="sm" className="px-2" onClick={() => setStack(stack.slice(0, index + 1))}>
-            {title}
-          </Button>
-        ))}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="ml-auto"
-          onClick={() => {
-            void window.browser.exportWorkflow(workflow.id).catch((caught: unknown) => {
-              setError(caught instanceof Error ? caught.message : i18n.t('workflow.err.exportFailed'))
-            })
-          }}
-        >
-          {i18n.t('workflow.btn.export')}
+    <section className="flex h-full min-h-0 flex-col gap-2.5">
+      <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border bg-bp-surface px-3 py-2">
+        <Button type="button" variant="ghost" size="sm" className="h-7 gap-1 px-2 text-xs" onClick={onBack}>
+          <ArrowLeft className="size-3.5" />
+          {i18n.t('workflow.btn.close')}
         </Button>
+        <span className="h-4 w-px bg-border" />
+        <button
+          type="button"
+          className={`max-w-44 truncate rounded-md px-2 py-1 text-xs font-semibold transition-colors ${
+            stack.length === 0 ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:bg-bp-surface-hover hover:text-foreground'
+          }`}
+          onClick={() => setStack([])}
+        >
+          {workflow.name}
+        </button>
+        {level.titles.map((title, index) => (
+          <div key={stack[index]} className="flex items-center gap-1">
+            <ChevronRight className="size-3.5 text-muted-foreground" />
+            <button
+              type="button"
+              className={`max-w-36 truncate rounded-md px-2 py-1 text-xs font-medium transition-colors ${
+                index === level.titles.length - 1
+                  ? 'bg-bp-agent/12 text-bp-agent'
+                  : 'text-muted-foreground hover:bg-bp-surface-hover hover:text-foreground'
+              }`}
+              onClick={() => setStack(stack.slice(0, index + 1))}
+            >
+              {title}
+            </button>
+          </div>
+        ))}
+
+        <div className="ml-auto flex items-center gap-1.5">
+          <span className="hidden rounded-md bg-secondary px-2 py-1 font-mono text-[11px] text-muted-foreground sm:inline-block">
+            {nodeCount}N · {edgeCount}E
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 gap-1 px-2 text-xs"
+            onClick={() => fitView({ padding: 0.2, duration: 200 })}
+          >
+            <Maximize2 className="size-3.5" />
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 gap-1 px-2.5 text-xs"
+            onClick={() => void window.browser.openWorkflowRuns(workflow.id)}
+          >
+            <Activity className="size-3.5" />
+            {i18n.t('market.runs')}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 gap-1 px-2.5 text-xs"
+            onClick={() => {
+              void window.browser.exportWorkflow(workflow.id).catch((caught: unknown) => {
+                setError(caught instanceof Error ? caught.message : i18n.t('workflow.err.exportFailed'))
+              })
+            }}
+          >
+            <Download className="size-3.5" />
+            {i18n.t('workflow.btn.export')}
+          </Button>
+        </div>
       </div>
 
-      <p className="text-xs text-muted-foreground">{i18n.t('workflow.hint.canvas')}</p>
-      {error && <p className="text-xs text-destructive">{error}</p>}
-      <div className="flex min-h-0 flex-1 overflow-hidden rounded-xl border bg-[#f3f3f3]">
+      {error && (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
+          {error}
+        </div>
+      )}
+
+      <div className="flex min-h-0 flex-1 overflow-hidden rounded-2xl border border-border bg-[var(--bp-flow-bg)]">
         <ReactFlow
           className="h-full min-w-0 flex-1"
           nodes={displayNodes}
@@ -1281,7 +1526,7 @@ function EditorCanvas({ workflow, onBack }: { workflow: WorkflowInfo; onBack: ()
             void save({ removeNodes: ids })
           }}
           onBeforeDelete={async ({ nodes: doomed, edges: doomedEdges }) => {
-            const start = doomed.find((node) => node.data.kind === 'start')
+            const start = doomed.find((node) => node.data.kind !== undefined && node.data.kind === 'start')
             if (start && doomed.length === 1 && doomedEdges.length === 0) {
               setError(i18n.t('workflow.err.startUndeletable'))
               return false
@@ -1296,10 +1541,11 @@ function EditorCanvas({ workflow, onBack }: { workflow: WorkflowInfo; onBack: ()
           maxZoom={1.5}
           proOptions={{ hideAttribution: true }}
         >
-          <Background gap={16} color="#d4d4d4" />
+          <Background gap={18} color="var(--bp-flow-dot)" />
           <Controls showInteractive={false} />
         </ReactFlow>
-        <aside className="w-64 shrink-0 overflow-y-auto border-l bg-popover">
+
+        <aside className="w-80 shrink-0 overflow-y-auto border-l border-border bg-bp-surface">
           {selected ? (
             <NodePanel
               key={selected.id}
@@ -1308,7 +1554,9 @@ function EditorCanvas({ workflow, onBack }: { workflow: WorkflowInfo; onBack: ()
               stack={stack}
               edges={level.edges}
               insideLoop={Boolean(level.parentId)}
-              onChange={(next, removeEdges) => void save({ nodes: [level.parentId ? { ...next, parent: level.parentId } : next], removeEdges })}
+              onChange={(next, removeEdges) =>
+                void save({ nodes: [level.parentId ? { ...next, parent: level.parentId } : next], removeEdges })
+              }
               onRemove={() => {
                 setSelectedId('')
                 void save({ removeNodes: [selected.id] })
@@ -1319,26 +1567,60 @@ function EditorCanvas({ workflow, onBack }: { workflow: WorkflowInfo; onBack: ()
               }}
               onAdd={(type, sourceHandle) => {
                 const flowNode = nodes.find((item) => item.id === selected.id)
+                const newId = nodeId()
                 const created: WorkflowNode & { parent?: string } = {
-                  id: nodeId(),
-                  position: { x: (flowNode?.position.x ?? 0) + 240, y: flowNode?.position.y ?? 0 },
+                  id: newId,
+                  position: { x: (flowNode?.position.x ?? 0) + 272, y: flowNode?.position.y ?? 0 },
                   data: defaultData(type),
                   parent: level.parentId
                 }
+                setSelectedId(newId)
                 void save({
                   nodes: [created],
-                  edges: [{
-                    id: `${selected.id}-${sourceHandle}-${created.id}-target`,
-                    source: selected.id,
-                    target: created.id,
-                    sourceHandle,
-                    targetHandle: 'target'
-                  }]
+                  edges: [
+                    {
+                      id: `${selected.id}-${sourceHandle}-${created.id}-target`,
+                      source: selected.id,
+                      target: created.id,
+                      sourceHandle,
+                      targetHandle: 'target'
+                    }
+                  ]
                 })
               }}
             />
           ) : (
-            <p className="p-3 text-xs text-muted-foreground">{i18n.t('workflow.hint.panel')}</p>
+            <div className="grid gap-4 p-3.5">
+              <div className="rounded-xl border border-border/80 bg-bp-canvas/70 p-3">
+                <div className="text-xs font-semibold text-foreground">{workflow.name}</div>
+                <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{i18n.t('workflow.hint.canvas')}</p>
+                <p className="mt-1.5 text-[11px] text-muted-foreground">{i18n.t('workflow.hint.panel')}</p>
+              </div>
+              <div className="grid gap-2">
+                <div className="text-xs font-semibold text-foreground">{i18n.t('workflow.add.step')}</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {addable.map((kind) => {
+                    const { accent, Icon } = visualFor(kind)
+                    return (
+                      <button
+                        key={kind}
+                        type="button"
+                        onClick={() => appendQuickNode(kind)}
+                        className="flex items-center gap-2 rounded-lg border border-border/80 bg-bp-canvas/60 px-2.5 py-1.5 text-left text-xs font-medium text-foreground transition-colors hover:border-bp-agent/50 hover:bg-bp-surface-hover"
+                      >
+                        <span
+                          className="grid size-5 shrink-0 place-items-center rounded-md"
+                          style={{ backgroundColor: `${accent}1c`, color: accent }}
+                        >
+                          <Icon className="size-3" />
+                        </span>
+                        <span className="truncate">{getKindText(kind)}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            </div>
           )}
         </aside>
       </div>

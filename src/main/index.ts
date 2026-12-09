@@ -1,4 +1,4 @@
-import { app, BrowserWindow, desktopCapturer, session, webContents } from 'electron'
+import { app, BrowserWindow, desktopCapturer, nativeTheme, session, webContents } from 'electron'
 import { join } from 'path'
 import { applyUserAgentFallback } from './ua'
 import { storage } from './services/store'
@@ -43,6 +43,7 @@ if (!gotLock) {
     })
     storage.load()
     applyMainLanguage(storage.settings.language)
+    nativeTheme.themeSource = storage.settings.theme === 'light' || storage.settings.theme === 'dark' ? storage.settings.theme : 'system'
     session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
       try {
         const contents = request.frame ? webContents.fromFrame(request.frame) : undefined

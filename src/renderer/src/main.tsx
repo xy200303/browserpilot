@@ -1,6 +1,7 @@
 import { StrictMode, Suspense, lazy } from 'react'
 import { createRoot } from 'react-dom/client'
 import { applyLanguage } from './i18n'
+import { applyTheme } from './theme'
 import { TooltipProvider } from './components/ui/tooltip'
 import './index.css'
 
@@ -11,9 +12,17 @@ if (layer === 'market' || layer === 'settings') document.documentElement.classLi
 
 // 每个图层（主界面、popup、rail、市场、设置）都是独立的渲染入口，
 // 语言要在入口统一应用，不能只靠 App.tsx，否则弹层永远停在系统语言。
+applyTheme('auto')
+
 if (window.browser) {
-  void window.browser.getState().then((state) => applyLanguage(state?.settings.language))
-  const offState = window.browser.onState((state) => applyLanguage(state?.settings.language))
+  void window.browser.getState().then((state) => {
+    applyLanguage(state?.settings.language)
+    applyTheme(state?.settings.theme)
+  })
+  const offState = window.browser.onState((state) => {
+    applyLanguage(state?.settings.language)
+    applyTheme(state?.settings.theme)
+  })
   const offGrid = !layer
     ? window.browser.onGridRender((request) => {
         void (async () => {

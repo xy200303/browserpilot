@@ -19,6 +19,13 @@ export const enSettings: MessageShape<typeof zhSettings> = {
         detail: 'Interface only. Tool descriptions and errors stay in English so the same prompt is not doubled per language.',
         auto: 'Follow system'
       },
+      theme: {
+        title: 'Appearance',
+        detail: 'Choose light or dark chrome, or follow your system appearance.',
+        auto: 'System',
+        light: 'Light',
+        dark: 'Dark'
+      },
       searchEngine: 'Search engine',
       searchEngineDetail: 'New tabs open this engine home page. Typing in the address bar also searches with it.',
       tabLayout: 'Tab bar',
@@ -103,7 +110,8 @@ export const enSettings: MessageShape<typeof zhSettings> = {
     net: {
       title: 'Network',
       detail: 'Requests from this tab. Bodies and cookies stay on this machine.',
-      empty: 'Nothing recorded yet. Have the agent call net_start on this tab.'
+      empty: 'Nothing recorded yet. Have the agent call net_start on this tab.',
+      search: 'Filter by URL or method'
     },
     privacy: {
       title: 'Privacy and data',

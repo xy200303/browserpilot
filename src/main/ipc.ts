@@ -1,4 +1,4 @@
-import { clipboard, dialog, ipcMain } from 'electron'
+import { clipboard, dialog, ipcMain, nativeTheme } from 'electron'
 import { copyFile, unlink, appendFile, writeFile } from 'fs/promises'
 import { join } from 'path'
 import type { Settings, WorkflowEdge, WorkflowNode, WorkflowParam } from '@shared/types'
@@ -448,9 +448,15 @@ export function wireIpc(): void {
     if (patch.cacheCleanup !== undefined && !['off', 'onClose', 'weekly'].includes(patch.cacheCleanup)) {
       delete patch.cacheCleanup
     }
+    if (patch.theme !== undefined && !['auto', 'light', 'dark'].includes(patch.theme)) {
+      delete patch.theme
+    }
     storage.settings = { ...storage.settings, ...patch }
     storage.saveSettings()
     if (patch.language !== undefined) applyMainLanguage(storage.settings.language)
+    if (patch.theme !== undefined) {
+      nativeTheme.themeSource = storage.settings.theme === 'light' || storage.settings.theme === 'dark' ? storage.settings.theme : 'system'
+    }
     if (patch.maxLiveTabs !== undefined) enforceLiveTabLimits()
     if (patch.tabLayout !== undefined) {
       for (const runtime of windows.values()) layoutWindow(runtime.envId)

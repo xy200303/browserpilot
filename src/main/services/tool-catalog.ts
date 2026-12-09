@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { zodToJsonSchema } from 'zod-to-json-schema'
-import { clipboard, nativeImage } from 'electron'
+import { clipboard, nativeImage, nativeTheme } from 'electron'
 import { envDataDir, isSafeEnvId, profileRoot, sessionForEnv } from './env-path'
 import { existsSync, mkdirSync } from 'fs'
 import { rm } from 'fs/promises'
@@ -958,11 +958,12 @@ tool('password_list', 'List saved logins for this environment: site and account 
   return { env: envId, passwords: listPasswords(envId), storage: passwordStorageStatus() }
 })
 
-const SETTING_KEYS = ['language', 'tabLayout', 'searchEngine', 'passwordSave', 'passwordAutofill', 'batchConcurrency', 'headlessLimit', 'maxLiveTabs', 'tabHibernateMinutes', 'closeIdleMinutes', 'cacheCleanup', 'toolMode'] as const
+const SETTING_KEYS = ['language', 'theme', 'tabLayout', 'searchEngine', 'passwordSave', 'passwordAutofill', 'batchConcurrency', 'headlessLimit', 'maxLiveTabs', 'tabHibernateMinutes', 'closeIdleMinutes', 'cacheCleanup', 'toolMode'] as const
 
 function pickSettings(): Record<string, unknown> {
   return {
     language: storage.settings.language ?? 'auto',
+    theme: storage.settings.theme ?? 'auto',
     tabLayout: storage.settings.tabLayout,
     searchEngine: storage.settings.searchEngine,
     passwordSave: storage.settings.passwordSave,
@@ -977,10 +978,11 @@ function pickSettings(): Record<string, unknown> {
   }
 }
 
-tool('settings_get', 'Read browser settings: UI language, tab layout, search engine, password switches, batch concurrency, headless limit, idle tab hibernation, idle window close, cache cleanup. Port and MCP switches are local service config, not included.', z.object({}), async () => ({ settings: pickSettings() }))
+tool('settings_get', 'Read browser settings: UI language, appearance theme, tab layout, search engine, password switches, batch concurrency, headless limit, idle tab hibernation, idle window close, cache cleanup. Port and MCP switches are local service config, not included.', z.object({}), async () => ({ settings: pickSettings() }))
 
-tool('settings_set', 'Change browser settings: language (auto, zh-CN or en-US, UI only), tabLayout (top or left), searchEngine, passwordSave, passwordAutofill, batchConcurrency, headlessLimit, maxLiveTabs (1-20), tabHibernateMinutes (0 disables), closeIdleMinutes (0 disables), cacheCleanup (off, onClose or weekly; clears site caches but keeps logins), toolMode (full or search). Applies immediately.', z.object({
+tool('settings_set', 'Change browser settings: language (auto, zh-CN or en-US, UI only), theme (auto, light or dark), tabLayout (top or left), searchEngine, passwordSave, passwordAutofill, batchConcurrency, headlessLimit, maxLiveTabs (1-20), tabHibernateMinutes (0 disables), closeIdleMinutes (0 disables), cacheCleanup (off, onClose or weekly; clears site caches but keeps logins), toolMode (full or search). Applies immediately.', z.object({
   language: z.enum(['auto', 'zh-CN', 'en-US']).optional(),
+  theme: z.enum(['auto', 'light', 'dark']).optional(),
   tabLayout: z.enum(['top', 'left']).optional(),
   searchEngine: z.string().optional(),
   passwordSave: z.boolean().optional(),
@@ -1008,6 +1010,7 @@ tool('settings_set', 'Change browser settings: language (auto, zh-CN or en-US, U
   if (patch.closeIdleMinutes !== undefined) patch.closeIdleMinutes = Math.max(0, Math.min(1440, Math.round(Number(patch.closeIdleMinutes) || 0)))
   storage.settings = { ...storage.settings, ...patch }
   if (patch.language !== undefined) applyMainLanguage(storage.settings.language)
+  if (patch.theme !== undefined) nativeTheme.themeSource = storage.settings.theme === 'auto' ? 'system' : storage.settings.theme
   storage.saveSettings()
   if (patch.maxLiveTabs !== undefined) enforceLiveTabLimits()
   if (patch.tabLayout !== undefined) {

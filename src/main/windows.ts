@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, Menu, WebContentsView } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, Menu, nativeTheme, WebContentsView } from 'electron'
 import { appendFileSync, existsSync, writeFileSync } from 'fs'
 import { basename, join } from 'path'
 import { DEFAULT_ENV, type LayerPayload, type SuggestPayload } from '@shared/types'
@@ -38,7 +38,21 @@ import { watchConsole, setConsoleSink } from './console-log'
 import { forgetTabPageState, inspectElement, isSendingToPage, saveMedia, saveMediaInfo, sendCdp, startUrl, type ElementInfo } from './page'
 import { mt } from './i18n'
 
-const lockHtml = (): string => `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:rgba(32,33,36,.45);font-family:Segoe UI,sans-serif;color:#fff"><div style="text-align:center"><div style="font-size:18px">${mt('main.lock.working')}</div><button id="take" style="margin-top:16px;padding:8px 18px;border:0;border-radius:8px;background:#fff;color:#202124;font-size:14px">${mt('main.lock.takeOver')}</button></div></body></html>`
+const lockHtml = (): string => `<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;font-family:'Inter','Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;user-select:none}
+.frame{position:fixed;inset:0;pointer-events:none;box-shadow:inset 0 0 0 2px rgba(37,99,235,.72),inset 0 0 22px rgba(37,99,235,.16);animation:framePulse 2.4s ease-in-out infinite}
+.hud{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);display:inline-flex;align-items:center;gap:12px;padding:7px 8px 7px 14px;border-radius:999px;background:rgba(15,23,42,.86);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 12px 30px -4px rgba(15,23,42,.36),0 0 0 1px rgba(255,255,255,.12);color:#f8fafc}
+.dot{width:8px;height:8px;border-radius:999px;background:#60a5fa;box-shadow:0 0 10px #3b82f6;animation:dotPulse 1.6s ease-in-out infinite;flex-shrink:0}
+.label{font-size:12.5px;font-weight:500;letter-spacing:.01em;white-space:nowrap}
+#take{border:0;border-radius:999px;padding:5px 13px;background:#3b82f6;color:#fff;font-size:12px;font-weight:600;cursor:pointer;transition:background .15s ease,transform .1s ease;white-space:nowrap}
+#take:hover{background:#2563eb}
+#take:active{transform:scale(.97)}
+#take:focus-visible{outline:2px solid #93c5fd;outline-offset:2px}
+@keyframes framePulse{0%,100%{opacity:.95}50%{opacity:.52}}
+@keyframes dotPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.82)}}
+@media(prefers-reduced-motion:reduce){.frame,.dot{animation:none}}
+</style></head><body><div class="frame" aria-hidden="true"></div><div class="hud"><span class="dot" aria-hidden="true"></span><span class="label">${mt('main.lock.working')}</span><button id="take" type="button">${mt('main.lock.takeOver')}</button></div></body></html>`
 
 const DEFAULT_BOUNDS: Bounds = { x: 0, y: 96, width: 1280, height: 704 }
 
@@ -171,7 +185,7 @@ export function createBrowserWindow(envId: string, headless: boolean): WindowRun
     title: `${env.name} · BrowserPilot`,
     icon: windowIcon(),
     autoHideMenuBar: true,
-    backgroundColor: '#f3f3f3',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0b0f17' : '#f3f5f8',
     frame: false,
     thickFrame: true,
     paintWhenInitiallyHidden: true,
@@ -233,7 +247,7 @@ export function createBrowserWindow(envId: string, headless: boolean): WindowRun
   // 无头窗口不加载 React 外壳：没人看，留着只是一个 80MB 的渲染进程；切回有头时再补
   if (!headless) {
     runtime.chromeLoaded = true
-    void loadChrome(win)
+    void loadChrome(win).then(() => scheduleWarmLayers(runtime))
   }
   if (headless) {
     win.setOpacity(1)
@@ -241,6 +255,14 @@ export function createBrowserWindow(envId: string, headless: boolean): WindowRun
     win.show()
   }
   return runtime
+}
+
+function scheduleWarmLayers(runtime: WindowRuntime): void {
+  setTimeout(() => {
+    if (runtime.headless || runtime.win.isDestroyed()) return
+    ensurePopupView(runtime)
+    if (storage.settings.tabLayout === 'left') ensureRailView(runtime)
+  }, 180)
 }
 
 async function loadChrome(win: BrowserWindow): Promise<void> {
@@ -301,10 +323,11 @@ function ensureRailView(runtime: WindowRuntime): WebContentsView | undefined {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      spellcheck: false
+      spellcheck: false,
+      transparent: true
     }
   })
-  view.setBackgroundColor('#f3f3f3')
+  view.setBackgroundColor('#00000000')
   view.setVisible(false)
   runtime.railView = view
   runtime.win.contentView.addChildView(view)
@@ -367,7 +390,9 @@ export function applyHeadless(runtime: WindowRuntime, headless: boolean): void {
     // 只在从无头切回有头时显示并聚焦；已经是有头窗口时不要抢焦点
     if (!runtime.chromeLoaded) {
       runtime.chromeLoaded = true
-      void loadChrome(runtime.win)
+      void loadChrome(runtime.win).then(() => scheduleWarmLayers(runtime))
+    } else {
+      scheduleWarmLayers(runtime)
     }
     runtime.win.show()
     runtime.win.focus()
@@ -629,6 +654,18 @@ export function openEnvironment(envId: string, headless: boolean): WindowRuntime
 }
 
 export function addTab(runtime: WindowRuntime, url?: string, groupId: string | null = null, afterId?: string | null, focus = true): TabRuntime {
+  if (url === MARKET_PAGE) return openMarket(runtime)
+  if (url === SETTINGS_PAGE) return openSettingsPage(runtime)
+  if (url === DOWNLOADS_PAGE) return openDownloadsPage(runtime)
+  if (url === RUNS_PAGE || url?.startsWith(`${RUNS_PAGE}?`)) {
+    const query = url.includes('?workflow=') ? url.split('?workflow=')[1] : undefined
+    return openRunsPage(runtime, query)
+  }
+  if (url === HISTORY_PAGE) return openHistoryPage(runtime)
+  if (url === BOOKMARKS_PAGE) return openBookmarksPage(runtime)
+  if (url?.startsWith('browserpilot://workflow/')) {
+    return openWorkflowPage(runtime, url.slice('browserpilot://workflow/'.length))
+  }
   const tab: TabRuntime = {
     id: createId('tab'),
     envId: runtime.envId,
@@ -851,14 +888,17 @@ function mountPopup(runtime: WindowRuntime, payload: LayerPayload): void {
   if (!view) return
   runtime.popupPayload = payload
   runtime.popupOpen = true
-  layoutWindow(runtime.envId)
   view.webContents.send('layer:show', payload)
+  runtime.railView?.webContents.send('layer:show', payload)
+  layoutWindow(runtime.envId)
 }
 
 export function closePopup(runtime: WindowRuntime): void {
   runtime.popupOpen = false
   runtime.popupPayload = null
   runtime.suggestPayload = undefined
+  runtime.popupView?.webContents.send('layer:show', null)
+  runtime.railView?.webContents.send('layer:show', null)
   layoutWindow(runtime.envId)
 }
 

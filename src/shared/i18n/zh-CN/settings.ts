@@ -17,6 +17,13 @@ export const zhSettings = {
         detail: '只影响界面。工具描述和报错走模型侧，始终是英文，避免同一份提示词随语言翻倍。',
         auto: '跟随系统'
       },
+      theme: {
+        title: '外观主题',
+        detail: '切换浅色或深色界面，默认跟随系统外观。',
+        auto: '跟随系统',
+        light: '浅色',
+        dark: '深色'
+      },
       searchEngine: '搜索引擎',
       searchEngineDetail: '新标签页打开这个搜索引擎的首页。地址栏里输入文字时，也用它来搜索。',
       tabLayout: '标签栏',
@@ -101,7 +108,8 @@ export const zhSettings = {
     net: {
       title: '抓包',
       detail: '当前网页标签上的请求。正文里的 Cookie 只留在本机。',
-      empty: '还没有记录。让 Agent 对这个标签调用 net_start。'
+      empty: '还没有记录。让 Agent 对这个标签调用 net_start。',
+      search: '搜索请求网址或方法'
     },
     privacy: {
       title: '隐私与数据',

@@ -20,8 +20,11 @@ export type AppLanguage = 'zh-CN' | 'en-US'
 
 export type LanguageSetting = 'auto' | AppLanguage
 
+export type ThemeSetting = 'auto' | 'light' | 'dark'
+
 export type Settings = {
   language: LanguageSetting
+  theme: ThemeSetting
   tabLayout: TabLayout
   searchEngine: SearchEngineId
   mcpEnabled: boolean
@@ -293,6 +296,7 @@ export const DEFAULT_ENV = 'env-default'
 
 export const defaultSettings = (): Settings => ({
   language: 'auto',
+  theme: 'auto',
   tabLayout: 'top',
   searchEngine: 'bing',
   mcpEnabled: true,
