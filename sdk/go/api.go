@@ -9,7 +9,7 @@ import (
 // 返回载荷里的字段，不额外包一层。
 //
 //	envs, err := bp.Envs().List(ctx)
-//	_, err = bp.Workflows().Run(ctx, "每日签到", map[string]any{"user": "a"})
+//	_, err = bp.Plugins().Run(ctx, "page-title", nil)
 
 type api struct{ bp *BrowserPilot }
 
@@ -233,61 +233,63 @@ func (s Settings) Update(ctx context.Context, fields map[string]any) (map[string
 	return s.call(ctx, "settings_set", fields)
 }
 
-// Workflows 是保存在本机的工作流。
-type Workflows struct{ api }
+// Plugins 是安装在 BrowserPilot 本机的 .zip 插件包。
+type Plugins struct{ api }
 
-func (bp *BrowserPilot) Workflows() Workflows { return Workflows{api{bp: bp}} }
+func (bp *BrowserPilot) Plugins() Plugins { return Plugins{api{bp: bp}} }
 
-func (w Workflows) List(ctx context.Context) ([]map[string]any, error) {
-	data, err := w.call(ctx, "workflow_list", nil)
+func (p Plugins) List(ctx context.Context) ([]map[string]any, error) {
+	data, err := p.call(ctx, "plugin_list", nil)
 	if err != nil {
 		return nil, err
 	}
-	return mapList(data["workflows"]), nil
+	return mapList(data["plugins"]), nil
 }
 
-func (w Workflows) Run(ctx context.Context, name string, inputs map[string]any) (map[string]any, error) {
+func (p Plugins) Install(ctx context.Context, path string) (map[string]any, error) {
+	return p.call(ctx, "plugin_install", map[string]any{"path": path})
+}
+
+func (p Plugins) InstallURL(ctx context.Context, url string) (map[string]any, error) {
+	return p.call(ctx, "plugin_install", map[string]any{"url": url})
+}
+
+func (p Plugins) Run(ctx context.Context, plugin string, inputs map[string]any) (map[string]any, error) {
 	if inputs == nil {
 		inputs = map[string]any{}
 	}
-	return w.call(ctx, "workflow_run", map[string]any{"name": name, "inputs": inputs})
+	return p.call(ctx, "plugin_run", map[string]any{"plugin": plugin, "inputs": inputs})
 }
 
-func (w Workflows) RunBatch(ctx context.Context, workflow string, rows []map[string]any) (map[string]any, error) {
-	return w.call(ctx, "workflow_batch", map[string]any{"workflow": workflow, "rows": rows})
-}
-
-func (w Workflows) Export(ctx context.Context, name string) (map[string]any, error) {
-	return w.call(ctx, "workflow_export", map[string]any{"name": name})
-}
-
-func (w Workflows) Import(ctx context.Context, path string) (map[string]any, error) {
-	return w.call(ctx, "workflow_import", map[string]any{"path": path})
-}
-
-func (w Workflows) Delete(ctx context.Context, name string) (map[string]any, error) {
-	return w.call(ctx, "workflow_delete", map[string]any{"name": name})
-}
-
-func (w Workflows) Write(ctx context.Context, workflow map[string]any) (map[string]any, error) {
-	return w.call(ctx, "workflow_write", workflow)
-}
-
-func (w Workflows) Update(ctx context.Context, name string, patch map[string]any) (map[string]any, error) {
-	args := map[string]any{"name": name}
-	for key, value := range patch {
-		args[key] = value
+func (p Plugins) Cancel(ctx context.Context, runID string) (map[string]any, error) {
+	args := map[string]any{}
+	if runID != "" {
+		args["runId"] = runID
 	}
-	return w.call(ctx, "workflow_update", args)
+	return p.call(ctx, "plugin_cancel", args)
 }
 
-// Record 的 action 是 start / stop；录制期间的工具调用会变成工作流节点。
-func (w Workflows) Record(ctx context.Context, action string, name string) (map[string]any, error) {
+func (p Plugins) RunBatch(ctx context.Context, plugin string, rows []map[string]any) (map[string]any, error) {
+	return p.call(ctx, "plugin_batch", map[string]any{"plugin": plugin, "rows": rows})
+}
+
+func (p Plugins) Export(ctx context.Context, plugin string) (map[string]any, error) {
+	return p.call(ctx, "plugin_export", map[string]any{"plugin": plugin})
+}
+
+func (p Plugins) Delete(ctx context.Context, plugin string) (map[string]any, error) {
+	return p.call(ctx, "plugin_delete", map[string]any{"plugin": plugin})
+}
+
+func (p Plugins) Record(ctx context.Context, action string, name string, outDir string) (map[string]any, error) {
 	args := map[string]any{"action": action}
 	if name != "" {
 		args["name"] = name
 	}
-	return w.call(ctx, "workflow_record", args)
+	if outDir != "" {
+		args["outDir"] = outDir
+	}
+	return p.call(ctx, "plugin_record", args)
 }
 
 // Net 是按标签抓包，和 page.CDP 共用同一个 debugger 租约。

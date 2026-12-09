@@ -59,7 +59,11 @@ export function WorkflowUse({
 
   const webTabs = useMemo(() => {
     const list = (state?.tabs ?? []).filter((tab) => tab.kind === 'page' && isHttpWebUrl(tab.url))
-    return [...list].sort((a, b) => (b.lastActiveAt ?? 0) - (a.lastActiveAt ?? 0))
+    return [...list].sort((a, b) => {
+      if (a.active !== b.active) return a.active ? -1 : 1
+      if (Boolean(a.hibernated) !== Boolean(b.hibernated)) return a.hibernated ? 1 : -1
+      return (b.lastActiveAt ?? 0) - (a.lastActiveAt ?? 0)
+    })
   }, [state?.tabs])
 
   const matchingTabs = useMemo(() => {
@@ -109,7 +113,7 @@ export function WorkflowUse({
       return { mode: 'new-tab', background: stayInView }
     }
     if (fixedTab) {
-      return { mode: 'tab', tabId: fixedTab.id, background: false }
+      return { mode: 'tab', currentTab: Boolean(fixedTab.active), tabId: fixedTab.id, background: false }
     }
     if (targetChoice === 'url') {
       return { mode: 'url', url: targetUrl.trim(), background: stayInView }

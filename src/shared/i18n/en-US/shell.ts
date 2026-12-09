@@ -67,7 +67,7 @@ export const enShell: MessageShape<typeof zhShell> = {
       }
     },
     workflow: {
-      missing: 'No such workflow.'
+      missing: 'No such plugin.'
     },
     common: {
       close: 'Close',
@@ -77,7 +77,7 @@ export const enShell: MessageShape<typeof zhShell> = {
   },
   address: {
     kind: {
-      market: 'Workflows',
+      market: 'Plugins',
       settings: 'Settings',
       downloads: 'Downloads',
       runs: 'Runs',
@@ -98,7 +98,7 @@ export const enShell: MessageShape<typeof zhShell> = {
       menu: 'Bookmarks'
     },
     downloads: 'Downloads',
-    market: 'Workflows',
+    market: 'Plugins',
     menu: 'Menu'
   },
   menu: {

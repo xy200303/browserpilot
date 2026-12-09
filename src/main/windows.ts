@@ -8,7 +8,7 @@ import { storage } from './services/store'
 import { sessionForEnv } from './services/env-path'
 import { ensureSessionNetwork, networkReady, userAgentFor, webrtcPolicyFor } from './services/network-config'
 import { emit } from './services/events'
-import { findWorkflow as findStoredWorkflow } from './services/workflow-store'
+import { findPlugin as findStoredPlugin } from './services/plugin-store'
 import {
   activePage,
   bridge,
@@ -309,6 +309,7 @@ function ensurePopupView(runtime: WindowRuntime): WebContentsView | undefined {
   runtime.win.contentView.addChildView(view)
   void loadPopup(view)
   view.webContents.on('did-finish-load', () => {
+    bridge.broadcast(runtime.envId)
     if (runtime.popupOpen && runtime.popupPayload) view.webContents.send('layer:show', runtime.popupPayload)
     if (runtime.popupPayload?.kind === 'suggest' && runtime.suggestPayload) {
       view.webContents.send('suggest:data', runtime.suggestPayload)
@@ -448,7 +449,7 @@ function addHibernatedTab(runtime: WindowRuntime, item: { url: string; title: st
     handoffMessage: '',
     userTookOver: false,
     refs: new Map(),
-    lastActiveAt: Date.now(),
+    lastActiveAt: 0,
     hibernated: true
   }
   runtime.tabs.push(tab)
@@ -682,7 +683,7 @@ export function addTab(runtime: WindowRuntime, url?: string, groupId: string | n
     handoffMessage: '',
     userTookOver: false,
     refs: new Map(),
-    lastActiveAt: Date.now()
+    lastActiveAt: focus ? Date.now() : 0
   }
   emit('tab.created', { env: runtime.envId, tabId: tab.id, payload: { url: tab.url, kind: tab.kind } })
   const ses = sessionForEnv(runtime.envId)
@@ -894,6 +895,7 @@ function mountPopup(runtime: WindowRuntime, payload: LayerPayload): void {
   view.webContents.send('layer:show', payload)
   runtime.railView?.webContents.send('layer:show', payload)
   layoutWindow(runtime.envId)
+  bridge.broadcast(runtime.envId)
 }
 
 export function closePopup(runtime: WindowRuntime): void {
@@ -939,32 +941,9 @@ export function openRunsPage(runtime: WindowRuntime, workflowId?: string): TabRu
 }
 
 export function openWorkflowPage(runtime: WindowRuntime, workflowId: string): TabRuntime {
-  const app = findStoredWorkflow(workflowId)
-  if (!app) throw new Error(mt('main.err.noWorkflow', { id: workflowId }))
-  const url = workflowPage(workflowId)
-  const existing = runtime.tabs.find((tab) => tab.kind === 'workflow' && tab.url === url)
-  if (existing) {
-    existing.title = app.meta.name
-    activateTab(runtime, existing.id)
-    return existing
-  }
-  const tab: TabRuntime = {
-    id: createId('tab'),
-    envId: runtime.envId,
-    groupId: null,
-    kind: 'workflow',
-    title: app.meta.name,
-    url,
-    loading: false,
-    progress: 0,
-    control: 'free',
-    handoffMessage: '',
-    userTookOver: false,
-    refs: new Map()
-  }
-  runtime.tabs.push(tab)
-  activateTab(runtime, tab.id)
-  return tab
+  const appItem = findStoredPlugin(workflowId)
+  if (!appItem) throw new Error(mt('main.err.noWorkflow', { id: workflowId }))
+  return openMarket(runtime)
 }
 
 export function activateTab(runtime: WindowRuntime, tabId: string, focus = true): void {

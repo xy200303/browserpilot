@@ -7,14 +7,11 @@ import type {
   PasswordEntry,
   Settings,
   SuggestPayload,
-  ToolSchemaMeta,
   UiState,
   WorkflowArtifact,
   WorkflowLogEntry,
-  WorkflowParam,
   WorkflowRunResult,
-  WorkflowRunTarget,
-  WorkflowTargetMode
+  WorkflowRunTarget
 } from '../../shared/types'
 
 type RunLog = {
@@ -117,9 +114,7 @@ export type BrowserApi = {
   pickDownloadDir: () => Promise<{ canceled: boolean; dir?: string }>
   exportWorkflow: (id: string) => Promise<{ canceled: boolean; path?: string; name?: string }>
   importWorkflow: () => Promise<{ canceled: boolean; workflow?: string; name?: string }>
-  createWorkflow: (baseName?: string) => Promise<{ id: string; slug: string; name: string }>
   deleteWorkflow: (id: string) => Promise<{ id: string; slug?: string; name: string }>
-  openWorkflow: (id: string) => Promise<void>
   listRuns: (id?: string) => Promise<RunLog[]>
   openMarket: () => Promise<void>
   listMarket: () => Promise<{ items: { slug: string; name: string; description: string; author: string; category: string; site: string; icon: string; file: string }[]; source: string }>
@@ -134,17 +129,6 @@ export type BrowserApi = {
   openArtifact: (filePath: string) => Promise<{ ok: boolean; error?: string }>
   showArtifact: (filePath: string) => Promise<{ ok: boolean }>
   copyAgentPrompt: (id: string) => Promise<{ copied: boolean }>
-  updateWorkflow: (input: {
-    workflow: string
-    code?: string
-    description?: string
-    rename?: string
-    matches?: string[]
-    targetMode?: WorkflowTargetMode
-    params?: WorkflowParam[]
-  }) => Promise<void>
-  listToolSchemas: () => Promise<ToolSchemaMeta[]>
-  buildToolSnippet: (input: { tool: string; args?: Record<string, unknown> }) => Promise<{ code: string }>
   find: (text: string) => Promise<void>
   stopFind: () => Promise<void>
   onScreenStart: (callback: () => void) => () => void

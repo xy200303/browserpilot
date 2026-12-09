@@ -1,56 +1,57 @@
-import { existsSync, mkdirSync, writeFileSync } from 'fs'
-import { isAbsolute, join } from 'path'
+import { execFile } from 'child_process'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
+import { createRequire } from 'module'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'path'
 import vm from 'vm'
 import { Page } from '@sdk-node/page'
 import { ToolError, type ToolPayload } from '@sdk-node/errors'
 import type { CallResult, EventWaitOptions, EventWaitResult, Transport } from '@sdk-node/transport'
-import type { ActiveWorkflowRun, WorkflowLogEntry, WorkflowScript } from '@shared/types'
+import type { ActiveWorkflowRun, InstalledPlugin, WorkflowLogEntry } from '@shared/types'
 import { createId } from '../ids'
 import { bridge, enterRun, leaveRun, type TabRuntime } from '../runtime'
-import { evalSource, screenshot } from '../page'
+import { screenshot } from '../page'
 import { beginAgentAction, shareControl } from '../windows'
 import { mt } from '../i18n'
 import { collectArtifacts } from './ArtifactService'
 import { waitEvents } from './events'
 import { isWatching, netExport } from './NetService'
+import { findPlugin } from './plugin-store'
 import { storage } from './store'
-import { compileWorkflowSource } from './workflow-parser'
-import { findWorkflow as findStoredWorkflow } from './workflow-store'
 
-export class WorkflowAbortError extends Error {
+export class PluginAbortError extends Error {
   constructor() {
-    super('WORKFLOW_ABORTED')
-    this.name = 'WorkflowAbortError'
+    super('PLUGIN_ABORTED')
+    this.name = 'PluginAbortError'
   }
 }
 
 function throwIfAborted(signal?: AbortSignal): void {
-  if (signal?.aborted) throw new WorkflowAbortError()
+  if (signal?.aborted) throw new PluginAbortError()
 }
 
 export function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise
-  if (signal.aborted) return Promise.reject(new WorkflowAbortError())
-  return new Promise<T>((resolve, reject) => {
+  if (signal.aborted) return Promise.reject(new PluginAbortError())
+  return new Promise<T>((resolvePromise, rejectPromise) => {
     const onAbort = (): void => {
-      reject(new WorkflowAbortError())
+      rejectPromise(new PluginAbortError())
     }
     signal.addEventListener('abort', onAbort, { once: true })
     promise.then(
       (val) => {
         signal.removeEventListener('abort', onAbort)
-        resolve(val)
+        resolvePromise(val)
       },
       (err) => {
         signal.removeEventListener('abort', onAbort)
-        reject(err)
+        rejectPromise(err)
       }
     )
   })
 }
 
 function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
-  return raceAbort(new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms))), signal)
+  return raceAbort(new Promise<void>((resolvePromise) => setTimeout(resolvePromise, Math.max(0, ms))), signal)
 }
 
 function formatLogArg(arg: unknown): string {
@@ -67,7 +68,7 @@ function formatLogArg(arg: unknown): string {
 
 const activeRunsMap = new Map<string, { info: ActiveWorkflowRun; controller: AbortController }>()
 
-export function listActiveWorkflowRuns(envId?: string): ActiveWorkflowRun[] {
+export function listActivePluginRuns(envId?: string): ActiveWorkflowRun[] {
   const out: ActiveWorkflowRun[] = []
   for (const entry of activeRunsMap.values()) {
     if (!envId || entry.info.envId === envId) out.push({ ...entry.info })
@@ -75,17 +76,19 @@ export function listActiveWorkflowRuns(envId?: string): ActiveWorkflowRun[] {
   return out
 }
 
-export function cancelWorkflowRun(filter?: {
+export function cancelPluginRun(filter?: {
   runId?: string
   workflowId?: string
+  pluginId?: string
   tabId?: string
   envId?: string
 }): { cancelled: number; runIds: string[] } {
+  const targetPluginId = filter?.pluginId ?? filter?.workflowId
   const runIds: string[] = []
   for (const [id, entry] of activeRunsMap.entries()) {
     const info = entry.info
     if (filter?.runId && info.runId !== filter.runId) continue
-    if (filter?.workflowId && info.workflowId !== filter.workflowId) continue
+    if (targetPluginId && info.workflowId !== targetPluginId) continue
     if (filter?.tabId && info.tabId !== filter.tabId) continue
     if (filter?.envId && info.envId !== filter.envId) continue
     runIds.push(id)
@@ -163,7 +166,6 @@ class InProcessTransport {
       this.tracker.log('step', `${stepLabel} (${Date.now() - started}ms)`, { title: stepLabel })
     }
 
-    // Auto-collect file paths produced by native tools (save_media, download await, extract_doc savePath, fetch saveTo)
     if (
       name !== 'page_screenshot' &&
       name !== 'window_preview' &&
@@ -207,13 +209,11 @@ class InProcessTransport {
   }
 }
 
-export class WorkflowPage extends Page {
-  private readonly wfTab: TabRuntime
+export class PluginPage extends Page {
   private readonly wfTracker: RuntimeTracker
 
   constructor(transport: InProcessTransport, tab: TabRuntime, tracker: RuntimeTracker) {
     super(transport as unknown as Transport, tab.id, tab.envId)
-    this.wfTab = tab
     this.wfTracker = tracker
   }
 
@@ -253,62 +253,6 @@ export class WorkflowPage extends Page {
     return this.call('page_save_media', options as Record<string, unknown>)
   }
 
-  /** Detect Geetest slider gap distance and knob center (captcha_detect). */
-  async detectCaptcha(
-    options: { type?: string; engine?: 'auto' | 'ddddocr' | 'onnx' | 'cv'; mark?: boolean } = {}
-  ): Promise<Record<string, unknown>> {
-    return this.call('captcha_detect', options as Record<string, unknown>)
-  }
-
-  /**
-   * Detect and solve Geetest slider / icon captcha.
-   * When `strict: true` (e.g. standalone captcha workflow), throws if no captcha panel is open on the page.
-   * When `strict` is omitted/false, smoothly skips with `{ detected: false, solved: true, skipped: true }`.
-   */
-  async solveCaptcha(
-    options: {
-      type?: string
-      engine?: 'auto' | 'ddddocr' | 'onnx' | 'cv'
-      retries?: number
-      via?: 'cdp' | 'native' | 'pointer'
-      strict?: boolean
-    } = {}
-  ): Promise<Record<string, unknown>> {
-    const present = await this.probeCaptchaDom()
-    if (!present) {
-      if (options.strict) {
-        throw new Error(mt('main.wf.noCaptchaOnPage'))
-      }
-      return { detected: false, solved: true, attempts: 0, skipped: true }
-    }
-    const { strict: _strict, ...rest } = options
-    const solved = await this.call('captcha_solve', rest as Record<string, unknown>)
-    return { detected: true, ...solved }
-  }
-
-  private async probeCaptchaDom(): Promise<boolean> {
-    if (!this.wfTab.id) return false
-    const probe = `(() => {
-      const sel = '[class*=geetest_bg],[class*=geetest_slider],[class*=geetest_slice],[class*=geetest_holder],[class*=geetest_box],[class*=gt_slider]';
-      if (document.querySelector(sel)) return true;
-      for (const f of document.querySelectorAll('iframe')) {
-        try { if (f.contentDocument && f.contentDocument.querySelector(sel)) return true; } catch {}
-      }
-      return false;
-    })()`
-    for (let i = 0; i < 4; i += 1) {
-      throwIfAborted(this.wfTracker.signal)
-      const hit = Boolean(await evalSource(this.wfTab, probe).catch(() => false))
-      if (hit) return true
-      if (i < 3) await sleepAbortable(300, this.wfTracker.signal)
-    }
-    return false
-  }
-
-  /**
-   * Override evaluate so `console.log/info/warn/error` inside webpage evaluations
-   * are also captured into the Workflow 4-Channel Print Console.
-   */
   override async evaluate<T = unknown>(
     source: string | (() => T),
     options: { frame?: string } = {}
@@ -388,12 +332,12 @@ function writeCsvExport(
   return dest
 }
 
-function resolveWorkflowInputs(
-  scriptDoc: WorkflowScript,
+function resolvePluginInputs(
+  pluginDoc: InstalledPlugin,
   rawInputs: Record<string, unknown>
 ): Record<string, unknown> {
   const resolved: Record<string, unknown> = { ...rawInputs }
-  for (const param of scriptDoc.meta.params) {
+  for (const param of pluginDoc.manifest.params) {
     const provided = rawInputs[param.name]
     const rawVal =
       provided !== undefined && provided !== null && String(provided) !== ''
@@ -409,17 +353,57 @@ function resolveWorkflowInputs(
   return resolved
 }
 
-function extractErrorLocation(error: unknown, slug: string): string {
+function extractErrorLocation(error: unknown, entryFile: string): string {
   if (!(error instanceof Error) || !error.stack) return ''
-  const escaped = slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const match = error.stack.match(new RegExp(`${escaped}\\.js:(\\d+)(?::(\\d+))?`))
+  const base = basename(entryFile).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const match = error.stack.match(new RegExp(`${base}:(\\d+)(?::(\\d+))?`))
   if (!match) return ''
   return `L${match[1]}`
 }
 
-export async function executeWorkflowScript(
+function loadPluginRunFunction(
+  entryPath: string,
+  consoleProxy: Record<string, (...args: unknown[]) => void>
+): (ctx: Record<string, unknown>) => unknown {
+  const rawCode = readFileSync(entryPath, 'utf8').replace(/^#![^\r\n]*/, '')
+  const wrapped = `(function (exports, require, module, __filename, __dirname, console) { ${rawCode}\n});`
+  let script: vm.Script
+  try {
+    script = new vm.Script(wrapped, { filename: entryPath })
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    throw new Error(mt('main.wf.syntaxError', { error: msg }))
+  }
+
+  const factory = script.runInThisContext({ timeout: 5_000 }) as (
+    exports: Record<string, unknown>,
+    req: NodeRequire,
+    mod: { exports: unknown },
+    filename: string,
+    dir: string,
+    con: Record<string, (...args: unknown[]) => void>
+  ) => void
+
+  const exportsBag: Record<string, unknown> = {}
+  const moduleBag: { exports: unknown } = { exports: exportsBag }
+  const localRequire = createRequire(entryPath)
+  factory(exportsBag, localRequire, moduleBag, entryPath, dirname(entryPath), consoleProxy)
+
+  const modExp = moduleBag.exports
+  if (typeof modExp === 'function') {
+    return modExp as (ctx: Record<string, unknown>) => unknown
+  }
+  const objExp = modExp && typeof modExp === 'object' ? (modExp as Record<string, unknown>) : exportsBag
+  const candidate = objExp.default ?? objExp.run ?? exportsBag.default ?? exportsBag.run
+  if (typeof candidate !== 'function') {
+    throw new Error(mt('main.wf.runFnRequired'))
+  }
+  return candidate as (ctx: Record<string, unknown>) => unknown
+}
+
+export async function executePlugin(
   tab: TabRuntime,
-  scriptDoc: WorkflowScript,
+  pluginDoc: InstalledPlugin,
   rawInputs: Record<string, unknown>,
   options: { pure?: boolean; depth?: number; parentController?: AbortController } = {}
 ): Promise<Record<string, unknown>> {
@@ -434,19 +418,18 @@ export async function executeWorkflowScript(
   const controller = options.parentController ?? new AbortController()
   const exportedFiles: string[] = []
   const logs: WorkflowLogEntry[] = []
-  const totalSteps = Math.max(1, scriptDoc.steps.length)
   let currentStepTitle = ''
 
   const activeInfo: ActiveWorkflowRun = {
     runId,
-    workflowId: scriptDoc.id,
-    workflowName: scriptDoc.meta.name,
+    workflowId: pluginDoc.id,
+    workflowName: pluginDoc.manifest.name,
     envId: tab.envId,
     tabId: options.pure ? undefined : tab.id,
     stepIndex: 0,
-    totalSteps,
+    totalSteps: 1,
     nodeId: 'init',
-    nodeTitle: scriptDoc.meta.name,
+    nodeTitle: pluginDoc.manifest.name,
     startedAt
   }
 
@@ -476,8 +459,8 @@ export async function executeWorkflowScript(
     stepCounter += 1
     currentStepTitle = title
     if (isTopLevel) {
-      activeInfo.stepIndex = Math.min(stepCounter, Math.max(totalSteps, stepCounter))
-      activeInfo.totalSteps = Math.max(totalSteps, stepCounter)
+      activeInfo.stepIndex = stepCounter
+      activeInfo.totalSteps = Math.max(activeInfo.totalSteps, stepCounter)
       activeInfo.nodeId = `step-${stepCounter}`
       activeInfo.nodeTitle = title
       bridge.broadcast(tab.envId)
@@ -493,16 +476,14 @@ export async function executeWorkflowScript(
     log: pushLog
   }
 
-  const timers = new Set<ReturnType<typeof setTimeout>>()
-
   try {
     if (isTopLevel && !options.pure && tab.control !== 'shared') {
       beginAgentAction(tab)
     }
 
-    const inputs = resolveWorkflowInputs(scriptDoc, rawInputs)
+    const inputs = resolvePluginInputs(pluginDoc, rawInputs)
     const transport = new InProcessTransport(tracker)
-    const page = new WorkflowPage(transport, tab, tracker)
+    const page = new PluginPage(transport, tab, tracker)
 
     const step = async <T>(title: string, fn: () => Promise<T> | T): Promise<T> => {
       throwIfAborted(controller.signal)
@@ -558,14 +539,62 @@ export async function executeWorkflowScript(
       error: (...args: unknown[]) => pushLog('error', args.map(formatLogArg).join(' '), { title: currentStepTitle || undefined })
     })
 
+    const pluginRoot = resolve(pluginDoc.dir)
+
     const bp = Object.freeze({
+      pluginDir: pluginRoot,
+      asset: (relPath: string): string => {
+        const clean = String(relPath || '').replace(/\\/g, '/').replace(/^\/+/, '').trim()
+        if (!clean || clean.includes('..')) {
+          throw new Error(`Invalid asset path: ${relPath}`)
+        }
+        const inAssets = resolve(pluginRoot, 'assets', ...clean.split('/'))
+        if (inAssets.startsWith(`${pluginRoot}${sep}`) && existsSync(inAssets)) {
+          return inAssets
+        }
+        const inRoot = resolve(pluginRoot, ...clean.split('/'))
+        if (!inRoot.startsWith(`${pluginRoot}${sep}`)) {
+          throw new Error(`Asset path escapes plugin root: ${relPath}`)
+        }
+        return inRoot
+      },
+      exec: (
+        command: string,
+        args: string[] = [],
+        execOpts: { cwd?: string; timeoutMs?: number; env?: Record<string, string> } = {}
+      ): Promise<{ stdout: string; stderr: string; exitCode: number }> => {
+        throwIfAborted(controller.signal)
+        return raceAbort(
+          new Promise((resolveExec, rejectExec) => {
+            execFile(
+              command,
+              args,
+              {
+                cwd: execOpts.cwd ?? pluginRoot,
+                timeout: execOpts.timeoutMs ?? 60_000,
+                maxBuffer: 16 * 1024 * 1024,
+                signal: controller.signal,
+                env: execOpts.env ? { ...process.env, ...execOpts.env } : process.env
+              },
+              (err, stdout, stderr) => {
+                if (err) {
+                  rejectExec(err)
+                  return
+                }
+                resolveExec({ stdout: String(stdout ?? ''), stderr: String(stderr ?? ''), exitCode: 0 })
+              }
+            )
+          }),
+          controller.signal
+        )
+      },
       call: async (toolName: string, args: Record<string, unknown> = {}): Promise<Record<string, unknown>> => {
         const withDefaults: Record<string, unknown> = { ...args }
         if (
           !options.pure &&
           tab.id &&
           withDefaults.tabId === undefined &&
-          (toolName.startsWith('page_') || toolName.startsWith('captcha_') || toolName.startsWith('net_'))
+          (toolName.startsWith('page_') || toolName.startsWith('net_'))
         ) {
           withDefaults.tabId = tab.id
         }
@@ -576,9 +605,9 @@ export async function executeWorkflowScript(
         targetKey: string,
         subInputs: Record<string, unknown> = {}
       ): Promise<Record<string, unknown>> => {
-        const subDoc = findStoredWorkflow(String(targetKey || '').trim())
+        const subDoc = findPlugin(String(targetKey || '').trim())
         if (!subDoc) throw new Error(mt('main.wf.noWorkflow', { id: String(targetKey) }))
-        const subRes = await executeWorkflowScript(tab, subDoc, subInputs, {
+        const subRes = await executePlugin(tab, subDoc, subInputs, {
           pure: options.pure,
           depth: depth + 1,
           parentController: controller
@@ -590,90 +619,18 @@ export async function executeWorkflowScript(
         }
         if (Array.isArray(subRes.logs)) {
           for (const entry of subRes.logs as WorkflowLogEntry[]) {
-            pushLog(entry.level, `[${subDoc.meta.name}] ${entry.text}`, { title: entry.nodeTitle })
+            pushLog(entry.level, `[${subDoc.manifest.name}] ${entry.text}`, { title: entry.nodeTitle })
           }
         }
         if (subRes.ok === false) {
-          throw new Error(String(subRes.error || 'Sub-workflow failed'))
+          throw new Error(String(subRes.error || 'Sub-plugin execution failed'))
         }
         return (subRes.outputs as Record<string, unknown>) ?? {}
       },
       sleep: (ms: number): Promise<void> => sleepAbortable(ms, controller.signal)
     })
 
-    const compiled = compileWorkflowSource(scriptDoc.code, `${scriptDoc.slug}.js`)
-    const exportsBag: Record<string, unknown> = {}
-    const moduleBag = { exports: exportsBag }
-
-    const safeSetTimeout = (fn: (...a: unknown[]) => void, ms?: number, ...rest: unknown[]) => {
-      const handle = setTimeout(() => {
-        timers.delete(handle)
-        if (!controller.signal.aborted) fn(...rest)
-      }, Math.max(0, Number(ms ?? 0)))
-      timers.add(handle)
-      return handle
-    }
-    const safeClearTimeout = (handle: ReturnType<typeof setTimeout>): void => {
-      timers.delete(handle)
-      clearTimeout(handle)
-    }
-
-    const sandbox = Object.assign(Object.create(null), {
-      __bpExports: exportsBag,
-      exports: exportsBag,
-      module: moduleBag,
-      console: consoleProxy,
-      setTimeout: safeSetTimeout,
-      clearTimeout: safeClearTimeout,
-      URL,
-      URLSearchParams,
-      TextEncoder,
-      TextDecoder,
-      Buffer,
-      AbortController,
-      Date,
-      Math,
-      JSON,
-      RegExp,
-      Number,
-      String,
-      Boolean,
-      Array,
-      Object,
-      Map,
-      Set,
-      Error,
-      TypeError,
-      RangeError,
-      Promise,
-      encodeURIComponent,
-      decodeURIComponent,
-      parseInt,
-      parseFloat,
-      isNaN,
-      isFinite
-    })
-
-    const vmCtx = vm.createContext(sandbox, {
-      codeGeneration: { strings: false, wasm: false }
-    })
-    compiled.script.runInContext(vmCtx, { timeout: 2_000 })
-
-    const finalExports =
-      moduleBag.exports && typeof moduleBag.exports === 'object'
-        ? (moduleBag.exports as Record<string, unknown>)
-        : exportsBag
-    const runFn = (exportsBag.default ??
-      exportsBag.run ??
-      finalExports.default ??
-      finalExports.run ??
-      (typeof moduleBag.exports === 'function' ? moduleBag.exports : undefined)) as
-      | ((ctx: Record<string, unknown>) => unknown)
-      | undefined
-
-    if (typeof runFn !== 'function') {
-      throw new Error(mt('main.wf.runFnRequired'))
-    }
+    const runFn = loadPluginRunFunction(pluginDoc.entryPath, consoleProxy)
 
     const rawReturn = await raceAbort(
       Promise.resolve(
@@ -681,6 +638,7 @@ export async function executeWorkflowScript(
           page,
           bp,
           inputs,
+          manifest: Object.freeze({ ...pluginDoc.manifest }),
           step,
           output,
           console: consoleProxy,
@@ -707,12 +665,12 @@ export async function executeWorkflowScript(
     if (isTopLevel) {
       storage.addRun({
         id: runId,
-        workflowId: scriptDoc.id,
+        workflowId: pluginDoc.id,
         at: startedAt,
         ok: true,
         durationMs,
         targetUrl: targetUrl || undefined,
-        title: options.pure ? scriptDoc.meta.name : tab.title,
+        title: options.pure ? pluginDoc.manifest.name : tab.title,
         outputs,
         files: exportedFiles,
         artifacts,
@@ -723,8 +681,9 @@ export async function executeWorkflowScript(
     return {
       ok: true,
       runId,
-      workflow: scriptDoc.id,
-      title: options.pure ? scriptDoc.meta.name : tab.title,
+      plugin: pluginDoc.id,
+      workflow: pluginDoc.id,
+      title: options.pure ? pluginDoc.manifest.name : tab.title,
       targetUrl,
       durationMs,
       files: exportedFiles,
@@ -737,10 +696,10 @@ export async function executeWorkflowScript(
     const durationMs = Math.max(0, Date.now() - startedAt)
     const targetUrl = options.pure ? '' : tab.url
     const artifacts = collectArtifacts(exportedFiles, {})
-    const loc = extractErrorLocation(error, scriptDoc.slug)
+    const loc = extractErrorLocation(error, pluginDoc.entryPath)
     const failedLabel = [currentStepTitle, loc].filter(Boolean).join(' · ') || loc || undefined
 
-    if (error instanceof WorkflowAbortError || controller.signal.aborted) {
+    if (error instanceof PluginAbortError || controller.signal.aborted) {
       if (isTopLevel && !options.pure && tab.control === 'agent') {
         shareControl(tab, false)
       }
@@ -749,14 +708,14 @@ export async function executeWorkflowScript(
       if (isTopLevel) {
         storage.addRun({
           id: runId,
-          workflowId: scriptDoc.id,
+          workflowId: pluginDoc.id,
           at: startedAt,
           ok: false,
           cancelled: true,
           durationMs,
           targetUrl: targetUrl || undefined,
           node: failedLabel,
-          title: options.pure ? scriptDoc.meta.name : tab.title,
+          title: options.pure ? pluginDoc.manifest.name : tab.title,
           error: cancelMsg,
           files: exportedFiles,
           artifacts,
@@ -767,10 +726,11 @@ export async function executeWorkflowScript(
         ok: false,
         cancelled: true,
         runId,
-        workflow: scriptDoc.id,
+        plugin: pluginDoc.id,
+        workflow: pluginDoc.id,
         node: failedLabel ?? '',
         error: cancelMsg,
-        title: options.pure ? scriptDoc.meta.name : tab.title,
+        title: options.pure ? pluginDoc.manifest.name : tab.title,
         targetUrl,
         durationMs,
         files: exportedFiles,
@@ -786,7 +746,7 @@ export async function executeWorkflowScript(
         : error instanceof Error
           ? error.message
           : String(error)
-    const message = loc ? `${rawMessage} (${scriptDoc.slug}.js:${loc.slice(1)})` : rawMessage
+    const message = loc ? `${rawMessage} (${pluginDoc.slug}:${loc.slice(1)})` : rawMessage
     pushLog('error', message, { title: failedLabel })
 
     let shot = ''
@@ -803,13 +763,13 @@ export async function executeWorkflowScript(
     if (isTopLevel) {
       storage.addRun({
         id: runId,
-        workflowId: scriptDoc.id,
+        workflowId: pluginDoc.id,
         at: startedAt,
         ok: false,
         durationMs,
         targetUrl: targetUrl || undefined,
         node: failedLabel,
-        title: options.pure ? scriptDoc.meta.name : tab.title,
+        title: options.pure ? pluginDoc.manifest.name : tab.title,
         error: message,
         screenshot: shot,
         files: exportedFiles,
@@ -821,12 +781,13 @@ export async function executeWorkflowScript(
     return {
       ok: false,
       runId,
-      workflow: scriptDoc.id,
+      plugin: pluginDoc.id,
+      workflow: pluginDoc.id,
       node: failedLabel ?? '',
       error: shotError ? mt('main.wf.shotFailed', { message, error: shotError }) : message,
       screenshot: shot,
       har,
-      title: options.pure ? scriptDoc.meta.name : tab.title,
+      title: options.pure ? pluginDoc.manifest.name : tab.title,
       targetUrl,
       durationMs,
       files: exportedFiles,
@@ -835,8 +796,6 @@ export async function executeWorkflowScript(
       takenOver: !options.pure && tab.control === 'shared'
     }
   } finally {
-    for (const timer of timers) clearTimeout(timer)
-    timers.clear()
     if (isTopLevel) {
       activeRunsMap.delete(runId)
       leaveRun()

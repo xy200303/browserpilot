@@ -14,7 +14,7 @@ import {
   type EventRecord,
   type EventWaitOptions
 } from './transport.js'
-import { Bookmarks, Downloads, Environments, Groups, History, Net, Network, Sessions, Settings, Tabs, Workflows } from './api.js'
+import { Bookmarks, Downloads, Environments, Groups, History, Net, Network, Plugins, Sessions, Settings, Tabs } from './api.js'
 import { APP_VERSION, SDK_VERSION } from './version.js'
 
 export const DEFAULT_ENV = 'env-default'
@@ -103,7 +103,7 @@ export class BrowserPilot {
   readonly tabs: Tabs
   readonly groups: Groups
   readonly settings: Settings
-  readonly workflow: Workflows
+  readonly plugin: Plugins
   readonly net: Net
   readonly history: History
   readonly bookmarks: Bookmarks
@@ -122,7 +122,7 @@ export class BrowserPilot {
     this.tabs = new Tabs(this)
     this.groups = new Groups(this)
     this.settings = new Settings(this)
-    this.workflow = new Workflows(this)
+    this.plugin = new Plugins(this)
     this.net = new Net(this)
     this.history = new History(this)
     this.bookmarks = new Bookmarks(this)

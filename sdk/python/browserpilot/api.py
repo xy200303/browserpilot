@@ -136,41 +136,71 @@ class Settings(_Api):
         return self._call('settings_set', **fields)
 
 
-class Workflows(_Api):
+class Plugins(_Api):
     def list(self) -> List[Dict[str, Any]]:
-        return list(self._call('workflow_list').get('workflows') or [])
+        return list(self._call('plugin_list').get('plugins') or [])
 
-    def run(self, name: str, inputs: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        return self._call('workflow_run', name=name, inputs=inputs or {})
+    def install(
+        self,
+        path: Optional[str] = None,
+        url: Optional[str] = None,
+        slug: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        return self._call('plugin_install', path=path, url=url, slug=slug)
+
+    def run(
+        self,
+        plugin: str,
+        inputs: Optional[Dict[str, Any]] = None,
+        url: Optional[str] = None,
+        new_tab: Optional[bool] = None,
+        tab_id: Optional[str] = None,
+        env: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        return self._call(
+            'plugin_run',
+            plugin=plugin,
+            inputs=inputs or {},
+            url=url,
+            newTab=new_tab,
+            tabId=tab_id,
+            env=env,
+        )
+
+    def cancel(
+        self,
+        run_id: Optional[str] = None,
+        plugin: Optional[str] = None,
+        tab_id: Optional[str] = None,
+        env: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        return self._call('plugin_cancel', runId=run_id, plugin=plugin, tabId=tab_id, env=env)
 
     def run_batch(
         self,
-        workflow: str,
+        plugin: str,
         rows: List[Dict[str, Any]],
         env: Optional[str] = None,
         tab_id: Optional[str] = None,
         concurrency: Optional[int] = None,
     ) -> Dict[str, Any]:
-        return self._call('workflow_batch', workflow=workflow, rows=rows, env=env, tabId=tab_id, concurrency=concurrency)
+        return self._call('plugin_batch', plugin=plugin, rows=rows, env=env, tabId=tab_id, concurrency=concurrency)
 
-    def export(self, name: str) -> Dict[str, Any]:
-        return self._call('workflow_export', name=name)
+    def export(self, plugin: str, dest: Optional[str] = None) -> Dict[str, Any]:
+        return self._call('plugin_export', plugin=plugin, dest=dest)
 
-    def import_(self, path: str) -> Dict[str, Any]:
-        return self._call('workflow_import', path=path)
+    def delete(self, plugin: str) -> Dict[str, Any]:
+        return self._call('plugin_delete', plugin=plugin)
 
-    def delete(self, name: str) -> Dict[str, Any]:
-        return self._call('workflow_delete', name=name)
-
-    def write(self, workflow: Dict[str, Any]) -> Dict[str, Any]:
-        return self._call('workflow_write', **workflow)
-
-    def update(self, name: str, patch: Dict[str, Any]) -> Dict[str, Any]:
-        return self._call('workflow_update', name=name, **patch)
-
-    def record(self, action: str, name: Optional[str] = None, description: Optional[str] = None) -> Dict[str, Any]:
-        """action: start / stop。录制期间的工具调用会变成工作流节点。"""
-        return self._call('workflow_record', action=action, name=name, description=description)
+    def record(
+        self,
+        action: str,
+        name: Optional[str] = None,
+        description: Optional[str] = None,
+        out_dir: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """action: start / stop。录制期间的原子工具调用会导出为标准 TypeScript 插件工程。"""
+        return self._call('plugin_record', action=action, name=name, description=description, outDir=out_dir)
 
 
 class Net(_Api):

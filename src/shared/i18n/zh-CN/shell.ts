@@ -64,7 +64,7 @@ export const zhShell = {
       }
     },
     workflow: {
-      missing: '没有这个工作流。'
+      missing: '没有这个插件。'
     },
     common: {
       close: '关闭',
@@ -74,7 +74,7 @@ export const zhShell = {
   },
   address: {
     kind: {
-      market: '工作流',
+      market: '插件',
       settings: '设置',
       downloads: '下载',
       runs: '运行记录',
@@ -95,7 +95,7 @@ export const zhShell = {
       menu: '收藏夹'
     },
     downloads: '下载',
-    market: '工作流',
+    market: '插件',
     menu: '菜单'
   },
   menu: {

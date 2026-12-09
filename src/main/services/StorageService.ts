@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, statSync, un
 import { join } from 'path'
 import { readdir, rm, stat } from 'fs/promises'
 import { readJsonOr, writeJsonAtomic } from './json-file'
-import { listWorkflows, migrateLegacyWorkflows } from './workflow-store'
+import { listPlugins } from './plugin-store'
 import { migrateEnvProfiles } from './env-migration'
 import { envDataDir, forgetOrphan, listOrphans, profileRoot } from './env-path'
 import { insertRun, listRuns, migrateRunsJson, trimRuns, type StoredRun } from './run-store'
@@ -250,11 +250,7 @@ export class StorageService {
         .then(() => forgetOrphan(orphanId))
         .catch(() => undefined)
     }
-    // 工作流现在是一文件一份，老的 workflows.json 在这里一次性拆开
-    const migrated = migrateLegacyWorkflows()
-    if (migrated.moved) console.log(`[workflow] migrated ${migrated.moved} workflows into workflows/`)
-    for (const line of migrated.renamed) console.warn(`[workflow] slug collision, suffixed: ${line}`)
-    for (const item of listWorkflows()) rememberId(item.id)
+    for (const item of listPlugins()) rememberId(item.id)
   }
 
   saveEnvs(): void {

@@ -1194,7 +1194,7 @@
     },
     {
       "name": "page_drag",
-      "description": "Drag from a point or element by dx and dy with a human-like track (acceleration, jitter, slight overshoot). Use it for slider captchas and precise distances instead of page_swipe. Start from x and y (viewport CSS pixels, or image pixels with shotWidth, shotHeight and shotId) or from xpath or selector. toSelector or toText drags onto another element. via defaults to cdp.",
+      "description": "Drag from a point or element by dx and dy with a human-like track (acceleration, jitter, slight overshoot). Use it for sliders, canvas handles and precise distances instead of page_swipe. Start from x and y (viewport CSS pixels, or image pixels with shotWidth, shotHeight and shotId) or from xpath or selector. toSelector or toText drags onto another element. via defaults to cdp.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2336,432 +2336,41 @@
       }
     },
     {
-      "name": "captcha_panel",
-      "description": "Screenshot just the captcha area and return path, pixel size, viewport CSS rect and scale. The agent reads the image, works out click points or drag distance, converts through mapping and acts with page_click or page_drag. Works for any captcha type and is the fallback when captcha_solve cannot recognise it.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "tabId": {
-            "type": "string"
-          },
-          "env": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false,
-        "$schema": "http://json-schema.org/draft-07/schema#"
-      }
-    },
-    {
-      "name": "captcha_detect",
-      "description": "Detect the captcha target. Currently geetest-slide (Geetest v4 slider); type auto detects it. Returns distance (drag distance in viewport CSS pixels), knob center, engine and confidence. mark true saves the gap drawn on the background image. engine picks cv (built-in, no dependencies, best on Geetest), ddddocr (local Python), onnx (models/geetest-slide.onnx) or auto.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "tabId": {
-            "type": "string"
-          },
-          "env": {
-            "type": "string"
-          },
-          "type": {
-            "type": "string",
-            "default": "auto"
-          },
-          "engine": {
-            "type": "string",
-            "enum": [
-              "auto",
-              "ddddocr",
-              "onnx",
-              "cv"
-            ],
-            "default": "auto"
-          },
-          "mark": {
-            "type": "boolean"
-          }
-        },
-        "additionalProperties": false,
-        "$schema": "http://json-schema.org/draft-07/schema#"
-      }
-    },
-    {
-      "name": "captcha_read",
-      "description": "OCR a captcha area with ddddocr and return text plus the image path. Works for alphanumeric captchas. Requires local Python with ddddocr installed.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "tabId": {
-            "type": "string"
-          },
-          "env": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false,
-        "$schema": "http://json-schema.org/draft-07/schema#"
-      }
-    },
-    {
-      "name": "captcha_solve",
-      "description": "Recognise and drag a slider captcha in one call: detect, human-like drag, verify. retries (default 2) re-detects after the captcha refreshes. engine is cv, ddddocr, onnx or auto. Returns solved, attempts and the distance of each try.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "tabId": {
-            "type": "string"
-          },
-          "env": {
-            "type": "string"
-          },
-          "type": {
-            "type": "string",
-            "default": "auto"
-          },
-          "engine": {
-            "type": "string",
-            "enum": [
-              "auto",
-              "ddddocr",
-              "onnx",
-              "cv"
-            ],
-            "default": "auto"
-          },
-          "retries": {
-            "type": "number"
-          },
-          "via": {
-            "type": "string",
-            "enum": [
-              "cdp",
-              "native",
-              "pointer"
-            ]
-          }
-        },
-        "additionalProperties": false,
-        "$schema": "http://json-schema.org/draft-07/schema#"
-      }
-    },
-    {
-      "name": "workflow_record",
-      "description": "Record the next tool calls into a workflow. action start begins, action stop ends; with name it is saved (overwriting a same-name workflow), otherwise the graph is returned. Recordable: navigate, click (text, role plus name, xpath or selector, or x and y), type (xpath or selector), key, scroll, select, upload, draw (selector plus SVG path), wait. Calls located by ref or by label cannot be recorded and appear in skipped with the reason.",
+      "name": "plugin_record",
+      "description": "Record atomic tool calls and emit a standard TypeScript plugin project (manifest.json + src/index.ts). action start begins, action stop ends; optional outDir scaffolds a full buildable TS project.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "action": {
             "type": "string",
-            "enum": [
-              "start",
-              "stop"
-            ]
+            "enum": ["start", "stop"]
           },
-          "name": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string"
-          }
+          "name": { "type": "string" },
+          "description": { "type": "string" },
+          "outDir": { "type": "string" }
         },
-        "required": [
-          "action"
-        ],
+        "required": ["action"],
         "additionalProperties": false,
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
     },
     {
-      "name": "workflow_write",
-      "description": "Create or fully replace a workflow from nodes and edges. script runs in the page, code runs in the main process. Use fill with entry type or paste, and loop for loops. Writing the same name replaces the graph and keeps its id; use workflow_update for partial edits.",
+      "name": "plugin_install",
+      "description": "Install or hot-upgrade a compiled .zip plugin package (manifest.json + dist/index.js + optional assets/) from a local file path or remote URL.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "app": {
-            "type": "object",
-            "properties": {
-              "name": {
-                "type": "string"
-              },
-              "description": {
-                "type": "string"
-              },
-              "icon": {
-                "type": "string"
-              },
-              "mode": {
-                "type": "string",
-                "const": "workflow"
-              }
-            },
-            "required": [
-              "name"
-            ],
-            "additionalProperties": false
-          },
-          "workflow": {
-            "type": "object",
-            "properties": {
-              "environment_variables": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "name": {
-                      "type": "string"
-                    },
-                    "value": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "name",
-                    "value"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              "conversation_variables": {
-                "type": "array",
-                "items": {}
-              },
-              "graph": {
-                "type": "object",
-                "properties": {
-                  "nodes": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "id": {
-                          "type": "string"
-                        },
-                        "data": {
-                          "type": "object",
-                          "properties": {
-                            "type": {
-                              "type": "string"
-                            },
-                            "title": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "type"
-                          ],
-                          "additionalProperties": true
-                        },
-                        "position": {
-                          "type": "object",
-                          "properties": {
-                            "x": {
-                              "type": "number"
-                            },
-                            "y": {
-                              "type": "number"
-                            }
-                          },
-                          "required": [
-                            "x",
-                            "y"
-                          ],
-                          "additionalProperties": false
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "data"
-                      ],
-                      "additionalProperties": true
-                    },
-                    "minItems": 1
-                  },
-                  "edges": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "id": {
-                          "type": "string"
-                        },
-                        "source": {
-                          "type": "string"
-                        },
-                        "target": {
-                          "type": "string"
-                        },
-                        "sourceHandle": {
-                          "type": "string"
-                        },
-                        "targetHandle": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "source",
-                        "target"
-                      ],
-                      "additionalProperties": true
-                    }
-                  }
-                },
-                "required": [
-                  "nodes",
-                  "edges"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "required": [
-              "graph"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "required": [
-          "app",
-          "workflow"
-        ],
-        "additionalProperties": false,
-        "$schema": "http://json-schema.org/draft-07/schema#"
-      }
-    },
-    {
-      "name": "workflow_update",
-      "description": "Patch part of an existing workflow. nodes replace by id and append when new; parent puts a new node inside that loop. removeNodes deletes nodes and their edges. edges replace or append within their level. Untouched nodes and edges stay as they are.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "workflow": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string"
-          },
-          "rename": {
-            "type": "string"
-          },
-          "nodes": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "parent": {
-                  "type": "string"
-                },
-                "data": {
-                  "type": "object",
-                  "properties": {
-                    "type": {
-                      "type": "string"
-                    },
-                    "title": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "type"
-                  ],
-                  "additionalProperties": true
-                },
-                "position": {
-                  "type": "object",
-                  "properties": {
-                    "x": {
-                      "type": "number"
-                    },
-                    "y": {
-                      "type": "number"
-                    }
-                  },
-                  "required": [
-                    "x",
-                    "y"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              "required": [
-                "id",
-                "data"
-              ],
-              "additionalProperties": true
-            }
-          },
-          "removeNodes": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "edges": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "source": {
-                  "type": "string"
-                },
-                "target": {
-                  "type": "string"
-                },
-                "sourceHandle": {
-                  "type": "string"
-                },
-                "targetHandle": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "source",
-                "target"
-              ],
-              "additionalProperties": true
-            }
-          },
-          "removeEdges": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "environment_variables": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "name": {
-                  "type": "string"
-                },
-                "value": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "name",
-                "value"
-              ],
-              "additionalProperties": false
-            }
-          }
+          "path": { "type": "string" },
+          "url": { "type": "string" },
+          "slug": { "type": "string" }
         },
         "additionalProperties": false,
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
     },
     {
-      "name": "workflow_list",
-      "description": "List saved workflows and their parameter names.",
+      "name": "plugin_list",
+      "description": "List installed .zip plugins, their manifest metadata, parameter schemas and URL match rules.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -2770,117 +2379,87 @@
       }
     },
     {
-      "name": "workflow_run",
-      "description": "Run the whole workflow by name with inputs in one call.",
+      "name": "plugin_run",
+      "description": "Execute an installed plugin by name, slug or id with inputs in one call. Optional url opens a new tab first; newTab runs in a fresh tab.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "name": {
-            "type": "string"
-          },
-          "workflow": {
-            "type": "string"
-          },
+          "name": { "type": "string" },
+          "plugin": { "type": "string" },
           "inputs": {
             "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            }
+            "additionalProperties": {}
           },
-          "tabId": {
-            "type": "string"
-          },
-          "env": {
-            "type": "string"
-          }
+          "url": { "type": "string" },
+          "newTab": { "type": "boolean" },
+          "tabId": { "type": "string" },
+          "env": { "type": "string" }
         },
         "additionalProperties": false,
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
     },
     {
-      "name": "workflow_batch",
-      "description": "Run a workflow once per input row in one environment, one row at a time, up to 3 concurrent.",
+      "name": "plugin_cancel",
+      "description": "Stop a running plugin execution by runId, plugin, tabId or env.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "workflow": {
-            "type": "string"
-          },
+          "runId": { "type": "string" },
+          "plugin": { "type": "string" },
+          "tabId": { "type": "string" },
+          "env": { "type": "string" }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "plugin_batch",
+      "description": "Execute an installed plugin once per input row in one environment.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plugin": { "type": "string" },
           "rows": {
             "type": "array",
             "items": {
               "type": "object",
-              "additionalProperties": {
-                "type": "string"
-              }
+              "additionalProperties": { "type": "string" }
             }
           },
-          "concurrency": {
-            "type": "number"
-          },
-          "env": {
-            "type": "string"
-          },
-          "tabId": {
-            "type": "string"
-          }
+          "concurrency": { "type": "number" },
+          "env": { "type": "string" },
+          "tabId": { "type": "string" }
         },
-        "required": [
-          "workflow",
-          "rows"
-        ],
+        "required": ["plugin", "rows"],
         "additionalProperties": false,
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
     },
     {
-      "name": "workflow_export",
-      "description": "Export a workflow to a JSON file and return its local path.",
+      "name": "plugin_export",
+      "description": "Export an installed plugin back to a .zip archive file and return its local path.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "name": {
-            "type": "string"
-          },
-          "workflow": {
-            "type": "string"
-          }
+          "name": { "type": "string" },
+          "plugin": { "type": "string" },
+          "dest": { "type": "string" }
         },
         "additionalProperties": false,
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
     },
     {
-      "name": "workflow_delete",
-      "description": "Delete a saved workflow from this machine. Copies in the market can be installed again.",
+      "name": "plugin_delete",
+      "description": "Uninstall a plugin from this machine.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "name": {
-            "type": "string"
-          },
-          "workflow": {
-            "type": "string"
-          }
+          "name": { "type": "string" },
+          "plugin": { "type": "string" }
         },
-        "additionalProperties": false,
-        "$schema": "http://json-schema.org/draft-07/schema#"
-      }
-    },
-    {
-      "name": "workflow_import",
-      "description": "Import a workflow from a local JSON file. Same name overwrites, the id stays.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "path": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "path"
-        ],
         "additionalProperties": false,
         "$schema": "http://json-schema.org/draft-07/schema#"
       }

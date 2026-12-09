@@ -1,13 +1,13 @@
 import { app } from 'electron'
 import { sessionForEnv } from '../services/env-path'
 import { DEFAULT_ENV, type UiState } from '@shared/types'
-import { inferScriptWorkflowSpec } from '@shared/workflow-match'
+import { inferPluginSpec } from '@shared/workflow-match'
 import { workflowPage } from '@shared/market'
 import type { StoredEnv } from '../services/StorageService'
 import { storage } from '../services/store'
 import { listActiveWorkflowRuns, workflowParams } from '../services/RecordService'
 import { syncLockHud } from '../windows'
-import { listWorkflows } from '../services/workflow-store'
+import { listPlugins } from '../services/plugin-store'
 import { listDownloads } from '../services/DownloadService'
 import { netList } from '../services/NetService'
 import { windows, type WindowRuntime } from '../runtime'
@@ -62,8 +62,8 @@ export async function buildState(runtime: WindowRuntime, full = true): Promise<U
   const nav = active?.view?.webContents.navigationHistory
   // 普通浏览时只发轻状态；工作流图、抓包正文这类重字段等真正打开对应页面再发
   const heavy = full || active?.kind === 'market' || active?.kind === 'settings' || active?.kind === 'workflow'
-  const workflows = listWorkflows()
-  const workflowTitles = new Map(workflows.map((item) => [workflowPage(item.id), item.meta.name]))
+  const workflows = listPlugins()
+  const workflowTitles = new Map(workflows.map((item) => [workflowPage(item.id), item.manifest.name]))
   return {
     envId: runtime.envId,
     envName: storage.envs.find((item) => item.id === runtime.envId)?.name ?? runtime.envId,
@@ -107,27 +107,26 @@ export async function buildState(runtime: WindowRuntime, full = true): Promise<U
       })),
     envs: await Promise.all(storage.envs.map((item) => envView(item))),
     workflows: workflows.map((item) => {
-      const spec = inferScriptWorkflowSpec({
-        code: item.code,
-        declaredMatches: item.meta.matches,
-        declaredTargetMode: item.meta.targetMode
+      const spec = inferPluginSpec({
+        declaredMatches: item.manifest.matches,
+        declaredTargetMode: item.manifest.targetMode
       })
       return {
         id: item.id,
         slug: item.slug,
-        name: item.meta.name,
-        remark: item.meta.description,
-        icon: item.meta.icon || '',
+        name: item.manifest.name,
+        version: item.manifest.version,
+        author: item.manifest.author,
+        category: item.manifest.category,
+        remark: item.manifest.description,
+        icon: item.manifest.icon || '',
         params: workflowParams(item),
         matches: spec.matches,
-        declaredMatches: item.meta.matches ?? [],
+        declaredMatches: item.manifest.matches ?? [],
         targetMode: spec.targetMode,
-        declaredTargetMode: item.meta.targetMode ?? 'auto',
+        declaredTargetMode: item.manifest.targetMode ?? 'auto',
         site: spec.site,
-        stepCount: item.steps.length,
-        nodeCount: item.steps.length,
-        steps: heavy ? item.steps : [],
-        code: heavy ? item.code : ''
+        assetCount: item.assetCount
       }
     }),
     captures: heavy && active ? netList(active.id) : [],
@@ -159,7 +158,7 @@ async function flushState(runtime: WindowRuntime): Promise<void> {
   const tabRun = active ? state.activeRuns?.find((r) => r.tabId === active.id) : undefined
   syncLockHud(runtime, tabRun)
   runtime.win.webContents.send('state', state)
-  if (runtime.popupOpen && runtime.popupView && !runtime.popupView.webContents.isDestroyed()) {
+  if (runtime.popupView && !runtime.popupView.webContents.isDestroyed()) {
     runtime.popupView.webContents.send('state', state)
   }
   if ((runtime.railOpen || runtime.railPinned) && runtime.railView && !runtime.railView.webContents.isDestroyed()) {

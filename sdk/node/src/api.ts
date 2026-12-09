@@ -148,47 +148,46 @@ export class Settings extends Api {
   }
 }
 
-export class Workflows extends Api {
+export class Plugins extends Api {
   async list(): Promise<Array<Record<string, unknown>>> {
-    return ((await this.call('workflow_list')).workflows as Array<Record<string, unknown>>) ?? []
+    return ((await this.call('plugin_list')).plugins as Array<Record<string, unknown>>) ?? []
   }
 
-  run(name: string, inputs: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
-    return this.call('workflow_run', { name, inputs })
+  install(source: string | { path?: string; url?: string; slug?: string }): Promise<Record<string, unknown>> {
+    if (typeof source === 'string') {
+      const isUrl = /^https?:\/\//i.test(source.trim())
+      return this.call('plugin_install', isUrl ? { url: source.trim() } : { path: source.trim() })
+    }
+    return this.call('plugin_install', source)
+  }
+
+  run(plugin: string, inputs: Record<string, unknown> = {}, options: { url?: string; newTab?: boolean; tabId?: string; env?: string } = {}): Promise<Record<string, unknown>> {
+    return this.call('plugin_run', { plugin, inputs, ...options })
+  }
+
+  cancel(options: { runId?: string; plugin?: string; tabId?: string; env?: string } = {}): Promise<Record<string, unknown>> {
+    return this.call('plugin_cancel', options)
   }
 
   runBatch(
-    workflow: string,
+    plugin: string,
     rows: Array<Record<string, unknown>>,
     options?: string | { env?: string; tabId?: string; concurrency?: number }
   ): Promise<Record<string, unknown>> {
     const extra = typeof options === 'string' ? { env: options } : (options ?? {})
-    return this.call('workflow_batch', { workflow, rows, ...extra })
+    return this.call('plugin_batch', { plugin, rows, ...extra })
   }
 
-  export(name: string): Promise<Record<string, unknown>> {
-    return this.call('workflow_export', { name })
+  export(plugin: string, dest?: string): Promise<Record<string, unknown>> {
+    return this.call('plugin_export', { plugin, ...(dest ? { dest } : {}) })
   }
 
-  import(path: string): Promise<Record<string, unknown>> {
-    return this.call('workflow_import', { path })
+  delete(plugin: string): Promise<Record<string, unknown>> {
+    return this.call('plugin_delete', { plugin })
   }
 
-  delete(name: string): Promise<Record<string, unknown>> {
-    return this.call('workflow_delete', { name })
-  }
-
-  write(workflow: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return this.call('workflow_write', workflow)
-  }
-
-  update(name: string, patch: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return this.call('workflow_update', { name, ...patch })
-  }
-
-  /** action: start / stop。录制期间的工具调用会变成工作流节点。 */
-  record(action: 'start' | 'stop', name?: string, description?: string): Promise<Record<string, unknown>> {
-    return this.call('workflow_record', { action, name, description })
+  record(action: 'start' | 'stop', options: { name?: string; description?: string; outDir?: string } = {}): Promise<Record<string, unknown>> {
+    return this.call('plugin_record', { action, ...options })
   }
 }
 

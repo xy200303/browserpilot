@@ -1,24 +1,4 @@
-import { workflowSite } from './icon'
-import { stripCommentsPreserveLines } from './workflow-outline'
-import type { WorkflowEdge, WorkflowNode, WorkflowTargetMode } from './types'
-
-const PAGE_INTERACTION_TYPES = new Set([
-  'click',
-  'fill',
-  'select',
-  'press',
-  'scroll',
-  'swipe',
-  'stroke',
-  'upload',
-  'handoff',
-  'captcha',
-  'wait',
-  'download',
-  'script',
-  'cdp',
-  'http-request'
-])
+import type { WorkflowTargetMode } from './types'
 
 /**
  * 校验并标准化一条 Chrome Extension 风格的网址匹配规则。
@@ -106,54 +86,6 @@ export function urlMatchesAny(url: string, patterns: readonly string[]): boolean
   return patterns.some((pattern) => urlMatchesPattern(url, pattern))
 }
 
-function graphHasPageNodes(nodes: WorkflowNode[]): boolean {
-  for (const node of nodes) {
-    const kind = node.data?.type
-    if (kind === 'goto' || PAGE_INTERACTION_TYPES.has(kind)) return true
-    if (kind === 'loop' && Array.isArray(node.data?.nodes)) {
-      if (graphHasPageNodes(node.data.nodes as WorkflowNode[])) return true
-    }
-  }
-  return false
-}
-
-function startsWithGoto(nodes: WorkflowNode[], edges: WorkflowEdge[]): boolean {
-  const byId = new Map(nodes.map((node) => [node.id, node]))
-  const start = nodes.find((node) => node.data?.type === 'start')
-  if (!start) return false
-
-  const queue: string[] = [start.id]
-  const seen = new Set<string>()
-  while (queue.length > 0) {
-    const cur = queue.shift()!
-    if (seen.has(cur)) continue
-    seen.add(cur)
-    const nextIds = edges.filter((e) => e.source === cur).map((e) => e.target)
-    for (const nextId of nextIds) {
-      const target = byId.get(nextId)
-      if (!target) continue
-      const kind = target.data?.type
-      if (kind === 'goto') return true
-      // 允许 start -> code / extract / if-else 预处理参数后紧接 goto（例如先拼 BV 号 URL 再 goto）
-      if (kind === 'code' || kind === 'extract' || kind === 'if-else') {
-        queue.push(target.id)
-      }
-    }
-  }
-  return false
-}
-
-function patternFromSiteOrigin(origin: string): string {
-  if (!origin) return ''
-  try {
-    const host = new URL(origin).hostname.toLowerCase().replace(/^www\./, '')
-    if (!host) return ''
-    return `*://*.${host}/*`
-  } catch {
-    return ''
-  }
-}
-
 export type InferredWorkflowSpec = {
   targetMode: Exclude<WorkflowTargetMode, 'auto'>
   matches: string[]
@@ -161,67 +93,15 @@ export type InferredWorkflowSpec = {
   isSiteSpecific: boolean
 }
 
-export function inferWorkflowSpec(input: {
-  graph: { nodes: WorkflowNode[]; edges: WorkflowEdge[] }
+export function inferPluginSpec(input: {
   declaredMatches?: string[]
   declaredTargetMode?: WorkflowTargetMode
 }): InferredWorkflowSpec {
-  const { graph, declaredMatches, declaredTargetMode } = input
-  const site = workflowSite(graph.nodes)
+  const { declaredMatches, declaredTargetMode } = input
   const cleanDeclared = (declaredMatches ?? []).map(normalizeMatchPattern).filter(Boolean)
 
-  let targetMode: Exclude<WorkflowTargetMode, 'auto'>
-  if (declaredTargetMode && declaredTargetMode !== 'auto') {
-    targetMode = declaredTargetMode
-  } else if (startsWithGoto(graph.nodes, graph.edges)) {
-    targetMode = 'new-tab'
-  } else if (graphHasPageNodes(graph.nodes)) {
-    targetMode = 'active-page'
-  } else {
-    targetMode = 'pure'
-  }
-
-  let matches: string[]
-  if (cleanDeclared.length > 0) {
-    matches = cleanDeclared
-  } else if (targetMode === 'pure') {
-    matches = []
-  } else if (targetMode === 'new-tab') {
-    const derived = patternFromSiteOrigin(site)
-    matches = derived ? [derived] : []
-  } else {
-    const derived = patternFromSiteOrigin(site)
-    matches = derived ? [derived] : ['<all_urls>']
-  }
-
-  const isSiteSpecific = matches.length > 0 && !matches.includes('<all_urls>')
-  return { targetMode, matches, site, isSiteSpecific }
-}
-
-export function inferScriptWorkflowSpec(input: {
-  code: string
-  declaredMatches?: string[]
-  declaredTargetMode?: WorkflowTargetMode
-}): InferredWorkflowSpec {
-  const { code, declaredMatches, declaredTargetMode } = input
-  const stripped = stripCommentsPreserveLines(code || '')
-  const cleanDeclared = (declaredMatches ?? []).map(normalizeMatchPattern).filter(Boolean)
-
-  // Extract first http(s) origin from script body or declaredMatches
   let site = ''
-  const gotoUrlMatch =
-    stripped.match(/\bpage\.goto\s*\(\s*['"`](https?:\/\/[a-zA-Z0-9.-]+(?::\d+)?)/) ??
-    stripped.match(/\bpage_navigate['"`]\s*,\s*\{[^}]*url\s*:\s*['"`](https?:\/\/[a-zA-Z0-9.-]+(?::\d+)?)/) ??
-    stripped.match(/https?:\/\/[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/)
-  if (gotoUrlMatch) {
-    const candidate = gotoUrlMatch[1] || gotoUrlMatch[0]
-    try {
-      site = new URL(candidate).origin
-    } catch {
-      site = ''
-    }
-  }
-  if (!site && cleanDeclared.length > 0 && !cleanDeclared.includes('<all_urls>')) {
+  if (cleanDeclared.length > 0 && !cleanDeclared.includes('<all_urls>')) {
     const hostPart = cleanDeclared[0]
       .replace(/^[a-z*]+:\/\//i, '')
       .split('/')[0]
@@ -231,36 +111,15 @@ export function inferScriptWorkflowSpec(input: {
     }
   }
 
-  const hasGoto =
-    /\bpage\.goto\s*\(/.test(stripped) || /\bcall\s*\(\s*['"`]page_navigate['"`]/.test(stripped)
-  const usesPage =
-    hasGoto ||
-    /\bpage\.[a-zA-Z]/.test(stripped) ||
-    /\bcall\s*\(\s*['"`](?:page_|captcha_|net_)/.test(stripped)
+  const targetMode: Exclude<WorkflowTargetMode, 'auto'> =
+    declaredTargetMode && declaredTargetMode !== 'auto' ? declaredTargetMode : 'active-page'
 
-  let targetMode: Exclude<WorkflowTargetMode, 'auto'>
-  if (declaredTargetMode && declaredTargetMode !== 'auto') {
-    targetMode = declaredTargetMode
-  } else if (hasGoto) {
-    targetMode = 'new-tab'
-  } else if (usesPage) {
-    targetMode = 'active-page'
-  } else {
-    targetMode = 'pure'
-  }
-
-  let matches: string[]
-  if (cleanDeclared.length > 0) {
-    matches = cleanDeclared
-  } else if (targetMode === 'pure') {
-    matches = []
-  } else if (targetMode === 'new-tab') {
-    const derived = patternFromSiteOrigin(site)
-    matches = derived ? [derived] : []
-  } else {
-    const derived = patternFromSiteOrigin(site)
-    matches = derived ? [derived] : ['<all_urls>']
-  }
+  const matches: string[] =
+    cleanDeclared.length > 0
+      ? cleanDeclared
+      : targetMode === 'active-page'
+        ? ['<all_urls>']
+        : []
 
   const isSiteSpecific = matches.length > 0 && !matches.includes('<all_urls>')
   return { targetMode, matches, site, isSiteSpecific }

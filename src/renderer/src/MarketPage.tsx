@@ -247,22 +247,6 @@ export function MarketPage({ state: external }: { state?: UiState }) {
             className="h-9 gap-1.5"
             onClick={() => {
               setImportError('')
-              void window.browser.createWorkflow().catch((reason: unknown) => {
-                setListError(explain(reason, i18n.t('marketPage.importFailed')))
-              })
-            }}
-          >
-            <Plus className="size-3.5" />
-            {i18n.t('marketPage.newScript')}
-          </Button>
-
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-9 gap-1.5"
-            onClick={() => {
-              setImportError('')
               setImportOpen(true)
             }}
           >
@@ -347,13 +331,13 @@ export function MarketPage({ state: external }: { state?: UiState }) {
                       description={savedDescription(workflow, listed)}
                       icon={workflow.icon || listed?.icon}
                       site={site || (matchLabel && matchLabel !== '<all_urls>' ? matchLabel : '')}
-                      badge={`${scopeBadge} · ${workflow.stepCount}S`}
+                      badge={`${scopeBadge} · v${workflow.version}`}
                       mark={<Workflow className="size-4" />}
+                      installed
                       onOpen={() => {
                         setNotice('')
                         setPicked({ kind: 'saved', id: workflow.id })
                       }}
-                      onCanvas={() => void window.browser.openWorkflow(workflow.id)}
                       onRemove={() => {
                         setDeleteError('')
                         setPendingDelete(workflow)
@@ -448,9 +432,9 @@ function FlowCard({
   badge,
   mark,
   busy,
+  installed,
   onOpen,
   onInstall,
-  onCanvas,
   onRemove
 }: {
   name: string
@@ -460,9 +444,9 @@ function FlowCard({
   badge?: string
   mark: ReactNode
   busy?: boolean
+  installed?: boolean
   onOpen: () => void
   onInstall?: () => void
-  onCanvas?: () => void
   onRemove?: () => void
 }) {
   const host = hostText(site)
@@ -507,16 +491,11 @@ function FlowCard({
             {busy ? i18n.t('marketPage.installing') : i18n.t('marketPage.install')}
           </Button>
         )}
-        {onCanvas && (
-          <>
-            <Button type="button" variant="secondary" size="xs" className="gap-1" onClick={onOpen}>
-              <Play className="size-3 fill-current" />
-              {i18n.t('market.run')}
-            </Button>
-            <Button type="button" variant="outline" size="xs" onClick={onCanvas}>
-              {i18n.t('marketPage.openCanvas')}
-            </Button>
-          </>
+        {installed && (
+          <Button type="button" variant="secondary" size="xs" className="gap-1" onClick={onOpen}>
+            <Play className="size-3 fill-current" />
+            {i18n.t('market.run')}
+          </Button>
         )}
         {onRemove && (
           <Button
@@ -743,7 +722,17 @@ function SavedDetail({
               <Workflow className="size-5" />
             </WorkflowMark>
             <div className="min-w-0">
-              <h1 className="text-base font-semibold">{workflow.name}</h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-base font-semibold">{workflow.name}</h1>
+                <span className="rounded-md bg-secondary px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-muted-foreground">
+                  v{workflow.version}
+                </span>
+                {workflow.category && (
+                  <span className="rounded-md bg-bp-agent/12 px-1.5 py-0.5 text-[10.5px] font-medium text-bp-agent">
+                    {workflow.category}
+                  </span>
+                )}
+              </div>
               <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                 {workflow.remark || workflow.params.map((param) => param.name).join(', ') || i18n.t('marketPage.noDescription')}
               </p>
@@ -790,9 +779,6 @@ function SavedHeaderButtons({ workflow, onDelete }: { workflow: SavedWorkflow; o
   return (
     <div className="flex flex-col items-end gap-1.5">
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" size="sm" onClick={() => void window.browser.openWorkflow(workflow.id)}>
-          {i18n.t('marketPage.openCanvas')}
-        </Button>
         <Button
           type="button"
           variant="outline"

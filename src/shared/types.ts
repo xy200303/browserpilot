@@ -204,33 +204,39 @@ export type WorkflowParam = {
   options: string[]
 }
 
-export type WorkflowStepItem = {
-  index: number
-  title: string
-  kind: string
-  line: number
-}
-
-export type ToolSchemaMeta = {
+export type PluginManifest = {
+  id?: string
+  slug?: string
   name: string
-  group: string
-  description: string
-  inputSchema: Record<string, unknown>
+  version?: string
+  description?: string
+  author?: string
+  category?: string
+  icon?: string
+  main?: string
+  matches?: string[]
+  targetMode?: WorkflowTargetMode
+  params?: WorkflowParam[]
 }
 
-export type WorkflowScript = {
+export type InstalledPlugin = {
   id: string
   slug: string
-  code: string
-  meta: {
+  dir: string
+  entryPath: string
+  assetCount: number
+  manifest: {
     name: string
+    version: string
     description: string
+    author: string
+    category: string
     icon: string
+    main: string
     matches?: string[]
     targetMode?: WorkflowTargetMode
     params: WorkflowParam[]
   }
-  steps: WorkflowStepItem[]
 }
 
 export type WorkflowTargetMode = 'auto' | 'new-tab' | 'active-page' | 'pure'
@@ -269,6 +275,7 @@ export type ActiveWorkflowRun = {
 export type WorkflowRunTarget = {
   mode?: 'tab' | 'url' | 'new-tab' | 'pure'
   tabId?: string
+  currentTab?: boolean
   url?: string
   background?: boolean
 }
@@ -301,6 +308,9 @@ export type WorkflowInfo = {
   id: string
   slug: string
   name: string
+  version: string
+  author: string
+  category: string
   remark: string
   icon: string
   params: WorkflowParam[]
@@ -309,11 +319,10 @@ export type WorkflowInfo = {
   targetMode: Exclude<WorkflowTargetMode, 'auto'>
   declaredTargetMode: WorkflowTargetMode
   site: string
-  stepCount: number
-  nodeCount: number
-  steps: WorkflowStepItem[]
-  code: string
+  assetCount: number
 }
+
+export type PluginInfo = WorkflowInfo
 
 export type UiState = {
   envId: string
