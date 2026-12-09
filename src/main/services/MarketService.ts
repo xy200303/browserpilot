@@ -5,6 +5,7 @@ import { mt } from '../i18n'
 const OWNER = 'xy200303'
 const REPO = 'browserpilot-market'
 const BRANCH = 'main'
+const ALLOWED_EXT = /\.(js|mjs|json)$/i
 
 export type MarketEntry = {
   slug: string
@@ -23,9 +24,10 @@ const headers = {
 }
 
 function parseCatalog(raw: unknown): MarketEntry[] {
-  const list = raw && typeof raw === 'object' && Array.isArray((raw as { workflows?: unknown }).workflows)
-    ? (raw as { workflows: unknown[] }).workflows
-    : []
+  const list =
+    raw && typeof raw === 'object' && Array.isArray((raw as { workflows?: unknown }).workflows)
+      ? (raw as { workflows: unknown[] }).workflows
+      : []
   return list.flatMap((item) => {
     if (!item || typeof item !== 'object') return []
     const row = item as Record<string, unknown>
@@ -33,23 +35,26 @@ function parseCatalog(raw: unknown): MarketEntry[] {
     const name = typeof row.name === 'string' ? row.name : ''
     const file = typeof row.file === 'string' ? row.file : ''
     if (!slug || !name || !file) return []
-    return [{
-      slug,
-      name,
-      description: typeof row.description === 'string' ? row.description : '',
-      author: typeof row.author === 'string' ? row.author : '',
-      category: typeof row.category === 'string' && row.category.trim() ? row.category.trim() : mt('main.market.other'),
-      site: typeof row.site === 'string' ? row.site.trim() : '',
-      icon: typeof row.icon === 'string' ? row.icon.trim() : '',
-      file
-    }]
+    return [
+      {
+        slug,
+        name,
+        description: typeof row.description === 'string' ? row.description : '',
+        author: typeof row.author === 'string' ? row.author : '',
+        category:
+          typeof row.category === 'string' && row.category.trim() ? row.category.trim() : mt('main.market.other'),
+        site: typeof row.site === 'string' ? row.site.trim() : '',
+        icon: typeof row.icon === 'string' ? row.icon.trim() : '',
+        file
+      }
+    ]
   })
 }
 
 async function readGithub(apiUrl: string): Promise<string> {
   const response = await fetch(apiUrl, { headers, cache: 'no-store', signal: AbortSignal.timeout(12000) })
   if (!response.ok) throw new Error(mt('main.market.githubStatus', { status: response.status }))
-  const body = await response.json() as { content?: string }
+  const body = (await response.json()) as { content?: string }
   if (typeof body.content !== 'string' || !body.content) throw new Error(mt('main.market.githubEmpty'))
   return Buffer.from(body.content.replace(/\n/g, ''), 'base64').toString('utf8')
 }
@@ -68,13 +73,15 @@ function apiFromGithubUrl(url: string): string {
   }
   if (parsed.protocol !== 'https:') throw new Error(mt('main.market.httpsOnly'))
   if (parsed.hostname === 'api.github.com') {
-    if (!parsed.pathname.includes('/contents/') || !parsed.pathname.endsWith('.json')) throw new Error(mt('main.market.jsonOnly'))
+    if (!parsed.pathname.includes('/contents/') || !ALLOWED_EXT.test(parsed.pathname)) {
+      throw new Error(mt('main.market.jsonOnly'))
+    }
     return parsed.toString()
   }
   if (parsed.hostname === 'raw.githubusercontent.com') {
     const [owner, repo, branch, ...rest] = parsed.pathname.split('/').filter(Boolean)
     const file = rest.join('/')
-    if (!owner || !repo || !branch || !file.endsWith('.json')) throw new Error(mt('main.market.noFile'))
+    if (!owner || !repo || !branch || !ALLOWED_EXT.test(file)) throw new Error(mt('main.market.noFile'))
     return `https://api.github.com/repos/${owner}/${repo}/contents/${file.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(branch)}`
   }
   if (parsed.hostname !== 'github.com') throw new Error(mt('main.market.githubOnly'))
@@ -82,7 +89,7 @@ function apiFromGithubUrl(url: string): string {
   const marker = parts[2]
   if ((marker !== 'blob' && marker !== 'raw') || parts.length < 5) throw new Error(mt('main.market.noFile'))
   const file = parts.slice(4).join('/')
-  if (!file.endsWith('.json')) throw new Error(mt('main.market.jsonOnly'))
+  if (!ALLOWED_EXT.test(file)) throw new Error(mt('main.market.jsonOnly'))
   return `https://api.github.com/repos/${parts[0]}/${parts[1]}/contents/${file.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(parts[3])}`
 }
 
@@ -95,15 +102,14 @@ export async function listMarket(): Promise<{ items: MarketEntry[]; source: stri
 
 export async function installMarketFile(file: string, slug?: string): Promise<{ workflow: string; name: string }> {
   const relative = file.replace(/\\/g, '/').replace(/^\.\//, '')
-  if (!relative || relative.includes('..') || relative.startsWith('/') || !relative.endsWith('.json')) {
+  if (!relative || relative.includes('..') || relative.startsWith('/') || !ALLOWED_EXT.test(relative)) {
     throw new Error(mt('main.market.badPath'))
   }
-  // slug 用市场 index.json 里那个，保证同一工作流再装一次是覆盖而不是新增
   const saved = importWorkflowText(await readGithub(contentsUrl(relative)), { slug })
-  return { workflow: saved.id, name: saved.app.name }
+  return { workflow: saved.id, name: saved.meta.name }
 }
 
 export async function installMarketUrl(url: string): Promise<{ workflow: string; name: string }> {
   const saved = importWorkflowText(await readGithub(apiFromGithubUrl(url)))
-  return { workflow: saved.id, name: saved.app.name }
+  return { workflow: saved.id, name: saved.meta.name }
 }

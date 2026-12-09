@@ -1,4 +1,5 @@
 import { workflowSite } from './icon'
+import { stripCommentsPreserveLines } from './workflow-outline'
 import type { WorkflowEdge, WorkflowNode, WorkflowTargetMode } from './types'
 
 const PAGE_INTERACTION_TYPES = new Set([
@@ -175,6 +176,74 @@ export function inferWorkflowSpec(input: {
   } else if (startsWithGoto(graph.nodes, graph.edges)) {
     targetMode = 'new-tab'
   } else if (graphHasPageNodes(graph.nodes)) {
+    targetMode = 'active-page'
+  } else {
+    targetMode = 'pure'
+  }
+
+  let matches: string[]
+  if (cleanDeclared.length > 0) {
+    matches = cleanDeclared
+  } else if (targetMode === 'pure') {
+    matches = []
+  } else if (targetMode === 'new-tab') {
+    const derived = patternFromSiteOrigin(site)
+    matches = derived ? [derived] : []
+  } else {
+    const derived = patternFromSiteOrigin(site)
+    matches = derived ? [derived] : ['<all_urls>']
+  }
+
+  const isSiteSpecific = matches.length > 0 && !matches.includes('<all_urls>')
+  return { targetMode, matches, site, isSiteSpecific }
+}
+
+export function inferScriptWorkflowSpec(input: {
+  code: string
+  declaredMatches?: string[]
+  declaredTargetMode?: WorkflowTargetMode
+}): InferredWorkflowSpec {
+  const { code, declaredMatches, declaredTargetMode } = input
+  const stripped = stripCommentsPreserveLines(code || '')
+  const cleanDeclared = (declaredMatches ?? []).map(normalizeMatchPattern).filter(Boolean)
+
+  // Extract first http(s) origin from script body or declaredMatches
+  let site = ''
+  const gotoUrlMatch =
+    stripped.match(/\bpage\.goto\s*\(\s*['"`](https?:\/\/[a-zA-Z0-9.-]+(?::\d+)?)/) ??
+    stripped.match(/\bpage_navigate['"`]\s*,\s*\{[^}]*url\s*:\s*['"`](https?:\/\/[a-zA-Z0-9.-]+(?::\d+)?)/) ??
+    stripped.match(/https?:\/\/[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/)
+  if (gotoUrlMatch) {
+    const candidate = gotoUrlMatch[1] || gotoUrlMatch[0]
+    try {
+      site = new URL(candidate).origin
+    } catch {
+      site = ''
+    }
+  }
+  if (!site && cleanDeclared.length > 0 && !cleanDeclared.includes('<all_urls>')) {
+    const hostPart = cleanDeclared[0]
+      .replace(/^[a-z*]+:\/\//i, '')
+      .split('/')[0]
+      .replace(/^\*\./, '')
+    if (hostPart && hostPart !== '*' && hostPart.includes('.')) {
+      site = `https://${hostPart}`
+    }
+  }
+
+  const hasGoto =
+    /\bpage\.goto\s*\(/.test(stripped) || /\bcall\s*\(\s*['"`]page_navigate['"`]/.test(stripped)
+  const usesPage =
+    hasGoto ||
+    /\bpage\.[a-zA-Z]/.test(stripped) ||
+    /\bcall\s*\(\s*['"`](?:page_|captcha_|net_)/.test(stripped)
+
+  let targetMode: Exclude<WorkflowTargetMode, 'auto'>
+  if (declaredTargetMode && declaredTargetMode !== 'auto') {
+    targetMode = declaredTargetMode
+  } else if (hasGoto) {
+    targetMode = 'new-tab'
+  } else if (usesPage) {
     targetMode = 'active-page'
   } else {
     targetMode = 'pure'

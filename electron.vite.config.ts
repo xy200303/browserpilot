@@ -7,11 +7,11 @@ export default defineConfig({
   main: {
     // 运行时依赖直接打进 main bundle，asar 不再带 node_modules，启动也少一次目录扫描
     build: { externalizeDeps: false },
-    resolve: { alias: { '@shared': resolve('src/shared') } }
+    resolve: { alias: { '@shared': resolve('src/shared'), '@sdk-node': resolve('sdk/node/src') } }
   },
   preload: {
     plugins: [externalizeDepsPlugin()],
-    resolve: { alias: { '@shared': resolve('src/shared') } },
+    resolve: { alias: { '@shared': resolve('src/shared'), '@sdk-node': resolve('sdk/node/src') } },
     build: {
       minify: true,
       rollupOptions: {

@@ -1,14 +1,26 @@
 import { app } from 'electron'
 import { createHash } from 'crypto'
-import { existsSync, readdirSync, renameSync, statSync, unlinkSync } from 'fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  utimesSync,
+  writeFileSync
+} from 'fs'
 import { join } from 'path'
-import type { WorkflowApp } from '@shared/types'
-import { readJsonOr, writeJsonAtomic } from './json-file'
+import type { WorkflowApp, WorkflowScript } from '@shared/types'
+import { readJsonOr } from './json-file'
+import { parseWorkflowScript } from './workflow-parser'
+import { transpileLegacyWorkflowToJs } from './workflow-transpile'
 import { mt } from '../i18n'
 
 /**
- * 工作流一文件一份：`<userData>/workflows/<slug>.json`。
- * slug 是身份也是文件名——rename（改显示名）不动文件，同一 slug 再装一次就是覆盖。
+ * Workflow 2.0 single-file storage: `<userData>/workflows/<slug>.js`.
+ * Legacy `<slug>.json` files are automatically transpiled to `<slug>.js` and backed up as `<slug>.legacy.json`.
  */
 const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/
 const MAX_SLUG = 64
@@ -21,7 +33,6 @@ export function isWorkflowSlug(value: unknown): value is string {
   return typeof value === 'string' && SLUG_PATTERN.test(value)
 }
 
-/** 纯 ASCII 名字走 kebab-case；含中文等非 ASCII 的一律用稳定哈希，避免"BOOS"和"BOSS 直聘"撞成同一个。 */
 export function slugFromName(name: string): string {
   if (/^[\x20-\x7e]+$/.test(name)) {
     const ascii = name
@@ -34,10 +45,18 @@ export function slugFromName(name: string): string {
   return `wf-${createHash('sha1').update(name).digest('hex').slice(0, 8)}`
 }
 
-type Entry = { app: WorkflowApp; mtime: number }
+function writeTextAtomic(filePath: string, content: string): void {
+  const dir = workflowsDir()
+  mkdirSync(dir, { recursive: true })
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`
+  writeFileSync(tmp, content, 'utf8')
+  renameSync(tmp, filePath)
+}
+
+type Entry = { doc: WorkflowScript; mtime: number }
 
 let cache: Map<string, Entry> | null = null
-let sortedListCache: WorkflowApp[] | null = null
+let sortedListCache: WorkflowScript[] | null = null
 let cacheStamp = -1
 let lastStampCheckAt = 0
 
@@ -52,15 +71,56 @@ function dirStamp(): number {
   }
 }
 
+function migrateJsonFilesInDir(dir: string): number {
+  if (!existsSync(dir)) return 0
+  let count = 0
+  for (const entry of readdirSync(dir)) {
+    if (!entry.endsWith('.json') || entry.endsWith('.legacy.json')) continue
+    const slug = entry.slice(0, -'.json'.length)
+    if (!isWorkflowSlug(slug)) continue
+    const jsonPath = join(dir, entry)
+    const jsPath = join(dir, `${slug}.js`)
+    const backupPath = join(dir, `${slug}.legacy.json`)
+    try {
+      const st = statSync(jsonPath)
+      const parsed = readJsonOr<WorkflowApp | null>(jsonPath, null)
+      if (parsed && typeof parsed === 'object' && parsed.workflow?.graph && !existsSync(jsPath)) {
+        const transpiled = transpileLegacyWorkflowToJs({ ...parsed, slug })
+        writeTextAtomic(jsPath, transpiled.code)
+        try {
+          const mtimeSec = st.mtimeMs / 1000
+          utimesSync(jsPath, mtimeSec, mtimeSec)
+        } catch {
+          /* ignore utimes failure */
+        }
+        count += 1
+      }
+      if (existsSync(jsPath)) {
+        try {
+          if (existsSync(backupPath)) unlinkSync(backupPath)
+          renameSync(jsonPath, backupPath)
+        } catch {
+          /* ignore backup rename failure */
+        }
+      }
+    } catch (err) {
+      console.warn('[workflow] failed to transpile legacy json:', entry, err)
+    }
+  }
+  return count
+}
+
 function loadAll(): Map<string, Entry> {
+  const dir = workflowsDir()
+  migrateJsonFilesInDir(dir)
   const stamp = dirStamp()
   if (cache && stamp === cacheStamp) return cache
+
   const next = new Map<string, Entry>()
-  const dir = workflowsDir()
   if (existsSync(dir)) {
     for (const entry of readdirSync(dir)) {
-      if (!entry.endsWith('.json')) continue
-      const slug = entry.slice(0, -'.json'.length)
+      if (!entry.endsWith('.js')) continue
+      const slug = entry.slice(0, -'.js'.length)
       if (!isWorkflowSlug(slug)) continue
       const full = join(dir, entry)
       let mtime = 0
@@ -69,10 +129,13 @@ function loadAll(): Map<string, Entry> {
       } catch {
         continue
       }
-      // readJsonOr 会把坏文件隔离掉，这里拿到的要么是好数据要么是 null
-      const parsed = readJsonOr<WorkflowApp | null>(full, null)
-      if (!parsed || typeof parsed !== 'object') continue
-      next.set(slug, { app: { ...parsed, slug }, mtime })
+      try {
+        const rawCode = readFileSync(full, 'utf8')
+        const doc = parseWorkflowScript(rawCode, { slug })
+        next.set(slug, { doc, mtime })
+      } catch (err) {
+        console.warn('[workflow] skipping invalid workflow script:', entry, err)
+      }
     }
   }
   cache = next
@@ -88,104 +151,124 @@ function invalidate(): void {
   lastStampCheckAt = 0
 }
 
-/** 按最近改动的排前面，和以前 unshift 到数组头部的观感一致。 */
-export function listWorkflows(): WorkflowApp[] {
+export function listWorkflows(): WorkflowScript[] {
   const all = loadAll()
   if (sortedListCache) return sortedListCache
   sortedListCache = [...all.entries()]
     .sort((a, b) => b[1].mtime - a[1].mtime || a[0].localeCompare(b[0]))
-    .map(([, entry]) => entry.app)
+    .map(([, entry]) => entry.doc)
   return sortedListCache
 }
 
-/** 按 slug / id / 显示名找。三种标识都能用，调用方不用关心是哪种。 */
-export function findWorkflow(key: string): WorkflowApp | undefined {
+export function findWorkflow(key: string): WorkflowScript | undefined {
   const all = loadAll()
   const direct = all.get(key)
-  if (direct) return direct.app
+  if (direct) return direct.doc
   for (const entry of all.values()) {
-    if (entry.app.id === key || entry.app.app.name === key) return entry.app
+    if (entry.doc.id === key || entry.doc.meta.name === key) return entry.doc
   }
   return undefined
 }
 
 export type SaveWorkflowOptions = {
-  /** 显式指定 slug（市场安装用市场那边的 slug）。 */
   slug?: string
-  /** 同 slug 但显示名不同时怎么办，默认报错，不静默覆盖。 */
+  fallbackName?: string
+  existingId?: string
   onConflict?: 'error' | 'overwrite'
 }
 
-export function saveWorkflow(source: WorkflowApp, options: SaveWorkflowOptions = {}): WorkflowApp {
-  const slug = options.slug ?? source.slug ?? slugFromName(source.app.name)
+export function saveWorkflowCode(code: string, options: SaveWorkflowOptions = {}): WorkflowScript {
+  const tempSlug = options.slug && isWorkflowSlug(options.slug) ? options.slug : 'temp-parse'
+  const preview = parseWorkflowScript(code, {
+    slug: tempSlug,
+    fallbackName: options.fallbackName,
+    existingId: options.existingId
+  })
+
+  const byName = listWorkflows().find((item) => item.meta.name === preview.meta.name)
+  const slug = options.slug ?? byName?.slug ?? slugFromName(preview.meta.name)
   if (!isWorkflowSlug(slug)) throw new Error(mt('main.wf.slugInvalid', { slug }))
+
   const existing = loadAll().get(slug)
   if (
     existing &&
-    existing.app.app.name !== source.app.name &&
+    existing.doc.meta.name !== preview.meta.name &&
     (options.onConflict ?? 'error') === 'error'
   ) {
-    throw new Error(mt('main.wf.slugConflict', { slug, name: existing.app.app.name }))
+    throw new Error(mt('main.wf.slugConflict', { slug, name: existing.doc.meta.name }))
   }
-  const saved: WorkflowApp = { ...source, slug }
-  writeJsonAtomic(join(workflowsDir(), `${slug}.json`), saved)
+
+  const finalDoc = parseWorkflowScript(code, {
+    slug,
+    fallbackName: preview.meta.name,
+    existingId: options.existingId ?? existing?.doc.id ?? byName?.id
+  })
+
+  writeTextAtomic(join(workflowsDir(), `${slug}.js`), finalDoc.code)
   invalidate()
-  return saved
+  return finalDoc
 }
 
-/** 删掉一个工作流文件，返回被删的那份。 */
-export function removeWorkflow(key: string): WorkflowApp {
+export function removeWorkflow(key: string): WorkflowScript {
   const found = findWorkflow(key)
   if (!found) throw new Error(mt('main.wf.noWorkflow', { id: key }))
-  const slug = found.slug ?? slugFromName(found.app.name)
+  const slug = found.slug
   if (!isWorkflowSlug(slug)) throw new Error(mt('main.wf.slugInvalid', { slug }))
   try {
-    unlinkSync(join(workflowsDir(), `${slug}.json`))
+    unlinkSync(join(workflowsDir(), `${slug}.js`))
   } catch {
-    /* 已经不在了，视为删除成功 */
+    /* already removed */
   }
   invalidate()
   return found
 }
 
-/**
- * 把老的 `workflows.json` 数组拆成一文件一份，然后把原文件改名成 `.migrated`。
- * 撞 slug 的用 `-2`、`-3` 后缀，绝不丢数据。
- */
 export function migrateLegacyWorkflows(): { moved: number; renamed: string[] } {
+  const dir = workflowsDir()
+  let moved = migrateJsonFilesInDir(dir)
+  const renamed: string[] = []
+
   const legacy = join(app.getPath('userData'), 'workflows.json')
-  if (!existsSync(legacy)) return { moved: 0, renamed: [] }
+  if (!existsSync(legacy)) return { moved, renamed }
   const list = readJsonOr<WorkflowApp[]>(legacy, [])
   if (!Array.isArray(list) || list.length === 0) {
     try {
       renameSync(legacy, `${legacy}.migrated`)
     } catch {
-      /* 改不了名字也不要紧，下次再试 */
+      /* ignore */
     }
-    return { moved: 0, renamed: [] }
+    return { moved, renamed }
   }
-  const taken = new Set(loadAll().keys())
-  const renamed: string[] = []
-  let moved = 0
-  for (const item of list) {
-    if (!item || typeof item !== 'object' || !item.app?.name) continue
-    let slug = item.slug && isWorkflowSlug(item.slug) ? item.slug : slugFromName(item.app.name)
-    if (taken.has(slug)) {
-      let index = 2
-      while (taken.has(`${slug.slice(0, MAX_SLUG - 3)}-${index}`)) index += 1
-      const next = `${slug.slice(0, MAX_SLUG - 3)}-${index}`
-      renamed.push(`${item.app.name}: ${slug} → ${next}`)
-      slug = next
+
+  const taken = new Set<string>(
+    existsSync(dir)
+      ? readdirSync(dir)
+          .filter((name) => name.endsWith('.js'))
+          .map((name) => name.slice(0, -'.js'.length))
+      : []
+  )
+
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const item = list[i]
+    if (!item || typeof item !== 'object' || !item.app?.name || !item.workflow?.graph) continue
+    const base = isWorkflowSlug(item.slug) ? item.slug : slugFromName(item.app.name)
+    let slug = base
+    let n = 2
+    while (taken.has(slug)) {
+      const suffix = `-${n}`
+      slug = `${base.slice(0, MAX_SLUG - suffix.length)}${suffix}`
+      n += 1
     }
-    writeJsonAtomic(join(workflowsDir(), `${slug}.json`), { ...item, slug })
+    if (slug !== base) renamed.push(`${item.app.name} -> ${slug}`)
+    const transpiled = transpileLegacyWorkflowToJs({ ...item, slug })
+    saveWorkflowCode(transpiled.code, { slug, existingId: item.id, onConflict: 'overwrite' })
     taken.add(slug)
     moved += 1
   }
-  invalidate()
   try {
     renameSync(legacy, `${legacy}.migrated`)
   } catch {
-    /* 留到下次 */
+    /* ignore */
   }
   return { moved, renamed }
 }

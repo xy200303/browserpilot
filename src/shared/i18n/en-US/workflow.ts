@@ -108,6 +108,33 @@ export const enWorkflow: MessageShape<typeof zhWorkflow> = {
       revealFolder: 'Show in Folder',
       csvRows: 'Showing first {{shown}} of {{total}} rows',
       failureShot: 'Failure Screenshot'
+    },
+    studio: {
+      unsaved: 'Unsaved',
+      insertToolBtn: 'Insert Tool Action',
+      saveBtn: 'Save',
+      timelineTab: 'Steps',
+      rulesTab: 'Rules & Meta',
+      emptyStepsHint: 'No steps yet. Write page.* code on the right or click "Insert Tool Action" to generate code from 100+ visual tool forms.',
+      quickInsert: 'Snippets',
+      stepsUnit: 'steps',
+      saveBeforeRunHint: 'Unsaved script edits. Save before running.',
+      descLabel: 'Description',
+      snipStep: 'Step',
+      snipGoto: 'Open URL',
+      snipCsv: 'Export CSV',
+      snipFetch: 'In-Page Fetch',
+      snipDoc: 'Extract Doc',
+      snipSubflow: 'Sub-workflow',
+      snipHandoff: 'Handoff',
+      toolLibraryTitle: 'Insert Browser Tool Action (Visual Schema Form → JS Code)',
+      searchToolsPlaceholder: 'Search {{count}} built-in tools (name, group, description)',
+      featuredTools: 'Featured',
+      noToolParams: 'This tool requires no extra parameters.',
+      showAmbientParams: '+ Show ambient tabId / env overrides (bound automatically by default)',
+      hideAmbientParams: '− Hide ambient tabId / env overrides',
+      generatedCodePreview: 'Generated JavaScript step',
+      insertAction: 'Insert into Script'
     }
   }
 }

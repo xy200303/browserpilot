@@ -43,7 +43,9 @@ export const zhMain = {
       selectDownloadDir: '选择下载目录',
       exportWorkflow: '导出工作流',
       importWorkflow: '导入工作流',
-      json: 'JSON 文件'
+      json: 'JSON 文件',
+      workflowJs: 'JavaScript 工作流 (*.js)',
+      workflowFiles: '工作流文件 (*.js, *.json)'
     },
     label: {
       mp4: 'MP4 视频',
@@ -315,7 +317,11 @@ export const zhMain = {
       noCaptchaOnPage: '当前页面未检测到极验验证码弹窗，请先在目标网页点出验证码后再运行',
       targetUrlRequired: '请输入有效的 http/https 目标网址',
       urlNotMatched: '目标网页不符合该工作流的适用网址规则（{{patterns}}）',
-      noMatchingTab: '当前没有匹配规则（{{patterns}}）的已打开网页标签，请先打开目标网页或输入目标网址运行'
+      noMatchingTab: '当前没有匹配规则（{{patterns}}）的已打开网页标签，请先打开目标网页或输入目标网址运行',
+      syntaxError: '工作流脚本语法错误：{{error}}',
+      runFnRequired: '工作流脚本需要导出默认异步函数：export default async function run(ctx) { ... }',
+      maxSubflowDepth: '子工作流嵌套调用超过最大层数（6 层）',
+      newScriptName: '新建工作流'
     },
     tc: {
       needXY: '画布坐标要同时写 x 和 y',

@@ -196,9 +196,41 @@ export type WorkflowParamType = 'text' | 'number' | 'time' | 'time-range' | 'sel
 
 export type WorkflowParam = {
   name: string
+  label?: string
   description?: string
   type: WorkflowParamType
+  defaultValue?: string
+  required?: boolean
   options: string[]
+}
+
+export type WorkflowStepItem = {
+  index: number
+  title: string
+  kind: string
+  line: number
+}
+
+export type ToolSchemaMeta = {
+  name: string
+  group: string
+  description: string
+  inputSchema: Record<string, unknown>
+}
+
+export type WorkflowScript = {
+  id: string
+  slug: string
+  code: string
+  meta: {
+    name: string
+    description: string
+    icon: string
+    matches?: string[]
+    targetMode?: WorkflowTargetMode
+    params: WorkflowParam[]
+  }
+  steps: WorkflowStepItem[]
 }
 
 export type WorkflowTargetMode = 'auto' | 'new-tab' | 'active-page' | 'pure'
@@ -267,6 +299,7 @@ export type ArtifactPreview =
 
 export type WorkflowInfo = {
   id: string
+  slug: string
   name: string
   remark: string
   icon: string
@@ -276,8 +309,10 @@ export type WorkflowInfo = {
   targetMode: Exclude<WorkflowTargetMode, 'auto'>
   declaredTargetMode: WorkflowTargetMode
   site: string
+  stepCount: number
   nodeCount: number
-  graph: { nodes: WorkflowNode[]; edges: WorkflowEdge[] }
+  steps: WorkflowStepItem[]
+  code: string
 }
 
 export type UiState = {
