@@ -9,6 +9,8 @@ import i18n from './i18n'
 type RunLog = {
   id: string
   workflowId: string
+  taskId?: string
+  taskName?: string
   at: number
   ok: boolean
   cancelled?: boolean
@@ -120,14 +122,18 @@ export function RunsPage({ state: external, tabUrl }: { state?: UiState; tabUrl?
           </div>
         )}
 
-        {visible.map((run) => (
-          <ResultWorkbench
-            key={run.id}
-            result={{ ...run, runId: run.id, workflow: run.workflowId }}
-            workflowName={nameOf(run.workflowId)}
-            timestamp={run.at}
-          />
-        ))}
+        {visible.map((run) => {
+          const baseName = nameOf(run.workflowId)
+          const labelName = run.taskName && run.taskName !== baseName ? `${baseName} · ${run.taskName}` : baseName
+          return (
+            <ResultWorkbench
+              key={run.id}
+              result={{ ...run, runId: run.id, workflow: run.workflowId }}
+              workflowName={labelName}
+              timestamp={run.at}
+            />
+          )
+        })}
       </div>
     </div>
   )

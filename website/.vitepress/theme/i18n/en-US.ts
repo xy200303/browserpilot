@@ -3,20 +3,20 @@ import type { zhCN } from './zh-CN'
 
 export const enUS: MessageShape<typeof zhCN> = {
   hero: {
-    notice: { tag: 'v0.23.2', text: 'New page_extract_doc for virtual/Canvas docs, in-session page_fetch uploads, redacted net_log & per-tab downloads' },
-    kicker: 'LOCAL MCP · SDK · WORKFLOW ENGINE',
+    notice: { tag: 'v0.24.0', text: 'Multi-task & full-lifecycle TS .zip plugins, low-latency token-saving automation engine, Cockpit UI & 99 atomic tools' },
+    kicker: 'LOCAL MCP · SDK · MULTI-TASK TS PLUGIN ENGINE',
     title: ['The browser you are signed in to,', 'now driven by your agent.'],
     titleMobile: ['Already signed in,', 'your agent drives.'],
-    sub: 'Sessions stay in isolated local environments. You sign in or pass 2FA once; your AI agent and scripts continue in that exact same window — no second headless browser, no cookie exports, instant human takeover anytime.',
+    sub: 'Sessions stay in isolated local environments. You sign in or pass 2FA once; your AI agent, SDK scripts and compiled .zip plugins continue in that exact same window — no second headless browser, no cookie exports, instant human takeover anytime.',
     cta: {
-      download: 'Download v0.23.2',
+      download: 'Download v0.24.0',
       docs: '60s Quickstart',
       sdk: 'Explore SDKs'
     },
     promptBadge: 'Agent Setup',
     promptCopy: 'Copy Agent Prompt',
     promptCopied: 'Prompt Copied',
-    meta: ['127.0.0.1 Local Only', 'Windows · macOS · Linux', '105 Built-in Tools', 'Light & Dark Themes']
+    meta: ['127.0.0.1 Local Only', 'Windows · macOS · Linux', '99 Atomic Tools', 'Light & Dark Cockpit UI']
   },
   demo: {
     bar: 'BrowserPilot · Live Exam Run · 1280 × 800',
@@ -26,15 +26,15 @@ export const enUS: MessageShape<typeof zhCN> = {
     time: '13s · Real Window · Silent Loop'
   },
   stats: [
-    { value: '105', label: 'Built-in Tools', note: '13 core tools loaded upfront via on-demand search' },
+    { value: '99', label: 'Atomic Tools', note: '14 core tools upfront + two-tier compact search' },
     { value: '3', label: 'Official SDKs', note: 'Python · TypeScript · Go with Playwright ergonomics' },
-    { value: '22', label: 'Workflow Nodes', note: 'record once, replay locally with zero LLM tokens' },
+    { value: '.zip', label: 'Multi-Task Plugins', note: 'lifecycle hooks + persistent storage, zero LLM tokens' },
     { value: '0', label: 'Cloud Relay', note: 'cookies and captures never leave your machine' }
   ],
   bento: {
     eyebrow: 'Architecture',
     title: 'Built from the ground up for <span>human-agent co-driving</span>',
-    lead: 'Combines an everyday desktop browser, a local MCP server, isolated multi-account profiles and a deterministic workflow engine in one process.',
+    lead: 'Combines an everyday desktop browser, a local MCP server, isolated multi-account profiles and a TypeScript .zip plugin runtime in one process.',
     c1: {
       tag: 'Human-in-the-Loop',
       title: 'One window, three explicit control states',
@@ -57,36 +57,36 @@ export const enUS: MessageShape<typeof zhCN> = {
       desc: 'Screenshots carry a 100px grid tuned per-tile via APCA contrast plus crop origin badges, so vision models click exact viewport coordinates without DPR math.'
     },
     c4: {
-      tag: 'Workflow Replay',
-      title: 'Explore once, record into a 22-node workflow',
-      desc: 'Turn a working tool sequence into a portable JSON graph with workflow_record. Replay or batch-run in the main process with zero LLM round-trips.',
-      chips: ['Start / Branch / Loop', 'Click / Fill / Upload', 'Geetest Captcha Node', 'Page Script / Raw CDP', 'Extract & CSV Export']
+      tag: 'Multi-Task TS Plugin Engine',
+      title: 'Multi-task & full-lifecycle TypeScript .zip plugins',
+      desc: 'Declare a suite of site tasks plus onInstall, onUpgrade, onUninstall, beforeTask and afterTask hooks with upgrade-safe ctx.storage, running locally with zero LLM round-trips.',
+      chips: ['tasks[] capability suites', 'Install / Uninstall hooks', 'Upgrade-safe ctx.storage', 'plugin_record TS codegen', '4-channel Result Workbench']
     },
     c5: {
-      tag: 'Captcha & Streaming',
-      title: 'Three-engine slider solver & streaming media pipeline',
-      desc: 'Geetest v4 sliders degrade cleanly across built-in CV, ddddocr and ONNX with human-like trajectories. Save Bilibili, Douyin, YouTube DASH tracks or m3u8 streams in one call.',
-      chips: ['cv → ddddocr → onnx', 'Human-like drag curve', 'DASH two-track merge', 'captureStream fallback']
+      tag: 'Online Docs, Fetch & Media',
+      title: 'Online doc extraction · in-session fetch · streaming media',
+      desc: 'Harvest full Markdown & tables from virtual-scroll or Canvas docs; stream local multipart uploads inside the browser session with zero plaintext cookies; mux DASH tracks into MP4.',
+      chips: ['page_extract_doc harvest', 'page_fetch zero-cookie leak', 'DASH two-track muxing', 'net_recent zero-setup debug']
     },
     c6: {
-      tag: 'Deep Inspection & On-Demand Tools',
-      title: 'On-demand tool discovery · Shadow DOM & OOPIF piercing · Per-tab HTTP mock',
-      desc: 'MCP exposes just 13 core tools upfront and lets agents query the rest via search_tools with full JSON schemas. Locators pierce Shadow DOM and cross-origin iframes, backed by net_mock interception and automatic errorShot evidence.',
-      chips: ['search_tools discovery', 'Shadow DOM / OOPIF pierce', 'net_mock interception', 'Auto errorShot on failure', 'Batched raw CDP']
+      tag: 'Speed & Token-Saving Engine',
+      title: 'Warm CDP leases · incremental page_tree · single-round-trip page_batch',
+      desc: 'MCP exposes 14 core tools upfront and searches the remaining 85 via two-tier compact search_tools. page_tree deduplicates AX nodes with incremental diffs, page_batch runs multi-step flows in 1 call, and MutationObserver waits eliminate polling lag.',
+      chips: ['page_tree incremental diff', 'page_batch 1-call sequences', 'Shadow DOM / OOPIF pierce', 'download_manage scoped saves', '20s warm CDP lease']
     }
   },
   workbench: {
     eyebrow: 'Four Ways to Drive',
     title: 'Prompt an AI agent or write code — <span>against the same live window</span>',
-    lead: 'MCP, official Python / TypeScript / Go SDKs and the bundled cross-platform CLI all speak to the same local endpoint and 105 tools.',
+    lead: 'MCP, official Python / TypeScript / Go SDKs and the bundled cross-platform CLI all speak to the same local endpoint and 99 atomic tools.',
     copy: 'Copy',
     copied: 'Copied',
     install: 'Quickstart'
   },
   how: {
     eyebrow: 'How It Works',
-    title: 'From a one-off prompt <span>to a reusable workflow</span>',
-    lead: 'Let an LLM explore unfamiliar pages once, then lock the steps into a fast, deterministic graph.'
+    title: 'From a one-off prompt <span>to a portable .zip plugin</span>',
+    lead: 'Let an LLM explore unfamiliar pages once, then compile the logic into a fast, typed TypeScript plugin.'
   },
   steps: [
     {
@@ -101,14 +101,14 @@ export const enUS: MessageShape<typeof zhCN> = {
       title: 'Let your agent or SDK take the wheel',
       desc: 'Paste the one-line prompt into Claude Code or Cursor, or run a Python / TS / Go script. Watch it live and take over whenever needed.',
       src: '/shots/agent-mask.png',
-      alt: 'Agent operating overlay with instant take-over button'
+      alt: 'Agent operating HUD overlay with instant take-over and stop buttons'
     },
     {
       n: '03',
-      title: 'Save as a node graph for zero-token replay',
-      desc: 'Store proven flows as JSON workflows, run them from the UI or system scheduler, and inspect outputs, CSVs and failure screenshots.',
+      title: 'Package as a .zip plugin for zero-token replay',
+      desc: 'Bind site URL matches, trigger plugins right from the address-bar quick panel or scheduler, and inspect tables, files and logs inline.',
       src: '/shots/workflow.png',
-      alt: 'Visual 22-node workflow editor canvas'
+      alt: 'Site-matched Page Plugins quick panel and 4-channel Result Workbench'
     }
   ],
   compareSection: {
@@ -138,28 +138,28 @@ export const enUS: MessageShape<typeof zhCN> = {
       hand: 'Zero token cost, high upfront authoring and maintenance.',
       ext: 'Re-runs every step through the LLM — slow and token-heavy.',
       rpa: 'Zero tokens for fixed flows, costly per-seat licensing.',
-      bp: 'Explore with an agent once, then replay saved workflows locally with zero tokens.'
+      bp: 'Explore with an agent once, then run compiled .zip TS plugins locally with zero tokens.'
     },
     {
       scene: 'Developer ergonomics',
       hand: 'Great code libraries, no built-in MCP or visual handoff.',
       ext: 'MCP tools only, no multi-language coding SDKs.',
       rpa: 'Proprietary GUI, poor integration with modern codebases.',
-      bp: 'Local MCP + Playwright-style Python / TS / Go SDKs + cross-platform CLI.'
+      bp: 'Local MCP + Playwright-style Python / TS / Go SDKs + TS plugin template + CLI.'
     }
   ],
   gallery: {
     eyebrow: 'Interface & Specs',
-    title: 'Clean native workspace, <span>transparent local storage</span>',
-    lead: 'Workflow market, visual editor, network capture and run history all live inside tabs — zero background daemons or cloud accounts.',
+    title: 'Refined Cockpit workspace, <span>transparent local storage</span>',
+    lead: 'Plugin center, quick panel, network capture and run history all live inside tabs — zero background daemons or cloud accounts.',
     shots: [
-      { src: '/shots/tasks.png', title: 'Workflow Market & Runner', desc: 'Install community workflows from GitHub in one click, fill typed parameters, or copy an agent prompt.' },
-      { src: '/shots/run-detail.png', title: 'Auditable Run Records', desc: 'Every workflow execution logs status, stopping node, structured outputs, exported CSVs and failure screenshots.' },
-      { src: '/shots/workflow.png', title: '22-Node Visual Canvas', desc: 'Compose navigation, clicks, loops, branches, scripts, raw CDP and captcha solvers as portable JSON.' }
+      { src: '/shots/tasks.png', title: 'Plugin Center & .zip Dropzone', desc: 'Install plugins from the market or drag and drop a compiled .zip archive, fill typed parameters, or copy an agent prompt.' },
+      { src: '/shots/run-detail.png', title: '4-Channel Result Workbench', desc: 'Every plugin run presents structured tables and scalars, inline CSV/image file previews, print logs and failure screenshots.' },
+      { src: '/shots/workflow.png', title: 'Site-Matched Quick Panel', desc: 'Filters installed plugins by Chrome-style URL matches rules for the active tab, with one-click execution and live cancellation.' }
     ],
     specs: [
-      { k: 'Release & Platforms', v: 'v0.23.2 · Windows x64, macOS Apple Silicon (arm64), Linux x64' },
-      { k: 'Core Stack', v: 'Electron 45 · Chromium · React 19 · TypeScript 5 · Chrome DevTools Protocol' },
+      { k: 'Release & Platforms', v: 'v0.24.0 · Windows x64, macOS Apple Silicon (arm64), Linux x64' },
+      { k: 'Core Stack', v: 'Electron 45 · Chromium · React 19 · Tailwind v4 · TypeScript 5 · Chrome DevTools Protocol' },
       { k: 'Security Boundary', v: 'MCP (/mcp) & HTTP API (/api) bind to 127.0.0.1 by default with random Bearer token and Origin validation' },
       { k: 'Resource Control', v: 'Background tab throttling & auto-hibernation (default 4 live tabs per window), configurable headless cap' },
       { k: 'Local Data Path', v: 'Windows %APPDATA%\\BrowserPilot · macOS ~/Library/Application Support/BrowserPilot · Linux ~/.config/BrowserPilot' },
@@ -173,15 +173,15 @@ export const enUS: MessageShape<typeof zhCN> = {
   faqs: [
     {
       q: 'Can the agent accidentally click a payment or delete button?',
-      a: 'Tool calls execute immediately by default. For sensitive steps like checkout, deletion or publishing, insert page_handoff (or a Handoff workflow node): the overlay lifts, raises a prompt banner, and waits for you to finish before continuing.'
+      a: 'Tool calls execute immediately by default. For sensitive steps like checkout, deletion or publishing, call page_handoff in your prompt or plugin code: the overlay lifts, raises a prompt banner, and waits for you to finish before continuing.'
     },
     {
       q: 'Does the Python / TypeScript / Go SDK download another Chromium?',
       a: 'No. launch() attaches to your running or installed BrowserPilot desktop app first so your logins and environments are right there. It only downloads a release archive on clean machines where BrowserPilot is not installed yet.'
     },
     {
-      q: 'Will 105 MCP tools bloat my LLM context window?',
-      a: 'No. BrowserPilot defaults to on-demand search mode: only 13 core tools are advertised initially, while the agent queries any other tool and its schema via search_tools. You can switch back to full mode in Settings anytime.'
+      q: 'Will 99 MCP tools bloat my LLM context window?',
+      a: 'No. BrowserPilot defaults to on-demand search mode: only 14 core tools are advertised initially, and keyword search_tools returns compact parameter summaries until a specific schema is requested. Combined with page_tree incremental diffs and page_batch, token usage stays minimal.'
     },
     {
       q: 'Can it run on a headless Linux server?',
@@ -199,7 +199,7 @@ export const enUS: MessageShape<typeof zhCN> = {
   final: {
     title: 'Install once, <span>hand tedious web work to your agent</span>',
     sub: 'Open BrowserPilot, paste the setup prompt into your coding agent, or attach in three lines of Python, TypeScript or Go.',
-    download: 'Download v0.23.2',
+    download: 'Download v0.24.0',
     docs: 'Read Quickstart',
     footnote: '100% Local · Zero Cloud Upload · Windows / macOS / Linux · © 2026 BrowserPilot'
   }

@@ -54,13 +54,80 @@ function wcOf(tab: TabRuntime): WebContents {
   return current
 }
 
-export async function readTree(tab: TabRuntime): Promise<{ text: string; nodes: AxNode[] }> {
+export type ReadTreeOptions = {
+  mode?: 'full' | 'interactive'
+  viewportOnly?: boolean
+  within?: string
+  diff?: boolean
+  maxLines?: number
+}
+
+const INTERACTIVE_TREE_ROLES = new Set([
+  'button', 'link', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'tab', 'checkbox',
+  'radio', 'switch', 'option', 'treeitem', 'combobox', 'textbox', 'searchbox', 'spinbutton',
+  'slider', 'listbox', 'menubar', 'tablist', 'dialog', 'alertdialog', 'heading', 'form', 'navigation'
+])
+
+export async function readTree(
+  tab: TabRuntime,
+  options: ReadTreeOptions = {}
+): Promise<{ text: string; nodes: AxNode[]; totalNodes: number; diffSummary?: { added: number; unchanged: number; removed: number } }> {
   const wc = wcOf(tab)
-  const flat = await withDebugger(wc, async (dbg) => {
+  let scopedBackendIds: Set<number> | null = null
+  if (options.within || options.viewportOnly) {
+    const withinSel = options.within ? String(options.within).trim() : ''
+    const viewportOnly = Boolean(options.viewportOnly)
+    const ids = (await withDebugger(wc, async (dbg) => {
+      const expr = `(() => {
+        const root = ${withinSel ? `document.querySelector(${JSON.stringify(withinSel)})` : 'document.documentElement'};
+        if (!root) return [];
+        const vw = window.innerWidth || 1280;
+        const vh = window.innerHeight || 800;
+        const els = [root, ...root.querySelectorAll('*')];
+        if (!${viewportOnly}) return els;
+        return els.filter((el) => {
+          const r = el.getBoundingClientRect();
+          return r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw;
+        });
+      })()`
+      const evalRes = (await dbg.sendCommand('Runtime.evaluate', { expression: expr, returnByValue: false })) as {
+        result?: { objectId?: string }
+      }
+      const objId = evalRes.result?.objectId
+      if (!objId) return [] as number[]
+      try {
+        const props = (await dbg.sendCommand('Runtime.getProperties', { objectId: objId, ownProperties: true })) as {
+          result?: Array<{ name: string; value?: { objectId?: string } }>
+        }
+        const elemObjIds = (props.result ?? [])
+          .filter((p) => /^\d+$/.test(p.name) && p.value?.objectId)
+          .slice(0, 1500)
+          .map((p) => p.value!.objectId!)
+        const backendList = await Promise.all(
+          elemObjIds.map((oid) =>
+            dbg
+              .sendCommand('DOM.describeNode', { objectId: oid })
+              .then((d: unknown) => (d as { node?: { backendNodeId?: number } })?.node?.backendNodeId)
+              .catch(() => undefined)
+          )
+        )
+        for (const oid of elemObjIds) {
+          void dbg.sendCommand('Runtime.releaseObject', { objectId: oid }).catch(() => undefined)
+        }
+        return backendList.filter((id): id is number => typeof id === 'number')
+      } finally {
+        await dbg.sendCommand('Runtime.releaseObject', { objectId: objId }).catch(() => undefined)
+      }
+    }).catch(() => null)) as number[] | null
+    if (ids) scopedBackendIds = new Set(ids)
+  }
+
+  const rawNodes = await withDebugger(wc, async (dbg) => {
     await dbg.sendCommand('DOM.getDocument', { depth: 0 })
     const result = (await dbg.sendCommand('Accessibility.getFullAXTree')) as {
       nodes: Array<{
         nodeId: string
+        parentId?: string
         role?: { value?: string }
         name?: { value?: string }
         value?: { value?: string }
@@ -69,28 +136,100 @@ export async function readTree(tab: TabRuntime): Promise<{ text: string; nodes: 
         ignored?: boolean
       }>
     }
-    return (result.nodes ?? [])
-      .filter((node) => !node.ignored && node.role?.value && node.role.value !== 'none' && node.role.value !== 'generic')
-      .map((node) => ({
-        nodeId: node.nodeId,
-        role: node.role?.value ?? '',
-        name: (node.name?.value ?? '').replace(/\s+/g, ' ').trim(),
-        value: node.value?.value ?? '',
-        backendNodeId: node.backendDOMNodeId,
-        childIds: node.childIds ?? []
-      }))
+    return result.nodes ?? []
   })
+
+  const byId = new Map(rawNodes.map((n) => [n.nodeId, n]))
+  const norm = (s: string | undefined): string => (s ?? '').replace(/\s+/g, ' ').trim()
+  const interactiveOnly = options.mode === 'interactive'
+
+  const flat: AxNode[] = []
+  for (const node of rawNodes) {
+    if (node.ignored) continue
+    const role = node.role?.value ?? ''
+    if (!role || role === 'none' || role === 'generic' || role === 'InlineTextBox') continue
+    if (scopedBackendIds && (!node.backendDOMNodeId || !scopedBackendIds.has(node.backendDOMNodeId))) {
+      continue
+    }
+    const name = norm(node.name?.value)
+    const value = node.value?.value ?? ''
+
+    // 默认折叠与祖先同名的 StaticText 复读节点（零信息损失，直减 ~40% 无效 Token）
+    if (role === 'StaticText') {
+      if (!name) continue
+      let dup = false
+      let cur = node.parentId ? byId.get(node.parentId) : undefined
+      for (let d = 0; d < 4 && cur; d += 1) {
+        const pName = norm(cur.name?.value)
+        if (pName && (pName === name || pName.includes(name))) {
+          dup = true
+          break
+        }
+        cur = cur.parentId ? byId.get(cur.parentId) : undefined
+      }
+      if (dup) continue
+    }
+
+    if (interactiveOnly) {
+      const lower = role.toLowerCase()
+      if (!INTERACTIVE_TREE_ROLES.has(lower)) continue
+      if ((lower === 'heading' || lower === 'navigation' || lower === 'form') && !name) continue
+    }
+
+    flat.push({
+      nodeId: node.nodeId,
+      role,
+      name,
+      value,
+      backendNodeId: node.backendDOMNodeId,
+      childIds: node.childIds ?? []
+    })
+  }
+
   tab.refs = new Map()
-  const lines: string[] = []
+  const allEntries: Array<{ line: string; sig: string }> = []
   flat.forEach((node, index) => {
     const ref = `e${index + 1}`
     tab.refs.set(ref, { role: node.role, name: node.name, backendNodeId: node.backendNodeId })
     const bits = [`[${ref}] ${node.role}`]
     if (node.name) bits.push(JSON.stringify(node.name))
     if (node.value) bits.push(`value=${JSON.stringify(node.value)}`)
-    lines.push(bits.join(' '))
+    const sig = `${node.role}\u0000${node.name}\u0000${node.value}`
+    allEntries.push({ line: bits.join(' '), sig })
   })
-  return { text: lines.join('\n'), nodes: flat }
+
+  const prevSigs = tab.lastTreeUrl === tab.url ? tab.lastTreeSignatures : undefined
+  const currentSigs = new Set(allEntries.map((e) => e.sig))
+  tab.lastTreeSignatures = currentSigs
+  tab.lastTreeUrl = tab.url
+
+  let outputLines: string[]
+  let diffSummary: { added: number; unchanged: number; removed: number } | undefined
+  if (options.diff && prevSigs) {
+    const addedLines: string[] = []
+    let unchanged = 0
+    for (const entry of allEntries) {
+      if (prevSigs.has(entry.sig)) unchanged += 1
+      else addedLines.push(`+ ${entry.line}`)
+    }
+    let removed = 0
+    for (const oldSig of prevSigs) {
+      if (!currentSigs.has(oldSig)) removed += 1
+    }
+    diffSummary = { added: addedLines.length, unchanged, removed }
+    outputLines = [`# diff: +${addedLines.length} changed, ${unchanged} unchanged, -${removed} removed`, ...addedLines]
+  } else {
+    outputLines = allEntries.map((e) => e.line)
+  }
+
+  const cap = options.maxLines && options.maxLines > 0 ? Math.min(outputLines.length, Math.floor(options.maxLines)) : outputLines.length
+  const sliced = cap < outputLines.length ? [...outputLines.slice(0, cap), `# ... truncated ${outputLines.length - cap} lines`] : outputLines
+  return {
+    text: sliced.join('\n'),
+    nodes: flat,
+    totalNodes: flat.length,
+    ...(diffSummary ? { diffSummary } : {})
+  }
 }
 
 async function quadBox(tab: TabRuntime, target: AxRef): Promise<{ left: number; top: number; right: number; bottom: number }> {
@@ -158,21 +297,60 @@ const CLICKABLE_ROLES = new Set([
   'radio', 'switch', 'option', 'treeitem', 'combobox', 'textbox', 'searchbox'
 ])
 
-/**
- * 按可访问名称 / 角色在无障碍树里找。按文字点的常常命中 StaticText，
- * 这里往上找最近的可点击祖先，和人在页面上点文字的行为一致。
- */
-async function collectAxMatches(dbg: Electron.Debugger, locator: Locator): Promise<{ total: number; backendNodeIds: number[] }> {
-  await dbg.sendCommand('DOM.getDocument', { depth: 0 })
+const axTreeMemo = new WeakMap<Electron.Debugger, { at: number; nodes: FlatAxNode[] }>()
+
+async function getCachedFullAxTree(dbg: Electron.Debugger): Promise<FlatAxNode[]> {
+  const cached = axTreeMemo.get(dbg)
+  if (cached && Date.now() - cached.at < 120) return cached.nodes
   const tree = (await dbg.sendCommand('Accessibility.getFullAXTree')) as { nodes?: FlatAxNode[] }
   const nodes = tree.nodes ?? []
-  const byId = new Map(nodes.map((node) => [node.nodeId, node]))
+  axTreeMemo.set(dbg, { at: Date.now(), nodes })
+  return nodes
+}
+
+/**
+ * 按可访问名称 / 角色在无障碍树里找。
+ * 优先走 Blink 原生 C++ Accessibility.queryAXTree（2~5ms），模糊子串再走 120ms 短缓存树。
+ */
+async function collectAxMatches(dbg: Electron.Debugger, locator: Locator): Promise<{ total: number; backendNodeIds: number[] }> {
+  const doc = (await dbg.sendCommand('DOM.getDocument', { depth: 0 })) as { root?: { backendNodeId?: number } }
   const norm = (value: string): string => value.replace(/\s+/g, ' ').trim()
-  const hit = (value: string, want: string, mode: 'exact' | 'contains' | undefined): boolean =>
-    mode === 'exact' ? value === want : value.includes(want)
   const roleWant = (locator.role || '').trim().toLowerCase()
   const textWant = locator.text ? norm(locator.text) : ''
   const nameWant = locator.name ? norm(locator.name) : ''
+
+  // Fast C++ path when role is specified and name/text is empty or exact match
+  const exactName =
+    nameWant && locator.nameMatch === 'exact'
+      ? nameWant
+      : !nameWant && textWant && locator.textMatch === 'exact' && roleWant
+        ? textWant
+        : !nameWant && !textWant && roleWant
+          ? ''
+          : null
+
+  if (roleWant && exactName !== null && doc.root?.backendNodeId) {
+    const fast = (await dbg
+      .sendCommand('Accessibility.queryAXTree', {
+        backendNodeId: doc.root.backendNodeId,
+        role: roleWant,
+        ...(exactName ? { accessibleName: exactName } : {})
+      })
+      .catch(() => null)) as { nodes?: FlatAxNode[] } | null
+    if (fast?.nodes) {
+      const picked: number[] = []
+      for (const n of fast.nodes) {
+        if (!n.ignored && n.backendDOMNodeId) picked.push(n.backendDOMNodeId)
+      }
+      const unique = [...new Set(picked)]
+      return { total: unique.length, backendNodeIds: unique.slice(0, MATCH_CAP) }
+    }
+  }
+
+  const nodes = await getCachedFullAxTree(dbg)
+  const byId = new Map(nodes.map((node) => [node.nodeId, node]))
+  const hit = (value: string, want: string, mode: 'exact' | 'contains' | undefined): boolean =>
+    mode === 'exact' ? value === want : value.includes(want)
   const picked: number[] = []
   for (const node of nodes) {
     if (node.ignored) continue
@@ -194,7 +372,11 @@ async function collectAxMatches(dbg: Electron.Debugger, locator: Locator): Promi
   return { total: unique.length, backendNodeIds: unique.slice(0, MATCH_CAP) }
 }
 
-async function collectMatches(dbg: Electron.Debugger, locator: Locator): Promise<{ total: number; backendNodeIds: number[] }> {
+async function collectMatches(
+  dbg: Electron.Debugger,
+  locator: Locator,
+  maxResolve = MATCH_CAP
+): Promise<{ total: number; backendNodeIds: number[] }> {
   if (locator.text || locator.role) return collectAxMatches(dbg, locator)
   if (locator.xpath) {
     const query = locator.xpath.trim()
@@ -203,11 +385,13 @@ async function collectMatches(dbg: Electron.Debugger, locator: Locator): Promise
     const search = (await dbg.sendCommand('DOM.performSearch', { query })) as { searchId: string; resultCount: number }
     try {
       const total = search.resultCount
-      if (!total) return { total: 0, backendNodeIds: [] }
+      if (!total || maxResolve === 0 || (maxResolve === 1 && total !== 1)) {
+        return { total, backendNodeIds: [] }
+      }
       const results = (await dbg.sendCommand('DOM.getSearchResults', {
         searchId: search.searchId,
         fromIndex: 0,
-        toIndex: Math.min(total, MATCH_CAP)
+        toIndex: Math.min(total, maxResolve)
       })) as { nodeIds?: number[] }
       return { total, backendNodeIds: await backendIdsOf(dbg, results.nodeIds ?? []) }
     } finally {
@@ -218,7 +402,10 @@ async function collectMatches(dbg: Electron.Debugger, locator: Locator): Promise
     const doc = (await dbg.sendCommand('DOM.getDocument', { depth: 0 })) as { root: { nodeId: number } }
     const found = (await dbg.sendCommand('DOM.querySelectorAll', { nodeId: doc.root.nodeId, selector: locator.selector })) as { nodeIds?: number[] }
     const nodeIds = found.nodeIds ?? []
-    return { total: nodeIds.length, backendNodeIds: await backendIdsOf(dbg, nodeIds.slice(0, MATCH_CAP)) }
+    if (!nodeIds.length || maxResolve === 0 || (maxResolve === 1 && nodeIds.length !== 1)) {
+      return { total: nodeIds.length, backendNodeIds: [] }
+    }
+    return { total: nodeIds.length, backendNodeIds: await backendIdsOf(dbg, nodeIds.slice(0, maxResolve)) }
   }
   throw new Error(mt('main.page.needLocator'))
 }
@@ -240,9 +427,9 @@ function ambiguousError(count: number, label: string): Error {
 
 export async function resolveLocator(tab: TabRuntime, locator: Locator): Promise<AxRef> {
   return withDebugger(wcOf(tab), async (dbg) => {
-    const found = await collectMatches(dbg, locator)
-    if (found.total === 0 || !found.backendNodeIds[0]) throw new Error(mt('main.page.notFoundLabel', { label: locatorLabel(locator) }))
-    if (found.total !== 1) throw ambiguousError(found.total, locatorLabel(locator))
+    const found = await collectMatches(dbg, locator, 1)
+    if (found.total === 0) throw new Error(mt('main.page.notFoundLabel', { label: locatorLabel(locator) }))
+    if (found.total !== 1 || !found.backendNodeIds[0]) throw ambiguousError(found.total, locatorLabel(locator))
     return axOf(locator, found.backendNodeIds[0])
   })
 }
@@ -596,7 +783,7 @@ async function failWithScene(tab: TabRuntime, locator: Locator, message: string)
 }
 
 export async function clickLocator(tab: TabRuntime, locator: Locator, via: ActVia = 'cdp', until?: Locator, button: 'left' | 'right' = 'left', count = 1): Promise<void> {
-  await ensureActive(tab)
+  await ensureActive(tab, via === 'inject' || via === 'pointer')
   const rounds = until ? 3 : 2
   for (let round = 0; round < rounds; round += 1) {
     try {
@@ -607,12 +794,12 @@ export async function clickLocator(tab: TabRuntime, locator: Locator, via: ActVi
       // 刚切到前台的标签，AX 节点可能还指向旧布局，重解析一次再点
       const stale = !until && round === 0 && isStaleNodeError(error)
       if (!stale && (!until || round === rounds - 1)) await failWithScene(tab, locator, message)
-      await sleep(stale ? 150 : 250)
+      await sleep(stale ? 40 : 120)
       continue
     }
     if (!until) return
     if (await locatorSeen(tab, until, 1_200)) return
-    await sleep(200)
+    await sleep(80)
   }
   const waited = until ? await sceneOf(tab, until).catch(() => '') : ''
   await failWithScene(
@@ -629,8 +816,13 @@ async function focusResolved(tab: TabRuntime, target: AxRef): Promise<void> {
   })
 }
 
-export async function typeLocator(tab: TabRuntime, locator: Locator, text: string, via: ActVia = 'cdp'): Promise<void> {
-  await ensureActive(tab)
+export type TypeOptions = {
+  perKey?: boolean
+  delayMs?: number
+}
+
+export async function typeLocator(tab: TabRuntime, locator: Locator, text: string, via: ActVia = 'cdp', options?: TypeOptions): Promise<void> {
+  await ensureActive(tab, via === 'inject')
   const target = await resolveLocator(tab, locator)
   if (via === 'inject') {
     const wrote = await withDebugger(wcOf(tab), (dbg) => callOnBackend(dbg, target.backendNodeId ?? 0, INJECT_TEXT, [text]))
@@ -639,13 +831,14 @@ export async function typeLocator(tab: TabRuntime, locator: Locator, text: strin
   }
   if (via === 'cdp') {
     await focusResolved(tab, target)
-    await typeByCdp(tab, text)
+    await typeByCdp(tab, text, options)
     return
   }
   await clickKnown(tab, target, 'native')
   const wc = wcOf(tab)
   for (const ch of text) {
     wc.sendInputEvent({ type: 'char', keyCode: ch })
+    if (options?.delayMs && options.delayMs > 0) await sleep(Math.min(500, options.delayMs))
   }
 }
 
@@ -724,33 +917,80 @@ async function matchCount(tab: TabRuntime, locator: Locator): Promise<number> {
     if (deep.total) return deep.total
     return (await crossQuery(tab, locator).catch(() => ({ total: 0, matches: [] as DeepMatch[] }))).total
   }
-  return withDebugger(wcOf(tab), async (dbg) => (await collectMatches(dbg, locator)).total)
+  return withDebugger(wcOf(tab), async (dbg) => (await collectMatches(dbg, locator, 0)).total)
+}
+
+/**
+ * 页面内 MutationObserver 零轮询快路径：CSS / XPath 在同一文档内一旦挂载或移除，当帧立刻返回。
+ * 若中途发生跨页导航导致执行上下文销毁，外层循环会无缝接管。
+ */
+async function observeDomStateOnce(
+  tab: TabRuntime,
+  locator: Locator,
+  wantPresent: boolean,
+  budgetMs: number
+): Promise<'matched' | 'timeout' | 'aborted'> {
+  if (locator.pierce || locator.role || locator.text || (!locator.selector && !locator.xpath)) return 'aborted'
+  const waitMs = Math.max(0, Math.min(budgetMs, 2_500))
+  const source = `(() => new Promise((resolve) => {
+    const sel = ${JSON.stringify(locator.selector || '')};
+    const xp = ${JSON.stringify(locator.xpath || '')};
+    const want = ${wantPresent};
+    const check = () => {
+      try {
+        let hit = false;
+        if (sel) hit = Boolean(document.querySelector(sel));
+        else if (xp) hit = Boolean(document.evaluate(xp, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue);
+        return hit === want;
+      } catch { return false; }
+    };
+    if (check()) { resolve('matched'); return; }
+    if (${waitMs} <= 0) { resolve('timeout'); return; }
+    let done = false;
+    const finish = (v) => {
+      if (done) return;
+      done = true;
+      obs.disconnect();
+      clearTimeout(t);
+      resolve(v);
+    };
+    const obs = new MutationObserver(() => { if (check()) finish('matched'); });
+    const root = document.documentElement || document;
+    obs.observe(root, { childList: true, subtree: true, attributes: true });
+    const t = setTimeout(() => finish(check() ? 'matched' : 'timeout'), ${waitMs});
+  }))()`
+  try {
+    const res = await evalSource(tab, source)
+    return res === 'matched' ? 'matched' : 'timeout'
+  } catch {
+    return 'aborted'
+  }
 }
 
 export async function locatorSeen(tab: TabRuntime, locator: Locator, timeoutMs = 3_000): Promise<boolean> {
   const started = Date.now()
   const limit = Math.max(0, timeoutMs)
+  let delay = 16
   for (;;) {
+    const rem = limit - (Date.now() - started)
+    if (rem > 0 && !locator.pierce && (locator.selector || locator.xpath) && !locator.role && !locator.text) {
+      const observed = await observeDomStateOnce(tab, locator, true, rem)
+      if (observed === 'matched') return true
+      if (observed === 'timeout' && Date.now() - started >= limit) return false
+    }
     try {
-      if (await matchCount(tab, locator) >= 1) return true
+      if ((await matchCount(tab, locator)) >= 1) return true
     } catch {
       /* page still loading, or the node is not in the document yet */
     }
     if (Date.now() - started >= limit) return false
-    await sleep(250)
+    await sleep(Math.min(delay, Math.max(8, limit - (Date.now() - started))))
+    delay = Math.min(180, delay * 2)
   }
 }
 
 export async function waitForLocator(tab: TabRuntime, locator: Locator, timeoutMs = 10_000): Promise<void> {
-  const started = Date.now()
-  while (Date.now() - started < timeoutMs) {
-    try {
-      if (await matchCount(tab, locator) >= 1) return
-    } catch {
-      /* page still loading, or the node is not in the document yet */
-    }
-    await sleep(250)
-  }
+  if (await locatorSeen(tab, locator, timeoutMs)) return
   await failWithScene(tab, locator, mt('main.page.appearTimeout', { label: locatorLabel(locator) }))
 }
 
@@ -790,13 +1030,22 @@ export async function waitForStable(tab: TabRuntime, stableMs: number, timeoutMs
 
 export async function waitForGone(tab: TabRuntime, locator: Locator, timeoutMs = 10_000): Promise<void> {
   const started = Date.now()
+  let delay = 16
   while (Date.now() - started < timeoutMs) {
+    const rem = timeoutMs - (Date.now() - started)
+    if (rem > 0 && !locator.pierce && (locator.selector || locator.xpath) && !locator.role && !locator.text) {
+      const observed = await observeDomStateOnce(tab, locator, false, rem)
+      if (observed === 'matched') return
+      if (observed === 'timeout' && Date.now() - started >= timeoutMs) break
+    }
     try {
       if ((await matchCount(tab, locator)) === 0) return
     } catch {
       /* page still loading */
     }
-    await sleep(250)
+    if (Date.now() - started >= timeoutMs) break
+    await sleep(Math.min(delay, Math.max(8, timeoutMs - (Date.now() - started))))
+    delay = Math.min(180, delay * 2)
   }
   throw new Error(mt('main.page.goneTimeout', { label: locatorLabel(locator) }))
 }
@@ -949,16 +1198,15 @@ let lastVisibility = { tabId: '', at: 0 }
 
 // 窗口被别的窗口完全挡住时，Chromium 会把页面标成 hidden，合成输入会被丢掉。
 // 这时把窗口拉到前面再输入；不然工具会「成功」但页面什么都没发生。
-async function ensurePageVisible(tab: TabRuntime, runtime: { win: Electron.BrowserWindow; headless: boolean }): Promise<void> {
-  const now = Date.now()
-  if (lastVisibility.tabId === tab.id && now - lastVisibility.at < 500) return
-  const state = (await tab.view?.webContents.executeJavaScript('document.visibilityState').catch(() => 'visible')) as string | undefined
-  lastVisibility = { tabId: tab.id, at: Date.now() }
-  if (state !== 'hidden' || runtime.headless) return
-  if (runtime.win.isMinimized()) runtime.win.restore()
-  runtime.win.show()
-  runtime.win.focus()
-  await sleep(150)
+async function ensurePageVisible(_tab: TabRuntime, runtime: { win: Electron.BrowserWindow; headless: boolean }): Promise<void> {
+  if (runtime.headless || runtime.win.isDestroyed()) return
+  if (runtime.win.isMinimized()) {
+    runtime.win.restore()
+    await sleep(32)
+  } else if (!runtime.win.isVisible()) {
+    runtime.win.showInactive()
+    await sleep(16)
+  }
 }
 
 const warmedTabs = new Set<string>()
@@ -967,19 +1215,20 @@ export function forgetTabPageState(tabId: string): void {
   warmedTabs.delete(tabId)
 }
 
-async function ensureActive(tab: TabRuntime): Promise<void> {
+async function ensureActive(tab: TabRuntime, allowBackground = false): Promise<void> {
   const runtime = windows.get(tab.envId)
   if (!runtime) return
-  if (runtime.activeTabId !== tab.id) {
-    bridge.activateTab(tab.id)
-    // 刚切到前台的 view 要等一帧再收输入，否则第一次点击会被丢掉
-    await sleep(200)
-  }
   if (!warmedTabs.has(tab.id)) {
     warmedTabs.add(tab.id)
-    // 新标签的 view 可能还没排过版，先按当前布局摆一次再算坐标
     bridge.layout(runtime.envId)
-    await sleep(150)
+    await sleep(24)
+  }
+  if (allowBackground || runtime.headless) {
+    return
+  }
+  if (runtime.activeTabId !== tab.id) {
+    bridge.activateTab(tab.id)
+    await sleep(36)
   }
   await ensurePageVisible(tab, runtime)
   tab.view?.webContents.focus()
@@ -1237,7 +1486,7 @@ type TypeStep =
   | { kind: 'text'; text: string }
   | { kind: 'key'; ch: string; spec: NonNullable<ReturnType<typeof keySpec>> }
 
-function typeSteps(text: string): TypeStep[] {
+function typeSteps(text: string, perKey = false): TypeStep[] {
   const steps: TypeStep[] = []
   let plain = ''
   const flush = (): void => {
@@ -1246,7 +1495,8 @@ function typeSteps(text: string): TypeStep[] {
     plain = ''
   }
   for (const ch of text) {
-    const spec = keySpec(ch)
+    // 默认仅对控制键（回车、Tab）走真实按键事件，普通英文/数字/符号与中文统一合并为单次 Input.insertText
+    const spec = perKey ? keySpec(ch) : controlKeySpec(ch)
     if (!spec) {
       plain += ch
       continue
@@ -1284,17 +1534,25 @@ async function typeStep(dbg: Electron.Debugger, step: TypeStep): Promise<void> {
   })
 }
 
-async function typeStepsFrom(dbg: Electron.Debugger, steps: TypeStep[], index: number): Promise<void> {
+async function typeStepsFrom(dbg: Electron.Debugger, steps: TypeStep[], index: number, delayMs = 0): Promise<void> {
   const step = steps[index]
   if (!step) return
   await typeStep(dbg, step)
-  await typeStepsFrom(dbg, steps, index + 1)
+  if (delayMs > 0 && index + 1 < steps.length) await sleep(Math.min(500, delayMs))
+  await typeStepsFrom(dbg, steps, index + 1, delayMs)
 }
 
-async function typeByCdp(tab: TabRuntime, text: string): Promise<void> {
+async function typeByCdp(tab: TabRuntime, text: string, options?: TypeOptions): Promise<void> {
   await ensureActive(tab)
-  const steps = typeSteps(text)
-  await withDebugger(wcOf(tab), (dbg) => typeStepsFrom(dbg, steps, 0))
+  const perKey = Boolean(options?.perKey) || Boolean(options?.delayMs && options.delayMs > 0)
+  const steps = typeSteps(text, perKey)
+  await withDebugger(wcOf(tab), (dbg) => typeStepsFrom(dbg, steps, 0, options?.delayMs ?? 0))
+}
+
+function controlKeySpec(ch: string): { key: string; code: string; vk: number; modifiers: number; unmodified: string } | undefined {
+  if (ch === '\n' || ch === '\r') return { key: 'Enter', code: 'Enter', vk: 13, modifiers: 0, unmodified: '\r' }
+  if (ch === '\t') return { key: 'Tab', code: 'Tab', vk: 9, modifiers: 0, unmodified: '\t' }
+  return undefined
 }
 
 function keySpec(ch: string): { key: string; code: string; vk: number; modifiers: number; unmodified: string } | undefined {
@@ -1303,8 +1561,7 @@ function keySpec(ch: string): { key: string; code: string; vk: number; modifiers
   if (ch >= 'A' && ch <= 'Z') return { key: ch, code: `Key${ch}`, vk: ch.charCodeAt(0), modifiers: 8, unmodified: ch.toLowerCase() }
   if (ch >= '0' && ch <= '9') return { key: ch, code: `Digit${ch}`, vk: ch.charCodeAt(0), modifiers: 0, unmodified: ch }
   if (ch === ' ') return { key: ' ', code: 'Space', vk: 32, modifiers: 0, unmodified: ' ' }
-  if (ch === '\n' || ch === '\r') return { key: 'Enter', code: 'Enter', vk: 13, modifiers: 0, unmodified: '\r' }
-  return undefined
+  return controlKeySpec(ch)
 }
 
 export function viewport(tab: TabRuntime): [number, number] {
@@ -1531,14 +1788,30 @@ async function swipeGesture(tab: TabRuntime, via: GestureVia, sx: number, sy: nu
   await runTrack(tab, via, sx, sy, humanTrack(sx, sy, ex, ey))
 }
 
+function linearTrack(sx: number, sy: number, ex: number, ey: number): TrackPoint[] {
+  const dist = Math.hypot(ex - sx, ey - sy)
+  const steps = Math.max(4, Math.min(24, Math.round(dist / 16)))
+  const points: TrackPoint[] = []
+  for (let i = 1; i <= steps; i += 1) {
+    const t = i / steps
+    points.push({
+      x: Math.round((sx + (ex - sx) * t) * 10) / 10,
+      y: Math.round((sy + (ey - sy) * t) * 10) / 10,
+      delay: 6
+    })
+  }
+  return points
+}
+
 export async function dragPage(
   tab: TabRuntime,
   via: GestureVia,
   start: { x: number; y: number },
   dx: number,
-  dy: number
+  dy: number,
+  trackKind: 'human' | 'linear' = 'human'
 ): Promise<{ from: { x: number; y: number }; to: { x: number; y: number } }> {
-  await ensureActive(tab)
+  await ensureActive(tab, via === 'pointer')
   const [width, height] = viewport(tab)
   if (start.x < 0 || start.y < 0 || start.x > width || start.y > height) {
     throw new Error(mt('main.page.dragOutside', { x: Math.round(start.x), y: Math.round(start.y), width, height }))
@@ -1548,7 +1821,8 @@ export async function dragPage(
   const sy = Math.round(start.y)
   const ex = clamp(start.x + dx, width)
   const ey = clamp(start.y + dy, height)
-  await runTrack(tab, via, sx, sy, humanTrack(sx, sy, ex, ey))
+  const pts = trackKind === 'linear' ? linearTrack(sx, sy, ex, ey) : humanTrack(sx, sy, ex, ey)
+  await runTrack(tab, via, sx, sy, pts)
   return { from: { x: sx, y: sy }, to: { x: ex, y: ey } }
 }
 
@@ -1709,7 +1983,10 @@ export function waitForLoad(wc: WebContents, timeoutMs = 30_000): Promise<void> 
   })
 }
 
-function waitForNextLoad(wc: WebContents, timeoutMs = 30_000): Promise<void> {
+export type WaitUntilMode = 'none' | 'commit' | 'domcontentloaded' | 'load'
+
+function waitForNextLoad(wc: WebContents, timeoutMs = 30_000, waitUntil: WaitUntilMode = 'domcontentloaded'): Promise<void> {
+  if (waitUntil === 'none') return Promise.resolve()
   return new Promise((resolve, reject) => {
     if (wc.isDestroyed()) {
       reject(new Error(mt('main.page.pageDisconnected')))
@@ -1724,6 +2001,12 @@ function waitForNextLoad(wc: WebContents, timeoutMs = 30_000): Promise<void> {
     const onStart = (): void => {
       started = true
     }
+    const onCommit = (): void => {
+      if (waitUntil === 'commit') {
+        cleanup()
+        resolve()
+      }
+    }
     const onStop = (): void => {
       if (!started) return
       cleanup()
@@ -1733,15 +2016,21 @@ function waitForNextLoad(wc: WebContents, timeoutMs = 30_000): Promise<void> {
       cleanup()
       reject(new Error(mt('main.page.pageDisconnected')))
     }
-    // 重页面（广告、长连接）did-stop-loading 可能一直不来：dom-ready 后静置一下就放行
     const onDomReady = (): void => {
-      if (!started || domTimer) return
+      if (!started) return
+      if (waitUntil === 'domcontentloaded') {
+        cleanup()
+        resolve()
+        return
+      }
+      if (domTimer) return
       domTimer = setTimeout(() => {
         cleanup()
         resolve()
       }, 1_200)
     }
     wc.on('dom-ready', onDomReady)
+    wc.on('did-navigate', onCommit)
     const onFail = (_event: unknown, code: number, desc: string, _url: string, isMainFrame: boolean): void => {
       if (!isMainFrame || code === -3) return
       if (!started) return
@@ -1752,6 +2041,7 @@ function waitForNextLoad(wc: WebContents, timeoutMs = 30_000): Promise<void> {
       clearTimeout(timer)
       if (domTimer) clearTimeout(domTimer)
       wc.removeListener('did-start-loading', onStart)
+      wc.removeListener('did-navigate', onCommit)
       wc.removeListener('did-stop-loading', onStop)
       wc.removeListener('did-fail-load', onFail)
       wc.removeListener('dom-ready', onDomReady)
@@ -1804,11 +2094,15 @@ export function settleNavigation(tab: TabRuntime, quietMs = 500, timeoutMs = 15_
   })
 }
 
-export async function navigate(tab: TabRuntime, url: string): Promise<void> {
+export async function navigate(tab: TabRuntime, url: string, waitUntil: WaitUntilMode = 'domcontentloaded'): Promise<void> {
   const wc = wcOf(tab)
   const target = normalizeUrl(url)
-  const pending = waitForNextLoad(wc)
-  await wc.loadURL(target).catch(() => undefined)
+  if (waitUntil === 'none') {
+    void wc.loadURL(target).catch(() => undefined)
+    return
+  }
+  const pending = waitForNextLoad(wc, 30_000, waitUntil)
+  void wc.loadURL(target).catch(() => undefined)
   await pending
 }
 
@@ -1832,21 +2126,28 @@ export function encodeShotPreview(image: Electron.NativeImage, rawBytes: Buffer,
   return { mimeType: 'image/png', data: rawBytes.toString('base64'), bytes: rawBytes.length }
 }
 
+export type ScreenshotExtraOptions = {
+  format?: 'jpeg' | 'png'
+  returnImage?: boolean
+}
+
 export async function screenshot(
   tab: TabRuntime,
   dir: string,
   grid = 100,
-  edgeOnly = false
+  edgeOnly = false,
+  extra: ScreenshotExtraOptions = {}
 ): Promise<{ path: string; width: number; height: number; bytes: number; image?: ShotImagePayload; origin: { x: number; y: number }; coordinateSpace: 'viewport'; shot: ShotRef }> {
   await ensureActive(tab)
-  return captureFull(tab, dir, grid, edgeOnly)
+  return captureFull(tab, dir, grid, edgeOnly, extra)
 }
 
 async function captureFull(
   tab: TabRuntime,
   dir: string,
   grid = 0,
-  edgeOnly = false
+  edgeOnly = false,
+  extra: ScreenshotExtraOptions = {}
 ): Promise<{ path: string; width: number; height: number; bytes: number; image?: ShotImagePayload; origin: { x: number; y: number }; coordinateSpace: 'viewport'; shot: ShotRef }> {
   const wc = wcOf(tab)
   const reveal = (): void => {
@@ -1858,7 +2159,7 @@ async function captureFull(
   reveal()
   let image: Electron.NativeImage | undefined
   let lastError: unknown
-  for (let attempt = 0; attempt < 8; attempt += 1) {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
     try {
       image = await wc.capturePage()
       if (!image.isEmpty()) break
@@ -1868,7 +2169,7 @@ async function captureFull(
       image = undefined
     }
     reveal()
-    await sleep(250)
+    await sleep(60)
   }
   if (!image) {
     // 窗口被完全遮住时 capturePage 会一直失败，改走合成器截图
@@ -1888,29 +2189,28 @@ async function captureFull(
   if (viewBounds) image = atCssSize(image, viewBounds.width, viewBounds.height)
   let output = image
   if (grid > 0) {
-    const runtime = windows.get(tab.envId)
     const bounds = tab.view?.getBounds()
     const size = image.getSize()
-    if (runtime) {
-      output = await renderGrid(runtime.win.webContents, image, {
-        step: grid,
-        edgeOnly,
-        spanWidth: bounds?.width || size.width,
-        spanHeight: bounds?.height || size.height
-      })
-    }
+    output = await renderGrid(null, image, {
+      step: grid,
+      edgeOnly,
+      spanWidth: bounds?.width || size.width,
+      spanHeight: bounds?.height || size.height
+    })
   }
   const size = output.getSize()
   await mkdir(dir, { recursive: true })
-  const path = join(dir, `${createId('shot')}.png`)
-  const png = output.toPNG()
-  await writeFile(path, png)
+  const jpeg = extra.format ? extra.format === 'jpeg' : grid > 0
+  const path = join(dir, `${createId('shot')}.${jpeg ? 'jpg' : 'png'}`)
+  const encoded = jpeg ? output.toJPEG(84) : output.toPNG()
+  await writeFile(path, encoded)
+  const returnImage = extra.returnImage !== false
   return {
     path,
     width: size.width,
     height: size.height,
-    bytes: png.length,
-    image: encodeShotPreview(output, png),
+    bytes: encoded.length,
+    ...(returnImage ? { image: encodeShotPreview(output, encoded, jpeg) } : {}),
     origin: { x: 0, y: 0 },
     coordinateSpace: 'viewport',
     shot: { width: size.width, height: size.height }
@@ -2770,7 +3070,8 @@ export async function screenshotRegion(
   target: { locator?: Locator; rect?: { x: number; y: number; width: number; height: number } },
   dir: string,
   grid = 100,
-  edgeOnly = false
+  edgeOnly = false,
+  extra: ScreenshotExtraOptions = {}
 ): Promise<{
   path: string
   width: number
@@ -2796,7 +3097,7 @@ export async function screenshotRegion(
     rect = await withDebugger(wc, async (dbg) => {
       const backendNodeId = await backendFor(dbg, found)
       await scrollNodeIntoView(dbg, backendNodeId)
-      await sleep(150)
+      await sleep(40)
       const box = (await dbg.sendCommand('DOM.getBoxModel', { backendNodeId }).catch(() => undefined)) as
         | { model?: { content: number[] } }
         | undefined
@@ -2811,7 +3112,7 @@ export async function screenshotRegion(
   }
   if (!rect) {
     if (target.locator) throw new Error(mt('main.page.regionInvisible'))
-    const shot = await screenshot(tab, dir, grid, edgeOnly)
+    const shot = await screenshot(tab, dir, grid, edgeOnly, extra)
     return { ...shot, x: 0, y: 0, full: true }
   }
   const [vw, vh] = viewport(tab)
@@ -2849,29 +3150,28 @@ export async function screenshotRegion(
     image = atCssSize(image, width, height)
     let output = image
     if (grid > 0) {
-      const runtime = windows.get(tab.envId)
-      if (runtime) {
-        output = await renderGrid(runtime.win.webContents, image, {
-          step: grid,
-          originX: x,
-          originY: y,
-          showOrigin: true,
-          edgeOnly,
-          spanWidth: width,
-          spanHeight: height
-        })
-      }
+      output = await renderGrid(null, image, {
+        step: grid,
+        originX: x,
+        originY: y,
+        showOrigin: true,
+        edgeOnly,
+        spanWidth: width,
+        spanHeight: height
+      })
     }
     await mkdir(dir, { recursive: true })
-    const path = join(dir, `${createId('shot')}.png`)
-    const png = output.toPNG()
-    await writeFile(path, png)
+    const jpeg = extra.format ? extra.format === 'jpeg' : grid > 0
+    const path = join(dir, `${createId('shot')}.${jpeg ? 'jpg' : 'png'}`)
+    const encoded = jpeg ? output.toJPEG(84) : output.toPNG()
+    await writeFile(path, encoded)
+    const returnImage = extra.returnImage !== false
     return {
       path,
       width: output.getSize().width,
       height: output.getSize().height,
-      bytes: png.length,
-      image: encodeShotPreview(output, png),
+      bytes: encoded.length,
+      ...(returnImage ? { image: encodeShotPreview(output, encoded, jpeg) } : {}),
       x,
       y,
       full: false,

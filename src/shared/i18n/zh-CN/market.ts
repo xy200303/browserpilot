@@ -11,7 +11,9 @@ export const zhMarket = {
     runs: '运行记录',
     timeFrom: '开始',
     timeTo: '结束',
-    timeSeparator: '至'
+    timeSeparator: '至',
+    selectTask: '选择执行任务',
+    tasksCount: '{{count}} 个任务'
   },
   marketPage: {
     all: '全部',

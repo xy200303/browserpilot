@@ -13,8 +13,10 @@ import {
   exportWorkflow,
   findWorkflow,
   importWorkflow,
-  installPluginZipBuffer,
+  installPluginZipBufferWithLifecycle,
+  resolvePluginTask,
   runWorkflow,
+  splitPluginTaskRef,
   workflowParams
 } from './services/RecordService'
 import { openArtifactFile, previewArtifact, revealArtifactFile } from './services/ArtifactService'
@@ -288,20 +290,20 @@ export function wireIpc(): void {
     }
     const picked = runtime ? await dialog.showOpenDialog(runtime.win, options) : await dialog.showOpenDialog(options)
     if (picked.canceled || !picked.filePaths[0]) return { canceled: true }
-    const saved = importWorkflow(picked.filePaths[0])
+    const receipt = await importWorkflow(picked.filePaths[0])
     broadcast()
-    return { canceled: false, workflow: saved.id, name: saved.manifest.name }
+    return { canceled: false, workflow: receipt.plugin.id, name: receipt.plugin.manifest.name, lifecycle: receipt.lifecycle }
   })
 
-  ipcMain.handle('workflow:importBytes', (_event, input: { bytes: Uint8Array; name?: string }) => {
+  ipcMain.handle('workflow:importBytes', async (_event, input: { bytes: Uint8Array; name?: string }) => {
     if (!input?.bytes?.byteLength) throw new Error(mt('main.wf.emptyFile'))
-    const saved = installPluginZipBuffer(Buffer.from(input.bytes), { onConflict: 'overwrite' })
+    const receipt = await installPluginZipBufferWithLifecycle(Buffer.from(input.bytes), { onConflict: 'overwrite' })
     broadcast()
-    return { workflow: saved.id, name: saved.manifest.name }
+    return { workflow: receipt.plugin.id, name: receipt.plugin.manifest.name, lifecycle: receipt.lifecycle }
   })
 
-  ipcMain.handle('workflow:delete', (_event, id: string) => {
-    const removed = deleteWorkflow(id)
+  ipcMain.handle('workflow:delete', async (_event, id: string) => {
+    const removed = await deleteWorkflow(id)
     closeWorkflowPages(removed.id)
     broadcast()
     return removed
@@ -322,13 +324,16 @@ export function wireIpc(): void {
 
   ipcMain.handle(
     'workflow:run',
-    async (event, input: { workflow: string; inputs?: Record<string, string>; target?: WorkflowRunTarget }) => {
+    async (event, input: { workflow: string; task?: string; inputs?: Record<string, string>; target?: WorkflowRunTarget }) => {
       const runtime = windowFromSender(event.sender)
       const envId = runtime?.envId || DEFAULT_ENV
-      const appItem = findWorkflow(input.workflow)
+      const { pluginKey, taskKey } = splitPluginTaskRef(input.workflow, input.task)
+      const appItem = findWorkflow(pluginKey)
+      const selectedTask = resolvePluginTask(appItem, taskKey)
       const spec = inferPluginSpec({
-        declaredMatches: appItem.manifest.matches,
-        declaredTargetMode: appItem.manifest.targetMode
+        declaredMatches: selectedTask.matches && selectedTask.matches.length > 0 ? selectedTask.matches : appItem.manifest.matches,
+        declaredTargetMode: selectedTask.targetMode ?? appItem.manifest.targetMode,
+        declaredSite: appItem.manifest.site
       })
       const requestedMode = input.target?.mode
       const mode =
@@ -354,7 +359,7 @@ export function wireIpc(): void {
           userTookOver: false,
           refs: new Map()
         }
-        return runWorkflow(stub, appItem, input.inputs ?? {}, { pure: true })
+        return runWorkflow(stub, appItem, input.inputs ?? {}, { task: selectedTask.id, pure: true })
       }
 
       const win = openEnvironment(envId, windows.get(envId)?.headless ?? false)
@@ -414,7 +419,7 @@ export function wireIpc(): void {
       }
 
       try {
-        const result = await runWorkflow(targetTab, appItem, input.inputs ?? {})
+        const result = await runWorkflow(targetTab, appItem, input.inputs ?? {}, { task: selectedTask.id })
         if (targetTab.control === 'agent') shareControl(targetTab, false)
         return result
       } catch (error) {
@@ -438,12 +443,23 @@ export function wireIpc(): void {
   ipcMain.handle('artifact:open', (_event, filePath: string) => openArtifactFile(String(filePath || '')))
   ipcMain.handle('artifact:show', (_event, filePath: string) => revealArtifactFile(String(filePath || '')))
 
-  ipcMain.handle('workflow:agent', (_event, id: string) => {
+  ipcMain.handle('workflow:agent', (_event, raw: string | { id: string; task?: string }) => {
+    const id = typeof raw === 'string' ? raw : raw.id
+    const requestedTask = typeof raw === 'object' ? raw.task : undefined
     const appItem = findWorkflow(id)
-    const params = workflowParams(appItem)
+    const selectedTask =
+      requestedTask || appItem.manifest.tasks.length === 1 || appItem.manifest.defaultTask
+        ? resolvePluginTask(appItem, requestedTask)
+        : appItem.manifest.tasks[0]
+    const multi = appItem.manifest.tasks.length > 1
+    const params = selectedTask ? selectedTask.params : workflowParams(appItem)
     const lines = [
-      mt('main.agent.runInstalled', { name: appItem.manifest.name }),
-      mt('main.agent.runHint', { name: appItem.manifest.name }),
+      multi && selectedTask
+        ? mt('main.agent.runInstalledTask', { name: appItem.manifest.name, taskName: selectedTask.name, task: selectedTask.id })
+        : mt('main.agent.runInstalled', { name: appItem.manifest.name }),
+      multi && selectedTask
+        ? mt('main.agent.runHintTask', { name: appItem.manifest.name, task: selectedTask.id })
+        : mt('main.agent.runHint', { name: appItem.manifest.name }),
       params.length
         ? mt('main.agent.inputs', { list: params.map((item) => `${item.name} (${paramHint(item)}): `).join('\n') })
         : mt('main.agent.noParams'),
@@ -462,8 +478,8 @@ export function wireIpc(): void {
   ipcMain.handle('menu:screen', async (event) => {
     const runtime = windowFromSender(event.sender)
     if (!runtime) return
-    if (runtime.screenRecording) return callTool('screen', { env: runtime.envId, action: 'stop' })
-    return callTool('screen', { env: runtime.envId, action: 'start' })
+    if (runtime.screenRecording) return callTool('window_record', { env: runtime.envId, action: 'stop' })
+    return callTool('window_record', { env: runtime.envId, action: 'start' })
   })
 
   ipcMain.handle('menu:settings', (event) => {

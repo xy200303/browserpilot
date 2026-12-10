@@ -316,7 +316,15 @@ export function AddressBar({
   const isWebPage = active?.kind === 'page' && isHttpWebUrl(active.url)
   const matchedWorkflowsCount = useMemo(() => {
     if (!isWebPage || !active) return 0
-    return state.workflows.filter((wf) => wf.matches.length > 0 && urlMatchesAny(active.url, wf.matches)).length
+    let total = 0
+    for (const wf of state.workflows) {
+      if (wf.tasks && wf.tasks.length > 0) {
+        total += wf.tasks.filter((t) => t.matches.length > 0 && urlMatchesAny(active.url, t.matches)).length
+      } else if (wf.matches.length > 0 && urlMatchesAny(active.url, wf.matches)) {
+        total += 1
+      }
+    }
+    return total
   }, [isWebPage, active, state.workflows])
   const activeWorkflowRun = useMemo(() => {
     if (!state.activeRuns?.length) return undefined

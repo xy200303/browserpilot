@@ -254,10 +254,13 @@ func TestCombatToolsFetchExtractNetLogExpectDownload(t *testing.T) {
 			"page_extract_doc": func(args map[string]any, _ []fakeCall) (map[string]any, error) {
 				return map[string]any{"strategy": "virtual_scroll", "markdown": "# Spec"}, nil
 			},
-			"net_log": func(args map[string]any, _ []fakeCall) (map[string]any, error) {
-				return map[string]any{"recording": true, "entries": []any{map[string]any{"status": 403}}}, nil
+			"net_recent": func(args map[string]any, _ []fakeCall) (map[string]any, error) {
+				return map[string]any{"recording": false, "entries": []any{map[string]any{"status": 403}}}, nil
 			},
-			"download": func(args map[string]any, _ []fakeCall) (map[string]any, error) {
+			"plugin_run": func(args map[string]any, _ []fakeCall) (map[string]any, error) {
+				return map[string]any{"plugin": args["plugin"], "taskId": args["task"]}, nil
+			},
+			"download_manage": func(args map[string]any, _ []fakeCall) (map[string]any, error) {
 				if args["action"] == "expect" {
 					return map[string]any{"expectId": "exp-go-1", "savePath": args["path"]}, nil
 				}
@@ -285,9 +288,13 @@ func TestCombatToolsFetchExtractNetLogExpectDownload(t *testing.T) {
 	if err != nil || stringField(docRes, "markdown") != "# Spec" {
 		t.Fatalf("ExtractDoc 失败：%v %#v", err, docRes)
 	}
-	logRes, err := bp.Net().Log(ctx, page, map[string]any{"status": "error"})
+	logRes, err := bp.Net().Recent(ctx, page, map[string]any{"status": "error"})
 	if err != nil || len(mapList(logRes["entries"])) != 1 {
-		t.Fatalf("Net.Log 失败：%v %#v", err, logRes)
+		t.Fatalf("Net.Recent 失败：%v %#v", err, logRes)
+	}
+	runRes, err := bp.Plugins().RunTask(ctx, "wechat-mp", "draft-article", map[string]any{"title": "周报"})
+	if err != nil || stringField(runRes, "taskId") != "draft-article" {
+		t.Fatalf("Plugins.RunTask 失败：%v %#v", err, runRes)
 	}
 	dlRes, err := page.ExpectDownload(ctx, `D:\report.xlsx`, func(c context.Context) error {
 		return page.Click(c, "#export")

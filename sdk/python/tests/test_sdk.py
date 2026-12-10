@@ -90,7 +90,12 @@ def _default_handlers():
         'page_inspect': lambda args, calls: {'ok': True, 'text': '按钮文字'},
         'page_source': lambda args, calls: {'ok': True, 'html': '<html></html>'},
         'page_script': lambda args, calls: {'ok': True, 'value': 42},
-        'page_snapshot': lambda args, calls: {'ok': True, 'snapshot': 'button 登录'},
+        'page_tree': lambda args, calls: {'ok': True, 'tree': 'button 登录'},
+        'page_batch': lambda args, calls: {
+            'ok': True,
+            'completed': len(args.get('steps') or []),
+            'tree': 'button 登录' if args.get('finalTree') else None,
+        },
         'page_console': lambda args, calls: {'ok': True, 'messages': [{'level': 'error', 'message': 'boom'}]},
         'page_screenshot': lambda args, calls: {
             'ok': True,
@@ -414,7 +419,7 @@ class ActionMappingTest(SdkTest):
         calls = {call['name']: call['args'] for call in server.calls if call['name'] != 'page_scroll'}
         self.assertEqual(calls['page_select'], {'tabId': 'tab-test', 'selector': '#city', 'option': '北京'})
         self.assertEqual(calls['page_key'], {'tabId': 'tab-test', 'shortcut': 'Control+Enter'})
-        self.assertEqual(calls['page_wait_load'], {'tabId': 'tab-test', 'timeout': 7})
+        self.assertEqual(calls['page_wait'], {'tabId': 'tab-test', 'state': 'load', 'timeout': 7})
 
         scrolls = [call['args'] for call in server.calls if call['name'] == 'page_scroll']
         self.assertEqual(scrolls[0], {'tabId': 'tab-test', 'direction': 'up', 'untilSelector': '#footer'})
@@ -439,11 +444,12 @@ class WaitTest(SdkTest):
         self.assertEqual(server.calls[0]['args']['state'], 'appear')
         self.assertEqual(server.calls[0]['args']['timeout'], 3)
 
-    def test_wait_for_role_polls_snapshot(self):
+    def test_wait_for_role_polls_tree(self):
         server = self.serve()
         page = self.page(server)
         page.get_by_role('button', name='登录').wait_for()
-        self.assertEqual(server.calls[0]['name'], 'page_snapshot')
+        self.assertEqual(server.calls[0]['name'], 'page_tree')
+        self.assertEqual(server.calls[0]['args']['mode'], 'interactive')
 
     def test_wait_for_label_has_no_channel(self):
         server = self.serve()
@@ -520,11 +526,13 @@ class ReadTest(SdkTest):
         with self.assertRaises(NotFoundError):
             page.text_content(page.get_by_role('button', name='登录'))
 
-    def test_page_content_snapshot_evaluate_console(self):
+    def test_page_content_tree_batch_evaluate_console(self):
         server = self.serve()
         page = self.page(server)
         self.assertEqual(page.content(), '<html></html>')
-        self.assertEqual(page.snapshot(), 'button 登录')
+        self.assertEqual(page.tree(mode='interactive'), 'button 登录')
+        batch_res = page.batch([{'tool': 'page_click', 'args': {'selector': '#ok'}}], final_tree='interactive')
+        self.assertEqual(batch_res['completed'], 1)
         self.assertEqual(page.evaluate('1+1'), 42)
         self.assertEqual(page.console_logs(), [{'level': 'error', 'message': 'boom'}])
         self.assertEqual(page.console_logs(clear=True), [])
@@ -757,14 +765,14 @@ class EventTest(SdkTest):
         page = self.page(server)
         seen = []
         off = page.on('response', lambda event: seen.append(event.payload.get('url')))
-        self.assertEqual(self.names(server).count('net_start'), 1)
+        self.assertEqual(self.names(server).count('net_capture_start'), 1)
 
         server.push_event('net.response', {'url': 'https://a.test/api', 'status': 200})
         wait_until(lambda: len(seen) == 1)
         self.assertEqual(seen[0], 'https://a.test/api')
 
         off()
-        wait_until(lambda: 'net_stop' in self.names(server))
+        wait_until(lambda: 'net_capture_stop' in self.names(server))
         server.push_event('net.response', {'url': 'https://a.test/late', 'status': 200})
         time.sleep(0.3)
         self.assertEqual(seen, ['https://a.test/api'], 'off() 之后不该再收到事件')
@@ -778,7 +786,7 @@ class EventTest(SdkTest):
         wait_until(lambda: len(seen) == 1)
         self.assertEqual(seen, ['hello'])
         off()
-        self.assertNotIn('net_start', self.names(server))
+        self.assertNotIn('net_capture_start', self.names(server))
 
     def test_wait_for_response_matches_url(self):
         server = self.serve()
@@ -786,8 +794,8 @@ class EventTest(SdkTest):
         server.push_event('net.response', {'url': 'https://a.test/api/user', 'status': 201})
         record = page.wait_for_response('api/user', timeout=2)
         self.assertEqual(record.payload['status'], 201)
-        self.assertIn('net_start', self.names(server))
-        self.assertIn('net_stop', self.names(server))
+        self.assertIn('net_capture_start', self.names(server))
+        self.assertIn('net_capture_stop', self.names(server))
 
     def test_wait_for_response_accepts_regex(self):
         server = self.serve()
@@ -803,7 +811,7 @@ class EventTest(SdkTest):
         with self.assertRaises(NotFoundError):
             page.wait_for_response('never', timeout=0.4)
         self.assertLess(time.monotonic() - started, 2.5, '超时释放太慢')
-        self.assertIn('net_stop', self.names(server))
+        self.assertIn('net_capture_stop', self.names(server))
 
     def test_capture_is_reference_counted(self):
         server = self.serve()
@@ -812,20 +820,20 @@ class EventTest(SdkTest):
         second = []
         off_first = page.on('response', lambda event: first.append(event.payload.get('url')))
         off_second = page.on('response', lambda event: second.append(event.payload.get('url')))
-        self.assertEqual(self.names(server).count('net_start'), 1)
+        self.assertEqual(self.names(server).count('net_capture_start'), 1)
 
         server.push_event('net.response', {'url': 'https://a.test/one'})
         wait_until(lambda: len(first) == 1 and len(second) == 1)
 
         off_first()
         time.sleep(0.3)
-        self.assertNotIn('net_stop', self.names(server), '还有一路订阅，不该关抓包')
+        self.assertNotIn('net_capture_stop', self.names(server), '还有一路订阅，不该关抓包')
 
         server.push_event('net.response', {'url': 'https://a.test/two'})
         wait_until(lambda: len(second) == 2)
 
         off_second()
-        wait_until(lambda: 'net_stop' in self.names(server))
+        wait_until(lambda: 'net_capture_stop' in self.names(server))
 
     def test_unknown_event_is_rejected(self):
         server = self.serve()
@@ -1288,11 +1296,15 @@ class ClientExtrasTest(SdkTest):
             'markdown': '# 任务书\n\n| A | B |',
             'tables': [[['A', 'B']]],
         }
-        handlers['net_log'] = lambda args, _calls: {
+        handlers['net_recent'] = lambda args, _calls: {
             'ok': True,
-            'recording': True,
-            'autoStarted': False,
+            'recording': False,
             'entries': [{'id': 'req-1', 'url': 'https://api.example.com/submit', 'status': 403}],
+        }
+        handlers['plugin_run'] = lambda args, _calls: {
+            'ok': True,
+            'plugin': args['plugin'],
+            'taskId': args.get('task') or 'default',
         }
 
         def fake_download(args, _calls):
@@ -1311,7 +1323,7 @@ class ClientExtrasTest(SdkTest):
                 }
             return {'ok': True, 'downloads': []}
 
-        handlers['download'] = fake_download
+        handlers['download_manage'] = fake_download
         server = self.serve(handlers=handlers)
         bp = launch(endpoint=server.endpoint)
         self.addCleanup(bp.close)
@@ -1328,8 +1340,11 @@ class ClientExtrasTest(SdkTest):
         doc = page.extract_doc(max_steps=40)
         self.assertIn('# 任务书', doc['markdown'])
 
-        log_res = bp.net.log(page, filter='submit', status='error')
+        log_res = bp.net.recent(page, filter='submit', status='error')
         self.assertEqual(len(log_res['entries']), 1)
+
+        run_res = bp.plugins.run('wechat-mp', {'title': '周报'}, task='draft-article')
+        self.assertEqual(run_res['taskId'], 'draft-article')
 
         with page.expect_download(r'D:\tasks\out.xlsx') as dl:
             page.click('#export')

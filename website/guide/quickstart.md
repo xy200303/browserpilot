@@ -53,8 +53,8 @@ Linux:   ~/.config/BrowserPilot/mcp.json
 }
 ```
 
-::: tip 工具按需加载，不撑爆上下文
-BrowserPilot 内置 **105 个工具**，但默认开启「按需检索（`search`）」模式：初始只向模型暴露 13 个核心工具，其余工具由 Agent 调用 `search_tools` 按关键词即时检索并获取完整参数 Schema。你也可以在 **设置 → 通用 → 工具列表** 切回「全部」。
+::: tip 工具按需加载与两级检索，不撑爆上下文
+BrowserPilot 内置 **99 个原子工具**，默认开启「按需检索（`search`）」模式：初始只向模型暴露 14 个核心工具（含无障碍树 `page_tree` 与批量执行 `page_batch`），其余 85 个工具由 Agent 调用 `search_tools` 检索——关键词查询先返回紧凑参数摘要，指定 `name` 再返回完整 Schema。你也可以在 **设置 → 通用 → 工具列表** 切回「全部」。
 :::
 
 ## 第四步：跑通第一个任务
@@ -79,17 +79,17 @@ page_unlock   {}
 
 注意 `page_script` 的 `source` 是一段 **JavaScript 表达式**（多条语句请用 IIFE `(() => { ... })()` 包裹）。
 
-### 方式 B：在界面里一键安装并运行工作流
+### 方式 B：在界面里一键安装或拖入 `.zip` 插件运行
 
-1. 点击地址栏右侧的「**工作流**」按钮打开工作流市场。
-2. 在在线目录里挑一条工作流点加号安装，切到「已安装」。
-3. 填入开始节点声明的参数，点「**执行**」（或点「交给 Agent」复制调用说明）。
-4. 跑完后打开「**运行记录**」，即可查看输出、导出文件与耗时。
+1. 点击地址栏右侧的「**插件**」按钮打开当前页插件快捷面板，或进入插件中心。
+2. 从在线目录一键安装，或点「**安装插件包**」将本机编译好的 `.zip` 插件包拖入投递区。
+3. 填入 `manifest.json` 声明的参数并选择目标网页，点「**执行**」（或点「交给 Agent」复制调用说明）。
+4. 运行结果会在四通道工作台内联展示（结构化表格/数值、产物文件预览、打印日志、JSON），也可在「**运行记录**」随时回看。
 
 ## 操作时界面会发生什么
 
-- **防误触遮罩（`agent`）**：Agent 操作期间页面会盖上「Agent 正在操作浏览器」遮罩；你随时点中央的「**接管**」就能立刻拿回控制权，状态切为 `shared`，任务不会报错中断。
-- **人工交接（`handoff`）**：遇到扫码、短信或支付确认时，Agent 调 `page_handoff`（或工作流走到「交接」节点），遮罩自动收起并在顶部给出提示，等你完成后自动继续。
+- **防误触遮罩（`agent`）**：Agent 操作期间页面会盖上护栏与底部悬浮舱；你随时点「**接管**」就能立刻拿回控制权，状态切为 `shared`，任务不会报错中断。
+- **人工交接（`handoff`）**：遇到扫码、短信或支付确认时，Agent 或插件调用 `page_handoff`，遮罩自动收起并在顶部给出提示，等你完成后自动继续。
 - **坐标网格截图**：`page_screenshot` 默认叠加 100px APCA 自适应对比度坐标网，方便视觉模型直接读坐标点击。
 
 ## 命令行 CLI（可选）
@@ -97,29 +97,30 @@ page_unlock   {}
 安装包自带跨平台单文件 CLI（Windows 位于 `%LOCALAPPDATA%\Programs\BrowserPilot\resources\cli\browserpilot.exe`，macOS 位于 `/Applications/BrowserPilot.app/Contents/Resources/cli/browserpilot`，Linux 位于 `/opt/BrowserPilot/resources/cli/browserpilot`）。把它所在目录加入 `PATH` 后即可直接运行：
 
 ```bash
-browserpilot tools                         # 列出全部 105 个工具
-browserpilot search 验证码                  # 按关键词搜索工具与分组
-browserpilot schema workflow_run           # 查看单个工具的参数 JSON Schema
-browserpilot call workflow_list            # 无参调用
+browserpilot tools                         # 列出全部 99 个原子工具
+browserpilot search 文档                   # 按关键词搜索工具紧凑摘要
+browserpilot schema plugin_run             # 查看单个工具的参数 JSON Schema
+browserpilot call plugin_list              # 无参调用
 ```
 
 带中文或复杂结构的参数，写进 UTF-8 编码的 JSON 文件并用 `--json-file` 传入（若桌面端未打开，CLI 会自动先启动应用并等待就绪）：
 
 ```json
 {
-  "name": "GitHub 话题速览",
+  "plugin": "page-title",
+  "task": "extract-links",
   "inputs": {
-    "话题": "browser-automation"
+    "keyword": "docs"
   }
 }
 ```
 
 ```bash
-browserpilot call workflow_run --json-file task.json
+browserpilot call plugin_run --json-file task.json
 ```
 
 ## 下一步
 
-- 用代码驱动浏览器：[Python / TypeScript / Go SDK](/guide/sdk)
-- 理清环境、标签、工作流与控制权模型：[核心概念](/guide/concepts)
+- 用代码驱动浏览器或编写 `.zip` 插件：[Python / TypeScript / Go SDK](/guide/sdk)
+- 理清环境、标签、插件与控制权模型：[核心概念](/guide/concepts)
 - 直接复制现成自动化脚本：[可复制用例](/guide/recipes)

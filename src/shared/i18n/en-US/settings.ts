@@ -112,7 +112,7 @@ export const enSettings: MessageShape<typeof zhSettings> = {
     net: {
       title: 'Network',
       detail: 'Requests from this tab. Bodies and cookies stay on this machine.',
-      empty: 'Nothing recorded yet. Have the agent call net_start on this tab.',
+      empty: 'Nothing recorded yet. Have the agent call net_capture_start or net_recent on this tab.',
       search: 'Filter by URL or method'
     },
     privacy: {

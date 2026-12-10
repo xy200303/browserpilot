@@ -64,9 +64,9 @@ try {
     return String(data.value)
   })
 
-  await step('无障碍快照', async () => {
-    const snapshot = await page.snapshot()
-    return `${snapshot.split('\n').length} 行`
+  await step('无障碍元素树', async () => {
+    const tree = await page.tree({ mode: 'interactive' })
+    return `${tree.split('\n').length} 行`
   })
 
   await step('截图', async () => {
@@ -111,10 +111,10 @@ try {
   })
 
   await step('网络抓包', async () => {
-    await bp.call('net_start', { tabId: page.id })
+    await bp.call('net_capture_start', { tabId: page.id })
     await page.goto('https://example.com')
-    const list = await bp.call('net_list', { tabId: page.id, urlContains: 'example.com' })
-    await bp.call('net_stop', { tabId: page.id })
+    const list = await bp.call('net_capture_list', { tabId: page.id, urlContains: 'example.com' })
+    await bp.call('net_capture_stop', { tabId: page.id })
     return `${list.requests.length} 个请求`
   })
 

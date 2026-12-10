@@ -56,7 +56,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "用法: browserpilot [--api 地址 --token 令牌] <tools | search <关键词> [--page N] [--page-size N] [--json] | schema <工具> | call <工具> [--json '{}'] [--json-file 文件] [--env 环境] [--tabId 标签] [--name 名称]>")
+	fmt.Fprintln(os.Stderr, "用法: browserpilot [--api 地址 --token 令牌] <tools | search <关键词> [--page N] [--page-size N] [--json] | schema <工具> | call <工具> [--json '{}'] [--json-file 文件] [--env 环境] [--tabId 标签] [--plugin 插件] [--task 任务] [--name 名称]>")
 }
 
 func exit(err error) {
@@ -603,7 +603,7 @@ func callTool(cfg targetConfig, name string, args []string) error {
 			} else {
 				return fmt.Errorf("--json-file 内容必须是 JSON 对象或数组")
 			}
-		case "--env", "--tabId", "--name":
+		case "--env", "--tabId", "--name", "--plugin", "--task":
 			flag := args[i]
 			if i+1 >= len(args) {
 				return fmt.Errorf("%s 需要参数值", flag)

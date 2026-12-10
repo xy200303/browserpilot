@@ -13,7 +13,7 @@
     {
       "slug": "page-title",
       "name": "读取页面标题",
-      "description": "在当前网页原地读取标题、网址与页面元信息摘要。",
+      "description": "在当前网页原地读取标题与元信息摘要，或提取页面超链接清单。",
       "author": "BrowserPilot",
       "category": "效率工具",
       "site": "",

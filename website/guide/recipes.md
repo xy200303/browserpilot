@@ -46,20 +46,24 @@ page_unlock {}
 
 :::
 
-若需长期复跑，将上述四步保存为「打开 → 等待 → 页面脚本 → 导出」工作流，导出的 CSV 自带 UTF-8 BOM，Excel 双击打开不乱码。
+若需长期复跑，可调用 `plugin_record` 或基于 `examples/plugin-template` 编译为 `.zip` 插件包，通过 `output.csv(...)` 导出的 CSV 自带 UTF-8 BOM，Excel 双击打开不乱码。
 
 ## 2. 填写表单并等待提交结果
 
-使用 `httpbin.org/forms/post` 验证填表、单选/复选与 `untilSelector` 自动等待跳转（无需手写 `sleep`）：
+使用 `httpbin.org/forms/post` 验证 `page_batch` 单次往返完成填表、单选/复选与点击等待（省去多轮通信往返）：
 
 ```text
 tab_open    { "url": "https://httpbin.org/forms/post" }
 page_wait   { "selector": "input[name=custname]", "timeout": 15 }
-page_type   { "label": "Customer name", "text": "BrowserPilot Demo" }
-page_type   { "selector": "input[name=custemail]", "text": "demo@browserpilot.dev" }
-page_click  { "selector": "input[name=size][value=large]" }
-page_click  { "selector": "input[name=topping][value=cheese]" }
-page_click  { "selector": "button", "untilSelector": "pre" }
+page_batch  {
+  "steps": [
+    { "tool": "page_type", "args": { "label": "Customer name", "text": "BrowserPilot Demo" } },
+    { "tool": "page_type", "args": { "selector": "input[name=custemail]", "text": "demo@browserpilot.dev" } },
+    { "tool": "page_click", "args": { "selector": "input[name=size][value=large]" } },
+    { "tool": "page_click", "args": { "selector": "input[name=topping][value=cheese]" } },
+    { "tool": "page_click", "args": { "selector": "button", "untilSelector": "pre" } }
+  ]
+}
 page_script { "source": "JSON.parse(document.querySelector('pre').innerText).form" }
 page_unlock {}
 ```
@@ -77,7 +81,7 @@ page_click      { "shotId": "shot-...", "x": 520, "y": 340 }
 如果需要连同地址栏、标签栏、遮罩与弹层一起留存整窗画面，调用：
 
 ```text
-window_preview  { "grid": 100 }
+window_screenshot { "grid": 100 }
 ```
 
 ## 4. 新建隔离环境并绑定独立代理与时区
@@ -98,13 +102,14 @@ tab_open    { "env": "env-刚刚返回的编号", "url": "https://browserleaks.c
 
 ## 5. 系统计划任务 + CLI 零 Token 定时巡检
 
-工作流保存为「话题巡检」（含输入参数 `话题`）后，准备参数文件 `C:\tasks\watch.json`：
+将编译好的 `.zip` 插件（例如 `open-page` 或自定义的 `topic-watch`）安装到 BrowserPilot 后，准备参数文件 `C:\tasks\watch.json`：
 
 ```json
 {
-  "name": "话题巡检",
+  "plugin": "open-page",
+  "task": "open",
   "inputs": {
-    "话题": "browser-automation"
+    "url": "https://github.com/topics/browser-automation"
   }
 }
 ```
@@ -112,7 +117,7 @@ tab_open    { "env": "env-刚刚返回的编号", "url": "https://browserleaks.c
 编写批处理脚本 `C:\tasks\run-watch.bat` 并注册到 Windows 计划任务（macOS / Linux 可用 `crontab` 或 `launchd` 执行相同命令）：
 
 ```bat
-"%LOCALAPPDATA%\Programs\BrowserPilot\resources\cli\browserpilot.exe" call workflow_run --json-file C:\tasks\watch.json
+"%LOCALAPPDATA%\Programs\BrowserPilot\resources\cli\browserpilot.exe" call plugin_run --json-file C:\tasks\watch.json
 ```
 
 ```bat

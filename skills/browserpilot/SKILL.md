@@ -1,7 +1,7 @@
 ---
 name: browserpilot
 description: >-
-  通过 BrowserPilot 操作本机浏览器：环境、标签、点击、插件（.zip）和插件市场。
+  通过 BrowserPilot 操作本机浏览器：环境、标签、无障碍树、批量动作、插件（.zip 多任务与生命周期）和插件市场。
   用户要求打开网页、沿用已登录的环境、执行或开发插件、安装插件包时使用。
 ---
 
@@ -27,18 +27,25 @@ MCP 不可用时，直接运行 `browserpilot`（支持 Windows / macOS / Linux�
 browserpilot tools
 browserpilot schema plugin_run
 browserpilot call plugin_list
-browserpilot call plugin_run --json-file args.json
+browserpilot call plugin_run --plugin page-title --task extract-links --json-file args.json
 ```
 
-中文参数写进 UTF-8 的 JSON 文件，用 `--json-file`（例如 `workflow_run` 的文件结构为 `{"name": "工作流名称", "inputs": {"关键词": "..."}}`）。不要在命令行里手写带中文的 `--json`。
+中文参数写进 UTF-8 的 JSON 文件，用 `--json-file`（例如 `plugin_run` 的文件结构为 `{"plugin": "插件slug", "task": "任务id", "inputs": {"关键词": "..."}}`）。不要在命令行里手写带中文的 `--json`。
 
-## 找工具
+## 找工具与节省 Token
 
 需要把 BrowserPilot 介绍给别的 Agent 时，调 `connect_info`：返回一段接入提示词（MCP 地址和口令、skill 安装地址、命令行用法），`copy: true` 会同时写进剪贴板。口令只在本机用，不要转发。
 
-工具默认按需加载：一开始只看到核心工具，其它先 `search_tools` 搜——`query` 会匹配名称、描述和分组，多个词用空格分隔（全部命中才算），`page` / `page_size` 翻页，传 `name` 取单个工具的完整定义。结果里带参数 schema，查到后直接用 name 调用，不用猜参数。
+99 个原子工具默认按需加载：上下文一开始只暴露 14 个高频核心工具，其余 85 个通过 `search_tools` 检索：
+- 关键词查询 `search_tools({ query: "..." })` 默认返回紧凑摘要 `{ name, group, description, params }`，避免大段 JSON Schema 撑爆上下文；
+- 锁定目标工具后传 `name` 或 `names: [...]`（或 `fullSchema: true`）再取完整 `inputSchema`。
 
-命令行用 `browserpilot search 关键词 [--page N] [--page-size N] [--json]` 搜，`browserpilot tools` 始终列全量；设置 > 通用里的「工具列表」可以切回「全部」，让所有工具一次出现在上下文里。
+省流与提速优先规则：
+1. **读结构不看图**：优先调 `page_tree({ mode: "interactive", viewportOnly: true })` 读取可交互无障碍元素树（已自动去除父子重复的 `StaticText`）；同页连续操作后加 `diff: true` 只拿新增和变化的节点。
+2. **动作捎带元素树**：`page_navigate`、`page_click`、`page_type` 支持传 `returnTree: "interactive" | "diff" | "full"`，一次调用完成动作并拿回最新元素树，省掉下一轮查询。
+3. **确定性步骤合并**：填表加提交等连续确定性操作直接调 `page_batch({ steps: [...], finalTree: "interactive" })`，单次往返顺序跑完。
+4. **截图与大文本落盘**：必须截图留档但不需要模型看画面时，给 `page_screenshot` / `window_screenshot` 传 `returnImage: false`（仅落盘返回路径，零图片 Token）；长文档用 `page_extract_doc({ savePath })`、大响应体用 `page_fetch({ saveTo })` 直接写磁盘。
+5. **固化高频流程**：同一站点的重复流程用 `plugin_record` 录制成标准 TypeScript `.zip` 插件，后续调 `plugin_run` 一次完成，模型推理消耗趋近于零。
 
 ## 操作
 
@@ -46,58 +53,68 @@ browserpilot call plugin_run --json-file args.json
 
 标签编号是 `tab-`，全局唯一，关掉后不复用。只给 `tab-` 就能在所有窗口里找到。找不到就失败，不要另开一个标签。所有工具的标签参数都叫 `tabId`，不叫 `tab`。传错参数名会直接报错并列出合法参数。
 
-点、输入、滚动这些操作会自动把那扇标签切到活动标签，但**不会把窗口拽到前台**；需要让用户看到窗口（人工交接、演示、录屏前）用 `env_front`。刚切过去时节点偶尔会失效，工具会自动重试一次。
+点、输入、滚动这些操作不会把浏览器窗口拽到前台；其中 `via: "inject"`、`"pointer"`、`page_script`、`page_tree`、`page_fetch`、`page_extract_doc` 支持后台标签并发操作，硬件级 `cdp` / `native` 事件会自动切到目标标签。需要让用户看到窗口（人工交接、演示、录屏前）用 `env_front`。
 
-`pierce: true` 能进 Shadow DOM 和同源 iframe：点击、输入、粘贴、下拉、等待、悬停、元素截图、inspect/save_media 都走这条；跨域 iframe 里的元素给 `page_click` / `page_hover` / `page_type` 传 `frame`（src 里的一段），再配 selector/xpath 或 text，不用自己算 iframe 偏移。
+`pierce: true` 能进 Shadow DOM 和同源 iframe，顶层查不到时还会自动查跨域 iframe（OOPIF）；跨域 iframe 里的元素也可给 `page_click` / `page_hover` / `page_type` / `page_script` 传 `frame`（框架 URL 里的一段）。
 
-多行文本、整段文档给 `page_type` 传 `entry: "paste"`，不要逐键输入，部分页面会把逐键的回车改掉。填表优先用 `page_type` 的 `label`（按关联标签、placeholder、name 找输入框），比写 selector 稳。
+`page_type` 默认采用单次 `Input.insertText` 批量写入（中英文都毫秒级完成），只有页面依赖逐键 `keydown/keyup` 监听时才传 `perKey: true` 或 `delayMs`；多行文本可传 `entry: "paste"`。填表优先用 `page_type` 的 `label`（按关联标签、placeholder、name 找输入框），比写 selector 稳。
 
-`page_swipe` 只对响应指针拖拽的组件（轮播、滑块、拖拽排序）有效；原生滚动容器（overflow）用 `page_scroll`，横向滚动用 `page_script` 设 `scrollLeft`。
+原生滚动容器（overflow）用 `page_scroll`；响应指针拖拽的组件（轮播、滑块手柄、拖拽排序、画布平移）统一用 `page_drag`：支持起点 + `dx`/`dy`、按方向滑动 `direction: "up" | "down" | "left" | "right"`（可配 `untilSelector` / `untilXpath` 滑到目标出现为止）、拖到另一元素 `toSelector` / `toText`，以及轨迹模式 `track: "human" | "linear"`。
 
-在线 PS、画板、Canvas 编辑器这类页面：鼠标拖拽如果没反应，给 `page_click` / `page_drag` / `page_draw` 传 `via: "pointer"`，会派发完整的 PointerEvent 序列（pointerId、pointerType、buttons）。
-坐标用 `canvasX` / `canvasY` 配 `selector` 指向画布元素，按元素左上角自动换算，不用自己加 canvas 偏移。
-被广告 iframe 或全屏遮罩挡住时，先 `page_overlay`（action=list 看，dismiss 隐藏广告并点常见关闭按钮）。
+在线 PS、画板、Canvas 编辑器这类页面：鼠标拖拽如果没反应，给 `page_click` / `page_drag` / `page_draw` 传 `via: "pointer"`，派发完整的 PointerEvent 序列。坐标用 `canvasX` / `canvasY` 配 `selector` 指向画布元素，按元素左上角自动换算。被广告 iframe 或全屏遮罩挡住时，先 `page_overlay`（`action: "list"` 查看，`action: "dismiss"` 清理）。
 
-元素被固定顶栏之类的东西盖住时，`page_click` 会明确报「被挡住」，不会盲点；先 `page_scroll` 把它滚到中间再点。
+需要读页面上的链接、编号、订单号这类文字时，用 `page_script` 读 DOM，不要从截图里认字。遇到腾讯文档、飞书文档、Notion、语雀这类**虚拟滚动页面或 Canvas 在线表格**（视口外 DOM 不挂载、`page_tree` 一次拿不全）时，直接调 `page_extract_doc`：自动完成逐屏滚动去重采集并还原滚动条，一次返回完整 `markdown`、`tables` 数组与分享夹子链接，大文档可传 `savePath` 直接存盘。
 
-需要读页面上的链接、编号、订单号这类文字时，用 `page_script` 读 DOM，不要从截图里认字——大小写和形近字很容易看错。遇到腾讯文档、飞书文档、Notion、语雀这类**虚拟滚动页面或 Canvas 在线表格**（视口外 DOM 不挂载、`page_snapshot` 一次拿不全）时，直接调 `page_extract_doc`：工具会自动定位滚动容器、从头逐屏采集去重并还原滚动条（纯画布表格还会自动兜底复制并还原剪贴板），一次返回完整 `markdown`、`tables` 数组与分享夹子链接，大文档可传 `savePath` 直接存盘。
+需要在真实登录态下调站点接口或上传本地大文件（绕过复杂 CSRF 握手与跨子域网关 `403`）时，用 `page_fetch`：支持 `method`、`headers`、`json`、`form` 以及 `multipartFiles: [{ field: "file", localPath: "/abs/path.zip" }]`。文件由主进程从本机磁盘直接分块塞进页面 `FormData` 并发出，天然携带浏览器当前环境的 Cookie、`Origin` 与同站指纹，**全程不需要也不应该把 Cookie 或文件内容读进对话上下文**；二进制响应可传 `saveTo` 直接落盘并返回 `sha256`。
 
-需要在真实登录态下调站点接口或上传本地大文件（例如绕过复杂 CSRF 握手、跨子域网关 `403`）时，用 `page_fetch`：支持 `method`、`headers`、`json`、`form` 以及 `multipartFiles: [{ field: "file", localPath: "/abs/path.zip" }]`。文件由主进程从本机磁盘直接分块塞进页面 `FormData` 并发出，天然携带浏览器当前环境的 Cookie、`Origin` 与同站指纹，**全程不需要也不应该把 Cookie 或文件内容读进对话上下文**；二进制响应也可传 `saveTo` 直接落盘并返回 `sha256`。
+`page_tree` 返回的每行带编号（如 `[e12] button "提交"`），可原样传给 `page_click` / `page_hover` / `page_type` 的 `ref`，不用记选择器；导航或重新读取元素树后编号更新。
 
-`page_snapshot` 返回的每行带编号（如 `[e12] button "提交"`），可以把它原样传给 `page_click` / `page_hover` / `page_type` 的 `ref`，不用记选择器；导航或重新快照后编号失效。
+定位优先用 `text`（默认包含匹配，`textMatch: "exact"` 精确匹配），或用 `role` + `name`（`nameMatch: "exact"`）；也可用 `xpath` 或 `selector`。`within` 把搜索限制在某个 CSS 容器里（支持 `:has-text("...")`），`index` 取第几个匹配（从 0 开始）。点击、输入、粘贴、选择必须恰好匹配一个元素。按截图点坐标时，把 `page_screenshot` 返回的 `shotId` 原样传给 `page_click` / `page_hover` / `page_type` 的 `shotId`，`x`、`y` 直接填图片上的刻度像素（整页和局部裁剪都会自动换算）。
 
-定位优先用 `text`（页面上可见的文字，默认包含匹配，`textMatch: "exact"` 精确匹配），或用 `role` + `name`（可访问角色和名称，`nameMatch: "exact"`）；也可以用 `xpath` 或 `selector`。`within` 把搜索限制在某个 CSS 容器里（支持 `:has-text("...")`，例如 `.row:has-text("订单 123")`），`index` 取第几个匹配（从 0 开始），适合“这一行里的删除按钮”“第 3 个卡片”。`offsetX` / `offsetY` 相对元素中心偏移。点击、输入、粘贴、选择必须恰好匹配一个元素。匹配到多个就停，不取第一条。画布上没有稳定节点时，`page_click` 用 `x` 和 `y`；按截图点坐标时，最省事的是把 `page_screenshot` 返回的 `shotId` 原样传给 `page_click` / `page_hover` / `page_type` 的 `shotId`，`x`、`y` 直接用图片像素（整页和局部截图都会自动换算，不要自己除 DPR）；也可以把返回的 `width`、`height` 传给 `shotWidth`、`shotHeight` 手动换算；对局部裁剪图还可以带上 `shotX`、`shotY` 和 `shotScale`。`page_click` 加 `button: "right"` 是右键。`page_inspect` 识别元素类型（video/image/canvas/audio/link/input/text）和地址；`page_save_media` 抓媒体文件：直链直接下，B站这类 MSE 流媒体自动抓 DASH 轨（没有 ffmpeg 会自动装到用户目录 tools/，其它平台的 m3u8/mpd 清单也交给 ffmpeg 拉）；`page_record_video` 是最后的兜底——把正在播放的视频用 captureStream 实时录成 webm，任何能播的站都行，代价是要播完。
+`page_inspect` 识别元素类型（video/image/canvas/audio/link/input/text）和地址，或带 `x`、`y` 反查坐标命中的元素；`page_save_media` 抓媒体文件（直链直接下，MSE/DASH/m3u8 流自动调 ffmpeg 拉取）；`page_record_video` 用 captureStream 实时录网页视频。
 
-书签、历史、会话、Cookie 都能用工具直接管，不用去点界面：`bookmark_list` / `bookmark_add`（同网址再传就改标题）/ `bookmark_remove`（id、url 或 all）；`history_list` / `history_remove`（导航会自动记录，不用手动加）；`session_list` / `session_save` / `session_restore` / `session_clear`（会话就是关窗口时保存的标签组）；`cookie_list` / `cookie_set` / `cookie_remove`（按域名或 url + name）。这些数据都按环境隔离，传 `env` 指定，不传就是默认环境。Cookie 值里可能有登录令牌，别贴进对话里。
+书签、历史、会话、Cookie 都能用工具直接管：`bookmark_list` / `bookmark_add` / `bookmark_remove`；`history_list` / `history_remove`；`session_list` / `session_save` / `session_restore` / `session_clear`；`cookie_list` / `cookie_set` / `cookie_remove`。这些数据按环境隔离，Cookie 值含登录凭证，不要贴进对话。密码由使用者自己管理（`password_list` 只列出站点和账号，不含明文密码）。
 
-密码由使用者自己管：登录提交时自动记下账号密码，下次打开同站自动填入，设置 > 密码 里能看和删。没有读取明文密码的工具，也不要试图从页面里导出它；需要登录就让自动填充生效，或者让使用者接手。
+网页里的下载用 `download_manage` 管理，默认接管到系统下载目录。**需要把某次下载存到指定路径时，优先用并发安全的单次预约（不要改全局下载目录）**：先调 `download_manage` 传 `action: "expect"`、`tabId` 和目标绝对路径 `path` 拿到 `expectId`，再去点导出按钮，最后调 `download_manage` 传 `action: "await"`、`id: expectId`、`wait: 60`，直接返回落盘 `path`、`bytes`、`md5` 和 `sha256`。同时支持 `list`、`dir`、`open`、`show`、`copy`、`pause`、`resume`、`cancel`、`retry`、`remove` 与 `clear`。
 
-网页里的下载（按钮、链接触发的）默认接管到系统下载目录（Windows 的「下载」、macOS / Linux 的 Downloads），重名自动加序号。**需要把某次下载存到指定路径时，优先用并发安全的单次预约（不要来回改全局下载目录）**：先调 `download` 传 `action: "expect"`、`tabId` 和目标绝对路径 `path`（文件或目录均可）拿到 `expectId`，再去点导出按钮，最后调 `download` 传 `action: "await"`、`id: expectId`、`wait: 60`，直接返回落盘 `path`、`bytes`、`md5` 和 `sha256`。常规列表查询用 `action: "list"`（加 `wait` 等活跃下载结束）；管理单条记录支持 `open`、`show`、`copy`、`pause`、`resume`、`cancel`、`retry`、`remove` 与 `clear`；确实要改全局目录再用 `action: "dir"` 加 `path`（传 `default` 恢复系统目录）。`page_save_media` / `page_record_video` / 窗口录屏不给 `savePath` 时也存进默认下载目录。
+## 截图、窗口截图与窗口录屏
 
-截图默认带 100px 红色坐标网格和刻度。坐标原点跟着点击目标走，不跟着图片走：`page_screenshot` 无论整页还是元素/区域截图，刻度都是页面视口坐标，局部截图左上角角标写着裁剪起点（例如 `(424, 261)`），照着读数直接用 `x`/`y` 点网页，不用自己加偏移；`window_preview` 无论整窗还是局部截图，刻度都是应用内容区坐标、0 在内容区左上角（不含系统标题栏），局部截图同样带起点角标，给 GUI 自动化用。网格颜色按每 32px 小块的背景自动计算：亮底深线、暗底浅线，色相跟随背景并压低彩度，按 APCA 对比度保证可读；内容密集的局部截图可以传 `edgeOnly: true`，只画四边刻度、不铺满整张图。返回里的 `origin` 就是图片左上角对应的坐标。传 `grid: false` 或 `0` 关闭，传数字改间距（10–500）；网格越密数字标注自动抽稀，只看线不挤字。网格是截图后合成的，不碰页面，也不会闪。
+工具命名严格区分语义：
+- `page_tree`：读取网页无障碍元素树文本（**不是截图**）。
+- `page_screenshot`：截取网页视口或元素画面（不含地址栏和标签栏）。默认叠 100px APCA 自适应坐标网格并以 `1x` CSS 分辨率编码 JPEG（体积小、主进程纯内存渲染）；传 `grid: false` 时默认输出无损 PNG（也可显式指定 `format: "jpeg" | "png"`）。
+- `window_screenshot`：截取应用合成窗口画面（含标签栏、地址栏、网页、遮罩、交接提示与弹层，支持 `x/y/width/height` 局部裁剪、`format` 与 `returnImage`），专供 GUI 检视，不要拿 `window_screenshot` 的坐标点网页。
+- `window_record`：录制有头窗口的操作过程为 MP4（`action: "start" | "status" | "stop"`，默认最长 300 秒，可设 `maxSeconds`）。
 
-`page_screenshot` 只截网页视口，不含地址栏、标签栏和遮罩。图片会作为 MCP image 内容直接返回，你能看到画面；同时返回 `path`、`width`、`height`、`bytes`、`origin`、`coordinateSpace`，图太大时只给路径。要看应用画面用 `window_preview`：它把主界面、网页、遮罩、交接提示和弹层合成一张图，默认整窗，传 `x/y/width/height` 可只截局部（应用内容区 CSS 像素），返回图片、路径、像素宽高和 `origin`。它是合成预览，不是系统级窗口截图；只对有头窗口有效。网页里的点击坐标仍用 `page_screenshot`，不要拿 `window_preview` 的坐标点网页。0.13.13 及更早的版本没有图片内容、`window_preview` 和录屏状态查询，以实际 `tools` 列表为准。
+## 等待、网络与调试
 
-要录一段操作过程，用 `screen` 的 `action: start`（只对有头窗口生效，默认 300 秒自动停，最长 3600；加 `maxSeconds` 改时长）。中途 `action: status` 查是否在录和已录秒数，结束时 `action: stop` 写成 mp4，返回 `path`、`seconds`、`bytes`。录屏期间不要关窗口。
+- `page_navigate` 默认 `waitUntil: "domcontentloaded"`（更快返回，不必傻等慢速第三方统计脚本），重度传统多页跳转可传 `waitUntil: "load"`。
+- `page_wait` 统一负责三类等待：`state: "appear"`（元素出现，页内 `MutationObserver` 零轮询唤醒）、`state: "gone"`（元素消失）、`state: "load"`（页面加载停止），以及 `stable: 0.5`（布局稳定）。
+- 网络工具区分零配置近期观测与完整抓包会话：
+  - `net_recent`：**零配置免开启抓包**，随时查看当前标签最近的 XHR / Fetch 请求（`method`、`url`、`status`、请求字段与响应摘要，自动抹除 `Cookie` / `Authorization` 等鉴权头），排查 `403` 或找接口路径优先用它。
+  - `net_capture_start` / `net_capture_list` / `net_get` / `net_capture_stop` / `net_export`：显式挂载 CDP 抓包会话，用于读取完整响应体或导出 HAR。
+  - `net_mock` / `net_mock_off`：按规则拦截请求返回假数据。
+  - `network_get` / `network_set`：实时查看或修改单套环境的代理、User-Agent、语言、时区与 WebRTC 策略。
 
-导航后或触发异步渲染后用 `page_wait` 等元素出现或消失，也能 `stable: 0.5` 等布局不再变化（广告撑开、图片字体加载之后用），不要写死 sleep 循环。`page_key` 的快捷键用 `ctrl+a`、`shift+enter` 这种写法，修饰键只认 ctrl、shift、alt、meta。
+弹窗默认自动应答不会卡住标签（alert 关闭，confirm 取消，prompt 返回 null）；需要让下一个确认框点「确定」时，先调 `page_dialog({ action: "accept", once: true })` 再触发点击。遇到需要人工确认、登录或人机验证的环节，调用 `page_handoff` 交由使用者在浏览器界面直接完成，完成后调 `page_unlock` 恢复。
 
-定位器默认只查顶层文档。加 `pierce: true` 可穿透 Shadow DOM、同源 iframe，顶层查不到时还会自动查跨域 iframe（OOPIF）；穿透查到的目标会先滚进视口再点。`page_script` 的 `frame` 参数（填框架 URL 的一段，如 graph.qq.com）可以在跨域 iframe 里跑脚本；脚本报错时会直接带上页面控制台最近的错误，不用再单独调 `page_console`。`page_cdp_batch` 可以直接发 `Target.attachToTarget` 返回的会话里的命令。
+## 多任务与完整生命周期插件（Plugin `.zip`）
 
-其它好用的新工具：`net_log` 只读查看标签最近的 XHR / Fetch 请求（返回 `method`、`url`、`status`、请求参数结构与响应摘要，自动抹掉 `Cookie` / `Authorization` 等敏感头；若此前未开抓包会自动开启并从浏览器性能资源表兜底读取最近请求 URL，排查 `403` 或找接口路径优先用它；需要完整抓包控制还有 `net_start` / `net_list` / `net_get` / `net_stop` / `net_export`）；`page_inspect` 带 x、y 反查坐标命中的元素（标签、id、class、类型）；`page_watch` 盯住元素等它变化；`net_mock` / `net_mock_off` 拦截请求返回假数据；`network_get` / `network_set` 读取或实时修改单套环境的代理（direct / fixed / pac）、User-Agent、语言、时区与 WebRTC 策略（无需重启）；`env_export` / `env_import` 导出导入环境登录（Cookie 文件含机密，只在本机用）。工具失败时会自动附一张现场截图（errorShot）。
+BrowserPilot 的自动化包统称**「插件（Plugin `.zip`）」**（与谷歌 Chrome 的 `.crx`「扩展 Extension」区分开）。一个插件对应一类站点或业务域（例如微信公众号助手、网页信息工具箱），支持在同一个 `.zip` 包内声明**多个子任务（`tasks`）**与**完整生命周期钩子**。
 
-拖拽要精确距离时用 `page_drag`（起点 + `dx`/`dy`，轨迹拟人），不要用 `page_swipe`。 工作流里要沿曲线落笔用 `stroke` 节点（`locator` + `path` + `viewBox`），它发真实指针事件，画进站点的文档而不是只改屏幕像素。画板上作画用 `page_draw`：路径点数组、SVG 路径（path + viewBox + 目标区域，支持贝塞尔和椭圆弧）；目标区域优先传 `selector`，工具自己量元素矩形，path 按 viewBox 缩放、points 按元素内部坐标算，不要手抄 x/y/width/height（抄来的坐标会过期）、平滑曲线（smooth）或标准图形（shape: circle/rect/triangle/heart/star）。点可以带 `pressure`、`tiltX`、`tiltY`、`twist`，走 cdp 时按 pen 笔发。默认画完会读画布像素校验一次，返回 `check`：`empty` 表示一个点都没画上（笔没选中、颜色同背景、坐标在画布外），`wiped` 表示画上又被站点重绘抹掉（说明它只在屏幕空间，没进文档）；读不到 2D 上下文（WebGL、跨域）时 `check.supported` 为 false。不想多等这半秒就传 `verify: false`。 同一个工具给 `script` 就是海龟画图（和 Python turtle 一样）：每行一条命令，fd/bk/lt/rt/goto/penup/pendown/circle/beginfill/endfill，能填色。要连着发一组 CDP（比如按下、移动、松开的输入序列）用 `page_cdp_batch`，中间不断开调试会话。
-
-弹窗不会再卡住标签：alert 直接关掉，confirm 默认返回取消、prompt 返回 null；要让某个确认框点「确定」，先调 `page_dialog` 传 `action: "accept"`（`once: true` 只作用于下一个弹窗），再点按钮。最近弹窗和当前策略用 `page_dialog` 的 `action: "list"` 查。
-
-窗口和标签的生命周期：`env_close` 关窗保留登录（`env_delete` 才清登录），`env_headless` 运行中切有头/无头；`tab_restore` 恢复刚关掉的标签，`tab_duplicate` 复制标签，`tab_close_others` 关掉同窗口其它标签，`tab_mute` 切静音；`group_delete` 删分组，组里的标签保留。
-
-页面侧：`page_hover` 悬停触发下拉菜单和悬浮提示；`page_click` 的 `count: 2` 是双击；`page_screenshot` 传 xpath / selector 截元素、传 x/y/width/height 截区域；`page_console` 看控制台和 JS 错误（`action: "clear"` 清空）；`page_find` 在页面里查找文字（相当于 Ctrl+F，用选区高亮）；`page_wait_load` 等加载完成。系统剪贴板用 `clipboard_read` / `clipboard_write`。
-
-设置和数据：`settings_get` / `settings_set`（支持 language、tabLayout、searchEngine、passwordSave、passwordAutofill、batchConcurrency、headlessLimit、maxLiveTabs、tabHibernateMinutes、closeIdleMinutes、cacheCleanup、toolMode），`permission_list` 看站点权限，`password_list` 看已保存账号（不含密码）。
-
-工具默认 90 秒超时，录屏、保存媒体、工作流等长任务单独放行；超时提示会指向 `page_dialog` 和 `page_navigate`。
-
-一次任务用已经打开的环境和标签。遇到需要人工确认、登录或人机验证的环节，调用 `page_handoff` 交由使用者在浏览器界面直接完成，完成后调用 `page_unlock` 恢复，遮罩不要留着。
-
-插件（Plugin `.zip`）采用标准 TypeScript 工程编译打包机制（与谷歌 Chrome 的 `.crx`「扩展」区分开）：源码侧是标准 TS/npm 项目（`package.json` + `tsconfig.json` + `manifest.json` + `src/index.ts` + 可选 `assets/`，可自由引入第三方 npm 库或随包携带模型/辅助脚本），编译打包为 `.zip`（内含 `manifest.json`、`dist/index.js` 与可选 `assets/`）后通过 `plugin_install`（传本地 `path` 或远程 `url`）一键安装或热更新到 BrowserPilot；没有源码工程则作为只读成品包分发。插件运行时接收 `{ page, bp, inputs, manifest, step, output, console }`：`page` 提供与 Node SDK 同构的完整定位与浏览器原子能力，`bp.call(tool, args)` 可直调全部 100+ 底层原子工具，`bp.run(slug, inputs)` 可嵌套调用其他插件，`bp.asset(relPath)` 读取 `assets/` 下的资源真实路径，`bp.exec(cmd, args)` 调用外部辅助脚本/工具，`output.csv/json/text/file` 输出结构化产物。用 `plugin_list` 查看已安装插件、`plugin_run` / `plugin_batch` 执行、`plugin_cancel` 实时停止、`plugin_export` 导出 `.zip`、`plugin_delete` 卸载。现场试通的原子操作想沉淀为插件项目，用 `plugin_record`（`action=start` 开始、`action=stop` 加 `outDir` 直接生成完整可编译的标准 TS 插件工程目录，参考仓库 `examples/plugin-template/`）。
+1. **`manifest.json` 多任务声明**：
+   - 顶层声明 `slug`、`name`、`version`、`defaultTask` 及 `tasks: [{ id, name, description, matches?, targetMode?, params? }]`；
+   - 每个子任务可拥有独立的 URL `matches`（地址栏快捷面板会按当前网页精准筛选匹配的子任务）、`targetMode`（`active-page` / `new-tab` / `pure` / `auto`）与专属参数表单 `params`。
+2. **`definePlugin` 完整生命周期与持久化存储**：
+   - 从 `browserpilot-sdk/plugin` 导入 `definePlugin({ onInstall, onUpgrade, onUninstall, beforeTask, afterTask, tasks: { ... } })`（单任务旧格式 `export default async function run(ctx)` 仍可直接运行）；
+   - `onInstall`（首次安装）与 `onUpgrade`（版本变化，带 `previousVersion`）在 `plugin_install` 时以事务方式运行，抛错自动回滚到上一版本；
+   - `onUninstall` 在 `plugin_delete` 卸载前执行（10 秒超时保护）；
+   - `beforeTask` / `afterTask` 在任意子任务执行前后运行；
+   - `ctx.dataDir` 与 `ctx.storage`（`get` / `set` / `delete` / `clear` / `all`）落盘于独立目录 `userData/plugin-data/<slug>`，升级 `.zip` 包时数据完好保留，卸载时默认一并清理（传 `keepData: true` 可保留）。
+3. **插件工具集**：
+   - `plugin_list`：列出已安装插件及其 `tasks` 清单；
+   - `plugin_install`：从本地 `.zip` 路径 `path` 或远程 `url` 安装/升级插件并触发 `onInstall` / `onUpgrade`；
+   - `plugin_run` / `plugin_batch`：传 `plugin` + `task`（或简写 `plugin: "slug/taskId"`）执行指定子任务，多任务插件未指定 `task` 且无 `defaultTask` 时会报错并列出可选任务；
+   - `plugin_cancel`：实时中止运行中的任务；
+   - `plugin_export`：导出 `.zip` 包；
+   - `plugin_delete`：触发 `onUninstall` 并卸载插件（可选 `keepData: true`）；
+   - `plugin_record`：`action: "start" | "stop"`（可指定 `taskId` / `taskName` 与 `outDir`）将原子工具调用直接生成为 `definePlugin` 多任务标准 TS 工程（参考仓库 `examples/plugin-template/`）。

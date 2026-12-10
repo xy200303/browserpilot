@@ -13,6 +13,7 @@ import {
 import { join, resolve, sep } from 'path'
 import type {
   InstalledPlugin,
+  InstalledPluginTask,
   PluginManifest,
   WorkflowParam,
   WorkflowParamType,
@@ -24,6 +25,7 @@ import { mt } from '../i18n'
 import { extractZipEntriesToDir, packDirToZipBuffer, readZipBuffer } from './zip-archive'
 
 const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/
+const TASK_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/
 const MAX_SLUG = 64
 const VALID_PARAM_TYPES = new Set<WorkflowParamType>([
   'text',
@@ -39,8 +41,21 @@ export function pluginsDir(): string {
   return join(app.getPath('userData'), 'plugins')
 }
 
+export function pluginDataRootDir(): string {
+  return join(app.getPath('userData'), 'plugin-data')
+}
+
+export function pluginDataDir(slug: string): string {
+  if (!isPluginSlug(slug)) throw new Error(mt('main.wf.slugInvalid', { slug }))
+  return join(pluginDataRootDir(), slug)
+}
+
 export function isPluginSlug(value: unknown): value is string {
   return typeof value === 'string' && SLUG_PATTERN.test(value)
+}
+
+export function isTaskId(value: unknown): value is string {
+  return typeof value === 'string' && TASK_ID_PATTERN.test(value)
 }
 
 export function slugFromName(name: string): string {
@@ -53,6 +68,18 @@ export function slugFromName(name: string): string {
     if (SLUG_PATTERN.test(ascii)) return ascii
   }
   return `plg-${createHash('sha1').update(name).digest('hex').slice(0, 8)}`
+}
+
+function taskIdFromName(name: string, index: number): string {
+  if (/^[\x20-\x7e]+$/.test(name)) {
+    const ascii = name
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, MAX_SLUG)
+    if (TASK_ID_PATTERN.test(ascii)) return ascii
+  }
+  return `task-${index + 1}`
 }
 
 export function normalizePluginParams(raw: unknown): WorkflowParam[] {
@@ -92,6 +119,97 @@ export function normalizePluginParams(raw: unknown): WorkflowParam[] {
     })
   }
   return out
+}
+
+export function normalizePluginTasks(
+  rawTasks: unknown,
+  fallback: {
+    name: string
+    description: string
+    matches?: string[]
+    targetMode?: WorkflowTargetMode
+    params: WorkflowParam[]
+  }
+): InstalledPluginTask[] {
+  const out: InstalledPluginTask[] = []
+  const seen = new Set<string>()
+  if (Array.isArray(rawTasks)) {
+    rawTasks.forEach((entry, idx) => {
+      if (!entry || typeof entry !== 'object') return
+      const rec = entry as Record<string, unknown>
+      const rawName = typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : ''
+      const rawId = typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : ''
+      const id = isTaskId(rawId) ? rawId : taskIdFromName(rawName || rawId || `task-${idx + 1}`, idx)
+      if (seen.has(id)) return
+      seen.add(id)
+      const name = rawName || id
+      const description = typeof rec.description === 'string' ? rec.description.trim() : ''
+      const matches = Array.isArray(rec.matches)
+        ? rec.matches.map((m) => normalizeMatchPattern(String(m ?? ''))).filter(Boolean)
+        : undefined
+      const rawMode = typeof rec.targetMode === 'string' ? (rec.targetMode.trim() as WorkflowTargetMode) : undefined
+      const targetMode = rawMode && VALID_TARGET_MODES.has(rawMode) ? rawMode : undefined
+      const params = normalizePluginParams(rec.params)
+      out.push({
+        id,
+        name,
+        description,
+        ...(matches && matches.length > 0 ? { matches } : {}),
+        ...(targetMode ? { targetMode } : {}),
+        params
+      })
+    })
+  }
+  if (out.length === 0) {
+    out.push({
+      id: 'default',
+      name: fallback.name,
+      description: fallback.description,
+      ...(fallback.matches && fallback.matches.length > 0 ? { matches: fallback.matches } : {}),
+      ...(fallback.targetMode ? { targetMode: fallback.targetMode } : {}),
+      params: fallback.params
+    })
+  }
+  return out
+}
+
+export function splitPluginTaskRef(rawKey: string, explicitTask?: string): { pluginKey: string; taskKey?: string } {
+  const cleanExplicit = typeof explicitTask === 'string' && explicitTask.trim() ? explicitTask.trim() : undefined
+  const trimmed = String(rawKey || '').trim()
+  if (cleanExplicit) return { pluginKey: trimmed, taskKey: cleanExplicit }
+  const sepIndex = trimmed.search(/[/:]/)
+  if (sepIndex > 0 && sepIndex < trimmed.length - 1) {
+    return {
+      pluginKey: trimmed.slice(0, sepIndex).trim(),
+      taskKey: trimmed.slice(sepIndex + 1).trim()
+    }
+  }
+  return { pluginKey: trimmed }
+}
+
+export function resolvePluginTask(doc: InstalledPlugin, requestedTask?: string): InstalledPluginTask {
+  const tasks = doc.manifest.tasks
+  const cleanTask = typeof requestedTask === 'string' && requestedTask.trim() ? requestedTask.trim() : ''
+  const formatAvailable = (): string => tasks.map((t) => `${t.id}（${t.name}）`).join('、')
+
+  if (cleanTask) {
+    const found = tasks.find((t) => t.id === cleanTask || t.name === cleanTask)
+    if (!found) {
+      throw new Error(mt('main.wf.noTask', { name: doc.manifest.name, task: cleanTask, list: formatAvailable() }))
+    }
+    return found
+  }
+
+  if (tasks.length === 1) {
+    return tasks[0]
+  }
+
+  if (doc.manifest.defaultTask) {
+    const def = tasks.find((t) => t.id === doc.manifest.defaultTask)
+    if (def) return def
+  }
+
+  throw new Error(mt('main.wf.taskRequired', { name: doc.manifest.name, list: formatAvailable() }))
 }
 
 function countFilesInDir(dir: string): number {
@@ -136,7 +254,8 @@ function parseManifestObject(raw: unknown, fallbackSlug: string, existingId?: st
   const version = typeof rec.version === 'string' && rec.version.trim() ? rec.version.trim() : '1.0.0'
   const description = typeof rec.description === 'string' ? rec.description.trim() : ''
   const author = typeof rec.author === 'string' && rec.author.trim() ? rec.author.trim() : 'BrowserPilot'
-  const category = typeof rec.category === 'string' && rec.category.trim() ? rec.category.trim() : ''
+  const category = typeof rec.category === 'string' ? rec.category.trim() : ''
+  const site = typeof rec.site === 'string' && rec.site.trim() ? rec.site.trim() : undefined
   const icon = typeof rec.icon === 'string' ? rec.icon.trim() : ''
   const main = typeof rec.main === 'string' && rec.main.trim() ? rec.main.replace(/\\/g, '/').replace(/^\.?\//, '').trim() : 'dist/index.js'
 
@@ -145,7 +264,22 @@ function parseManifestObject(raw: unknown, fallbackSlug: string, existingId?: st
     : undefined
   const rawMode = typeof rec.targetMode === 'string' ? (rec.targetMode.trim() as WorkflowTargetMode) : undefined
   const targetMode = rawMode && VALID_TARGET_MODES.has(rawMode) ? rawMode : undefined
-  const params = normalizePluginParams(rec.params)
+  const topParams = normalizePluginParams(rec.params)
+  const tasks = normalizePluginTasks(rec.tasks, {
+    name,
+    description,
+    matches,
+    targetMode,
+    params: topParams
+  })
+  const rawDefaultTask = typeof rec.defaultTask === 'string' ? rec.defaultTask.trim() : ''
+  const defaultTask =
+    rawDefaultTask && tasks.some((t) => t.id === rawDefaultTask)
+      ? rawDefaultTask
+      : tasks.length === 1
+        ? tasks[0].id
+        : undefined
+  const primaryParams = tasks.length === 1 ? tasks[0].params : topParams
 
   const id =
     existingId ||
@@ -159,11 +293,14 @@ function parseManifestObject(raw: unknown, fallbackSlug: string, existingId?: st
       description,
       author,
       category,
+      ...(site ? { site } : {}),
       icon,
       main,
       ...(matches && matches.length > 0 ? { matches } : {}),
       ...(targetMode ? { targetMode } : {}),
-      params
+      params: primaryParams,
+      ...(defaultTask ? { defaultTask } : {}),
+      tasks
     }
   }
 }
@@ -257,7 +394,7 @@ function loadAll(): Map<string, CacheEntry> {
   const next = new Map<string, CacheEntry>()
   if (existsSync(dir)) {
     for (const entry of readdirSync(dir)) {
-      if (entry.startsWith('.') || entry.includes('.tmp-')) continue
+      if (entry.startsWith('.') || entry.includes('.tmp-') || entry.includes('.bak-')) continue
       if (!isPluginSlug(entry)) continue
       const fullDir = join(dir, entry)
       let st
@@ -301,7 +438,8 @@ export function listPlugins(): InstalledPlugin[] {
 }
 
 export function findPlugin(key: string): InstalledPlugin | undefined {
-  const trimmed = String(key || '').trim()
+  const { pluginKey } = splitPluginTaskRef(key)
+  const trimmed = String(pluginKey || '').trim()
   if (!trimmed) return undefined
   const all = loadAll()
   const direct = all.get(trimmed)
@@ -312,10 +450,18 @@ export function findPlugin(key: string): InstalledPlugin | undefined {
   return undefined
 }
 
-export function installPluginZipBuffer(
+export type StagedPluginInstall = {
+  plugin: InstalledPlugin
+  previous?: InstalledPlugin
+  dataExistedBefore: boolean
+  commit: () => void
+  rollback: () => void
+}
+
+export function stagePluginZipBuffer(
   zipBytes: Buffer,
   options: { slug?: string; onConflict?: 'error' | 'overwrite' } = {}
-): InstalledPlugin {
+): StagedPluginInstall {
   let entries: Map<string, Buffer>
   try {
     entries = readZipBuffer(zipBytes)
@@ -347,16 +493,16 @@ export function installPluginZipBuffer(
   const slug = options.slug ?? declaredSlug ?? byName?.slug ?? slugFromName(rawName)
   if (!isPluginSlug(slug)) throw new Error(mt('main.wf.slugInvalid', { slug }))
 
-  const existingAtSlug = loadAll().get(slug)
+  const existingAtSlug = loadAll().get(slug)?.doc
   if (
     existingAtSlug &&
-    existingAtSlug.doc.manifest.name !== rawName &&
+    existingAtSlug.manifest.name !== rawName &&
     (options.onConflict ?? 'overwrite') === 'error'
   ) {
-    throw new Error(mt('main.wf.slugConflict', { slug, name: existingAtSlug.doc.manifest.name }))
+    throw new Error(mt('main.wf.slugConflict', { slug, name: existingAtSlug.manifest.name }))
   }
 
-  const preservedId = existingAtSlug?.doc.id ?? byName?.id ?? createId('plg')
+  const preservedId = existingAtSlug?.id ?? byName?.id ?? createId('plg')
   const normalized = parseManifestObject({ ...rawManifest, main: mainRel }, slug, preservedId)
 
   const normalizedManifestJson: PluginManifest = {
@@ -367,28 +513,35 @@ export function installPluginZipBuffer(
     description: normalized.manifest.description,
     author: normalized.manifest.author,
     ...(normalized.manifest.category ? { category: normalized.manifest.category } : {}),
+    ...(normalized.manifest.site ? { site: normalized.manifest.site } : {}),
     ...(normalized.manifest.icon ? { icon: normalized.manifest.icon } : {}),
     main: normalized.manifest.main,
     ...(normalized.manifest.matches ? { matches: normalized.manifest.matches } : {}),
     ...(normalized.manifest.targetMode ? { targetMode: normalized.manifest.targetMode } : {}),
+    ...(normalized.manifest.defaultTask ? { defaultTask: normalized.manifest.defaultTask } : {}),
+    tasks: normalized.manifest.tasks,
     params: normalized.manifest.params
   }
   entries.set('manifest.json', Buffer.from(`${JSON.stringify(normalizedManifestJson, null, 2)}\n`, 'utf8'))
 
   const root = pluginsDir()
   mkdirSync(root, { recursive: true })
-  const stagingDir = join(root, `${slug}.tmp-${process.pid}-${Date.now()}`)
+  const stamp = `${process.pid}-${Date.now()}`
+  const stagingDir = join(root, `${slug}.tmp-${stamp}`)
+  const backupDir = join(root, `${slug}.bak-${stamp}`)
   const targetDir = join(root, slug)
+  const dataExistedBefore = existsSync(pluginDataDir(slug))
 
   try {
     extractZipEntriesToDir(entries, stagingDir)
     if (existsSync(targetDir)) {
-      rmSync(targetDir, { recursive: true, force: true })
+      renameSync(targetDir, backupDir)
     }
     renameSync(stagingDir, targetDir)
   } catch (err) {
     try {
       if (existsSync(stagingDir)) rmSync(stagingDir, { recursive: true, force: true })
+      if (!existsSync(targetDir) && existsSync(backupDir)) renameSync(backupDir, targetDir)
     } catch {
       /* ignore */
     }
@@ -397,8 +550,51 @@ export function installPluginZipBuffer(
 
   invalidatePluginCache()
   const loaded = findPlugin(slug)
-  if (!loaded) throw new Error(mt('main.wf.badManifest'))
-  return loaded
+  if (!loaded) {
+    try {
+      if (existsSync(targetDir)) rmSync(targetDir, { recursive: true, force: true })
+      if (existsSync(backupDir)) renameSync(backupDir, targetDir)
+    } catch {
+      /* ignore */
+    }
+    invalidatePluginCache()
+    throw new Error(mt('main.wf.badManifest'))
+  }
+
+  return {
+    plugin: loaded,
+    previous: existingAtSlug,
+    dataExistedBefore,
+    commit: () => {
+      try {
+        if (existsSync(backupDir)) rmSync(backupDir, { recursive: true, force: true })
+      } catch {
+        /* ignore */
+      }
+    },
+    rollback: () => {
+      try {
+        if (existsSync(targetDir)) rmSync(targetDir, { recursive: true, force: true })
+        if (existsSync(backupDir)) renameSync(backupDir, targetDir)
+        if (!dataExistedBefore) {
+          const dDir = pluginDataDir(slug)
+          if (existsSync(dDir)) rmSync(dDir, { recursive: true, force: true })
+        }
+      } catch {
+        /* ignore */
+      }
+      invalidatePluginCache()
+    }
+  }
+}
+
+export function installPluginZipBuffer(
+  zipBytes: Buffer,
+  options: { slug?: string; onConflict?: 'error' | 'overwrite' } = {}
+): InstalledPlugin {
+  const staged = stagePluginZipBuffer(zipBytes, options)
+  staged.commit()
+  return staged.plugin
 }
 
 export function installPluginZipFile(
@@ -424,13 +620,19 @@ export function exportPluginZip(key: string, destPath?: string): { path: string;
   return { path: finalDest, plugin: doc }
 }
 
-export function removePlugin(key: string): InstalledPlugin {
+export function removePlugin(key: string, options: { keepData?: boolean } = {}): InstalledPlugin {
   const found = findPlugin(key)
   if (!found) throw new Error(mt('main.wf.noWorkflow', { id: key }))
   if (!isPluginSlug(found.slug)) throw new Error(mt('main.wf.slugInvalid', { slug: found.slug }))
   const targetDir = join(pluginsDir(), found.slug)
   if (existsSync(targetDir)) {
     rmSync(targetDir, { recursive: true, force: true })
+  }
+  if (!options.keepData) {
+    const dataDir = pluginDataDir(found.slug)
+    if (existsSync(dataDir)) {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
   }
   invalidatePluginCache()
   return found

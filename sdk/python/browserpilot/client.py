@@ -106,6 +106,7 @@ class BrowserPilot:
         self.groups = Groups(self)
         self.settings = Settings(self)
         self.plugin = Plugins(self)
+        self.plugins = self.plugin
         self.net = Net(self)
         self.history = History(self)
         self.bookmarks = Bookmarks(self)

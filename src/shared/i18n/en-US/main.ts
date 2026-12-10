@@ -208,7 +208,7 @@ export const enMain: MessageShape<typeof zhMain> = {
       indexMissing: 'Only {{total}} matches, so index {{index}} does not exist (index starts at 0)',
       targetBlocked: 'The target is covered by {{blocked}}; close the overlay first',
       labelMissing: 'No input whose label or placeholder contains "{{label}}"',
-      refStale: 'Snapshot ref {{ref}} is stale; run page_snapshot again',
+      refStale: 'Tree ref {{ref}} is stale; run page_tree again',
       noLabelBox: 'No {{label}}',
       modeExact: 'equals',
       modeContains: 'contains',
@@ -243,8 +243,12 @@ export const enMain: MessageShape<typeof zhMain> = {
       urlNotMatched: 'Target page does not match this plugin URL rule ({{patterns}})',
       noMatchingTab: 'No open web tab matches ({{patterns}}). Open a matching page or enter a target URL.',
       syntaxError: 'Plugin entry syntax error: {{error}}',
-      runFnRequired: 'Plugin entry file must export a default async function: export default async function run(ctx)',
-      maxSubflowDepth: 'Sub-plugin nesting exceeded maximum depth (6)'
+      runFnRequired: 'Plugin entry file must export definePlugin({ tasks: { ... } }) or a default async function',
+      maxSubflowDepth: 'Sub-plugin nesting exceeded maximum depth (6)',
+      taskRequired: 'Plugin "{{name}}" defines multiple tasks; specify one via task: {{list}}',
+      noTask: 'Plugin "{{name}}" has no task "{{task}}". Available tasks: {{list}}',
+      taskHandlerMissing: 'Plugin "{{name}}" entry module is missing handler for task "{{task}}"',
+      lifecycleFailed: 'Plugin "{{name}}" lifecycle hook {{hook}} failed: {{error}}'
     },
     tc: {
       needXY: 'Canvas coordinates need both x and y',
@@ -280,7 +284,7 @@ export const enMain: MessageShape<typeof zhMain> = {
       needTargetPoint: 'Need xpath or selector, or x and y',
       absPath: 'An absolute path is required, for example D:\\Downloads: {{path}}',
       mkdirFail: 'Could not create this folder: {{path}}',
-      downloadId: 'Need a download id from download action=list',
+      downloadId: 'Need a download id from download_manage action=list',
       noDownload: 'No such download record: {{id}}',
       downloadBusy: 'The download has not finished; cancel it before removing',
       retryState: 'Only failed downloads can be retried; this one is {{state}}',
@@ -343,9 +347,11 @@ export const enMain: MessageShape<typeof zhMain> = {
     },
     agent: {
       runInstalled: 'Ask BrowserPilot to run the installed plugin: {{name}}.',
+      runInstalledTask: 'Ask BrowserPilot to run task "{{taskName}}" (task: "{{task}}") of installed plugin "{{name}}".',
       runHint: 'Call plugin_run with plugin "{{name}}".',
+      runHintTask: 'Call plugin_run with plugin "{{name}}" and task "{{task}}".',
       inputs: 'Use these values for inputs (match by parameter name, do not invent):\n{{list}}',
-      noParams: 'This plugin takes no parameters.',
+      noParams: 'This task takes no parameters.',
       unlock: 'Call page_unlock when done.'
     },
     net: {

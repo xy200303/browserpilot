@@ -1,9 +1,9 @@
 import { app } from 'electron'
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
-import type { InstalledPlugin } from '@shared/types'
+import type { WorkflowLogEntry } from '@shared/types'
 import { MARKET_HOME } from '@shared/market'
-import { installPluginZipBuffer } from './RecordService'
+import { installPluginZipBufferWithLifecycle } from './RecordService'
 import { mt } from '../i18n'
 
 const OWNER = 'xy200303'
@@ -149,7 +149,10 @@ export async function listMarket(): Promise<{ items: MarketEntry[]; source: stri
   throw new Error(mt('main.market.empty'))
 }
 
-export async function installMarketFile(file: string, slug?: string): Promise<{ workflow: string; name: string }> {
+export async function installMarketFile(
+  file: string,
+  slug?: string
+): Promise<{ workflow: string; name: string; lifecycle: 'installed' | 'upgraded'; hookRan: boolean; logs: WorkflowLogEntry[] }> {
   const relative = file.replace(/\\/g, '/').replace(/^\.\//, '')
   if (!relative || relative.includes('..') || relative.startsWith('/') || !ALLOWED_EXT.test(relative)) {
     throw new Error(mt('main.market.badPath'))
@@ -162,12 +165,27 @@ export async function installMarketFile(file: string, slug?: string): Promise<{ 
   } else {
     zipBytes = await readGithubBytes(contentsUrl(relative))
   }
-  const saved: InstalledPlugin = installPluginZipBuffer(zipBytes, { slug, onConflict: 'overwrite' })
-  return { workflow: saved.id, name: saved.manifest.name }
+  const receipt = await installPluginZipBufferWithLifecycle(zipBytes, { slug, onConflict: 'overwrite' })
+  return {
+    workflow: receipt.plugin.id,
+    name: receipt.plugin.manifest.name,
+    lifecycle: receipt.lifecycle,
+    hookRan: receipt.hookRan,
+    logs: receipt.logs
+  }
 }
 
-export async function installMarketUrl(url: string, slug?: string): Promise<{ workflow: string; name: string }> {
+export async function installMarketUrl(
+  url: string,
+  slug?: string
+): Promise<{ workflow: string; name: string; lifecycle: 'installed' | 'upgraded'; hookRan: boolean; logs: WorkflowLogEntry[] }> {
   const bytes = await downloadPluginZipFromUrl(url)
-  const saved: InstalledPlugin = installPluginZipBuffer(bytes, { slug, onConflict: 'overwrite' })
-  return { workflow: saved.id, name: saved.manifest.name }
+  const receipt = await installPluginZipBufferWithLifecycle(bytes, { slug, onConflict: 'overwrite' })
+  return {
+    workflow: receipt.plugin.id,
+    name: receipt.plugin.manifest.name,
+    lifecycle: receipt.lifecycle,
+    hookRan: receipt.hookRan,
+    logs: receipt.logs
+  }
 }

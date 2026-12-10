@@ -1,4 +1,4 @@
-"""把手里的工具按用途分组，省得每处都写 ``bp.call('workflow_run', ...)``。
+"""把手里的工具按用途分组，省得每处都写 ``bp.call('plugin_run', ...)``。
 
 设计原则：
 - 每个方法就是一次工具调用，参数名和工具保持一致，不做花哨转换；
@@ -152,6 +152,7 @@ class Plugins(_Api):
         self,
         plugin: str,
         inputs: Optional[Dict[str, Any]] = None,
+        task: Optional[str] = None,
         url: Optional[str] = None,
         new_tab: Optional[bool] = None,
         tab_id: Optional[str] = None,
@@ -160,6 +161,7 @@ class Plugins(_Api):
         return self._call(
             'plugin_run',
             plugin=plugin,
+            task=task,
             inputs=inputs or {},
             url=url,
             newTab=new_tab,
@@ -180,59 +182,76 @@ class Plugins(_Api):
         self,
         plugin: str,
         rows: List[Dict[str, Any]],
+        task: Optional[str] = None,
         env: Optional[str] = None,
         tab_id: Optional[str] = None,
         concurrency: Optional[int] = None,
     ) -> Dict[str, Any]:
-        return self._call('plugin_batch', plugin=plugin, rows=rows, env=env, tabId=tab_id, concurrency=concurrency)
+        return self._call(
+            'plugin_batch',
+            plugin=plugin,
+            task=task,
+            rows=rows,
+            env=env,
+            tabId=tab_id,
+            concurrency=concurrency,
+        )
 
     def export(self, plugin: str, dest: Optional[str] = None) -> Dict[str, Any]:
         return self._call('plugin_export', plugin=plugin, dest=dest)
 
-    def delete(self, plugin: str) -> Dict[str, Any]:
-        return self._call('plugin_delete', plugin=plugin)
+    def delete(self, plugin: str, keep_data: Optional[bool] = None) -> Dict[str, Any]:
+        return self._call('plugin_delete', plugin=plugin, keepData=keep_data)
 
     def record(
         self,
         action: str,
         name: Optional[str] = None,
+        task_id: Optional[str] = None,
+        task_name: Optional[str] = None,
         description: Optional[str] = None,
         out_dir: Optional[str] = None,
     ) -> Dict[str, Any]:
         """action: start / stop。录制期间的原子工具调用会导出为标准 TypeScript 插件工程。"""
-        return self._call('plugin_record', action=action, name=name, description=description, outDir=out_dir)
+        return self._call(
+            'plugin_record',
+            action=action,
+            name=name,
+            taskId=task_id,
+            taskName=task_name,
+            description=description,
+            outDir=out_dir,
+        )
 
 
 class Net(_Api):
-    """按标签抓包。会占用 debugger，和 page.cdp 共用同一个租约。"""
+    """按标签抓包与近期请求观测。抓包会占用 debugger，和 page.cdp 共用同一个租约。"""
 
-    def start(self, tab: TabLike) -> Dict[str, Any]:
-        return self._call('net_start', tabId=_tab_id(tab))
+    def capture_start(self, tab: TabLike) -> Dict[str, Any]:
+        return self._call('net_capture_start', tabId=_tab_id(tab))
 
-    def stop(self, tab: TabLike) -> Dict[str, Any]:
-        return self._call('net_stop', tabId=_tab_id(tab))
+    def capture_stop(self, tab: TabLike) -> Dict[str, Any]:
+        return self._call('net_capture_stop', tabId=_tab_id(tab))
 
-    def list(self, tab: TabLike, url_contains: Optional[str] = None) -> List[Dict[str, Any]]:
-        return list(self._call('net_list', tabId=_tab_id(tab), urlContains=url_contains).get('requests') or [])
+    def capture_list(self, tab: TabLike, url_contains: Optional[str] = None) -> List[Dict[str, Any]]:
+        return list(self._call('net_capture_list', tabId=_tab_id(tab), urlContains=url_contains).get('requests') or [])
 
-    def log(
+    def recent(
         self,
         tab: TabLike,
         filter: Optional[str] = None,
         status: Optional[Union[int, str]] = None,
         types: Optional[List[str]] = None,
         limit: Optional[int] = None,
-        auto_start: Optional[bool] = None,
     ) -> Dict[str, Any]:
-        """只读观测最近 XHR / Fetch 请求（自动抹除 Cookie / Authorization 等鉴权头）。"""
+        """只读观测最近 XHR / Fetch 请求（免开启抓包，自动抹除 Cookie / Authorization 等鉴权头）。"""
         return self._call(
-            'net_log',
+            'net_recent',
             tabId=_tab_id(tab),
             filter=filter,
             status=status,
             types=types,
             limit=limit,
-            autoStart=auto_start,
         )
 
     def get(self, req_id: str) -> Dict[str, Any]:
@@ -284,13 +303,13 @@ class Bookmarks(_Api):
 class Downloads(_Api):
     def list(self, wait: Optional[float] = None) -> List[Dict[str, Any]]:
         """wait 是等活跃下载完成的秒数，最多 120。"""
-        return list(self._call('download', action='list', wait=wait).get('downloads') or [])
+        return list(self._call('download_manage', action='list', wait=wait).get('downloads') or [])
 
     def directory(self) -> Dict[str, Any]:
-        return self._call('download', action='dir')
+        return self._call('download_manage', action='dir')
 
     def set_directory(self, path: str) -> Dict[str, Any]:
-        return self._call('download', action='dir', path=path)
+        return self._call('download_manage', action='dir', path=path)
 
     def expect(
         self,
@@ -303,7 +322,7 @@ class Downloads(_Api):
     ) -> Dict[str, Any]:
         """将指定标签（或环境）的下一次下载直接绑定到 path，不修改全局下载目录。"""
         return self._call(
-            'download',
+            'download_manage',
             action='expect',
             path=path,
             tabId=_tab_id(tab) if tab is not None else None,
@@ -315,10 +334,10 @@ class Downloads(_Api):
 
     def await_result(self, id: str, wait: float = 60) -> Dict[str, Any]:
         """等待 expectId 或下载 id 完成并返回 path、bytes、md5 与 sha256。"""
-        return self._call('download', action='await', id=id, wait=wait)
+        return self._call('download_manage', action='await', id=id, wait=wait)
 
     def _act(self, action: str, id: Optional[str] = None) -> Dict[str, Any]:
-        return self._call('download', action=action, id=id)
+        return self._call('download_manage', action=action, id=id)
 
     def open(self, id: str) -> Dict[str, Any]:
         return self._act('open', id)

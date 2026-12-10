@@ -1,10 +1,10 @@
 {
-  "appVersion": "0.23.2",
-  "count": 105,
+  "appVersion": "0.24.0",
+  "count": 99,
   "tools": [
     {
       "name": "search_tools",
-      "description": "Search tools by keyword across names, descriptions, groups and aliases (space separated). Tools matching every word come first and partial matches still return, so natural phrases work. Paginates with total/page/page_size and returns each schema. Pass name to get one tool in full; with no query it lists the catalog. Search first instead of guessing parameters.",
+      "description": "Search tools by keyword across names, descriptions, groups and aliases (space separated). Keyword searches return compact summaries (name, description and parameter names) to save context tokens; pass name (or names / fullSchema: true) to retrieve full JSON inputSchemas. Search first instead of guessing parameters.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -13,6 +13,15 @@
           },
           "name": {
             "type": "string"
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fullSchema": {
+            "type": "boolean"
           },
           "page": {
             "type": "number"
@@ -234,7 +243,7 @@
     },
     {
       "name": "tab_open",
-      "description": "Open a new tab in an environment window. Defaults to the default environment.",
+      "description": "Open a new tab in an environment window. Defaults to the default environment. Optional waitUntil waits for navigation readiness.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -243,6 +252,15 @@
           },
           "env": {
             "type": "string"
+          },
+          "waitUntil": {
+            "type": "string",
+            "enum": [
+              "none",
+              "commit",
+              "domcontentloaded",
+              "load"
+            ]
           }
         },
         "required": [
@@ -515,7 +533,7 @@
     },
     {
       "name": "settings_get",
-      "description": "Read browser settings: UI language, tab layout, search engine, password switches, batch concurrency, headless limit, idle tab hibernation, idle window close, cache cleanup. Port and MCP switches are local service config, not included.",
+      "description": "Read browser settings: UI language, appearance theme, tab layout, search engine, password switches, batch concurrency, headless limit, idle tab hibernation, idle window close, cache cleanup. Port and MCP switches are local service config, not included.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -525,7 +543,7 @@
     },
     {
       "name": "settings_set",
-      "description": "Change browser settings: language (auto, zh-CN or en-US, UI only), tabLayout (top or left), searchEngine, passwordSave, passwordAutofill, batchConcurrency, headlessLimit, maxLiveTabs (1-20), tabHibernateMinutes (0 disables), closeIdleMinutes (0 disables), cacheCleanup (off, onClose or weekly; clears site caches but keeps logins), toolMode (full or search). Applies immediately.",
+      "description": "Change browser settings: language (auto, zh-CN or en-US, UI only), theme (auto, light or dark), tabLayout (top or left), searchEngine, passwordSave, passwordAutofill, batchConcurrency, headlessLimit, maxLiveTabs (1-20), tabHibernateMinutes (0 disables), closeIdleMinutes (0 disables), cacheCleanup (off, onClose or weekly; clears site caches but keeps logins), toolMode (full or search). Applies immediately.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -535,6 +553,14 @@
               "auto",
               "zh-CN",
               "en-US"
+            ]
+          },
+          "theme": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "light",
+              "dark"
             ]
           },
           "tabLayout": {
@@ -617,7 +643,7 @@
     },
     {
       "name": "page_navigate",
-      "description": "Open an address.",
+      "description": "Open an address in the tab. waitUntil defaults to domcontentloaded for fast interaction; optional returnTree piggybacks the accessibility tree in one turn.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -629,6 +655,23 @@
           },
           "url": {
             "type": "string"
+          },
+          "waitUntil": {
+            "type": "string",
+            "enum": [
+              "none",
+              "commit",
+              "domcontentloaded",
+              "load"
+            ]
+          },
+          "returnTree": {
+            "type": "string",
+            "enum": [
+              "interactive",
+              "diff",
+              "full"
+            ]
           }
         },
         "required": [
@@ -690,8 +733,8 @@
       }
     },
     {
-      "name": "page_snapshot",
-      "description": "Read the accessibility tree. Refs are valid for this call only. Does not change who controls the browser.",
+      "name": "page_tree",
+      "description": "Read the page accessibility element tree as compact text lines with [e1] refs (not an image screenshot; use page_screenshot for images). Automatically deduplicates redundant StaticText nodes. Pass mode interactive to keep only actionable controls and landmarks (saves ~80% tokens), viewportOnly or within to scope, or diff true to return only changes since the last page_tree call.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -700,8 +743,80 @@
           },
           "env": {
             "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "full",
+              "interactive"
+            ]
+          },
+          "viewportOnly": {
+            "type": "boolean"
+          },
+          "within": {
+            "type": "string"
+          },
+          "diff": {
+            "type": "boolean"
+          },
+          "maxLines": {
+            "type": "number"
           }
         },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "page_batch",
+      "description": "Execute multiple deterministic browser tool steps sequentially in a single round-trip (eliminating per-step LLM turn latency and context replay). Halts immediately on the first failing step when stopOnError is true (default), and optionally appends a fresh page_tree at the end via finalTree.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tabId": {
+            "type": "string"
+          },
+          "env": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object",
+                  "additionalProperties": {}
+                }
+              },
+              "required": [
+                "tool"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 30
+          },
+          "stopOnError": {
+            "type": "boolean"
+          },
+          "finalTree": {
+            "type": "string",
+            "enum": [
+              "none",
+              "interactive",
+              "diff",
+              "full"
+            ]
+          }
+        },
+        "required": [
+          "steps"
+        ],
         "additionalProperties": false,
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
@@ -734,7 +849,7 @@
     },
     {
       "name": "page_click",
-      "description": "Click an element. Prefer text (visible label, textMatch exact optional), then role plus name, then xpath or selector. within narrows to a CSS container (supports :has-text), index picks the Nth match, offsetX and offsetY shift from the center. Use frame for cross-origin iframes and button right for context menus. For canvas targets use x and y: viewport CSS pixels, or image pixels when shotId comes from page_screenshot. via defaults to cdp; native uses sendInputEvent; inject dispatches pointer events in the page. untilXpath or untilSelector retries up to 3 times until the element appears. count 2 double-clicks.",
+      "description": "Click an element. Prefer text (visible label, textMatch exact optional), then role plus name, then a page_tree ref, xpath or selector. within narrows to a CSS container (supports :has-text), index picks the Nth match, offsetX and offsetY shift from center. Use frame for cross-origin iframes and button right for context menus. For canvas targets use x and y (viewport CSS pixels, or image pixels paired with shotId from page_screenshot). Optional returnTree piggybacks a fresh page_tree in one call.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -818,36 +933,6 @@
               "string"
             ]
           },
-          "shotWidth": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotHeight": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotX": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotY": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotScale": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
           "shotId": {
             "type": "string"
           },
@@ -875,6 +960,14 @@
           },
           "count": {
             "type": "number"
+          },
+          "returnTree": {
+            "type": "string",
+            "enum": [
+              "interactive",
+              "diff",
+              "full"
+            ]
           }
         },
         "additionalProperties": false,
@@ -883,7 +976,7 @@
     },
     {
       "name": "page_wait",
-      "description": "Wait for an element (state appear or gone with xpath or selector) or for the layout to settle (stable: seconds without change; use it after ads expand or images and fonts load). Both waits for the element first. timeout seconds default 10, max 60. Prefer this over fixed sleeps. pierce searches shadow DOM and same-origin iframes.",
+      "description": "Wait for an element (state appear or gone with xpath or selector), for page navigation load completion (state load), or for layout stability (stable: seconds without layout shift). Uses zero-polling MutationObserver in-page for CSS and XPath targets. timeout seconds default 10, max 60.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -906,7 +999,8 @@
             "type": "string",
             "enum": [
               "appear",
-              "gone"
+              "gone",
+              "load"
             ],
             "default": "appear"
           },
@@ -923,7 +1017,7 @@
     },
     {
       "name": "page_type",
-      "description": "Type text. Focus first, then type; non-Latin input uses Input.insertText. Locate with label (associated label or placeholder, simplest), a page_snapshot ref, xpath or selector, or x and y. entry paste inserts the whole string at once and avoids per-keystroke rewriting. via defaults to cdp; native clicks first; inject writes directly.",
+      "description": "Type text into an input or editable control. Fast single-shot Input.insertText is used by default for all text; pass perKey true or delayMs for keystroke-by-keystroke events. Locate by label/placeholder, a page_tree ref, xpath, selector, or x/y with shotId. Optional returnTree piggybacks a fresh page_tree.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -969,36 +1063,6 @@
               "string"
             ]
           },
-          "shotWidth": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotHeight": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotX": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotY": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotScale": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
           "shotId": {
             "type": "string"
           },
@@ -1009,12 +1073,26 @@
               "paste"
             ]
           },
+          "perKey": {
+            "type": "boolean"
+          },
+          "delayMs": {
+            "type": "number"
+          },
           "via": {
             "type": "string",
             "enum": [
               "inject",
               "native",
               "cdp"
+            ]
+          },
+          "returnTree": {
+            "type": "string",
+            "enum": [
+              "interactive",
+              "diff",
+              "full"
             ]
           }
         },
@@ -1143,58 +1221,8 @@
       }
     },
     {
-      "name": "page_swipe",
-      "description": "Press, drag and release: sliders or horizontal panning. Use page_scroll for long lists; swiping does not scroll the page. via defaults to cdp; native uses sendInputEvent. Without a target it swipes from the viewport center. untilXpath or untilSelector repeats at most 20 times.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "tabId": {
-            "type": "string"
-          },
-          "env": {
-            "type": "string"
-          },
-          "direction": {
-            "type": "string",
-            "enum": [
-              "up",
-              "down",
-              "left",
-              "right"
-            ],
-            "default": "up"
-          },
-          "xpath": {
-            "type": "string"
-          },
-          "selector": {
-            "type": "string"
-          },
-          "pierce": {
-            "type": "boolean"
-          },
-          "untilXpath": {
-            "type": "string"
-          },
-          "untilSelector": {
-            "type": "string"
-          },
-          "via": {
-            "type": "string",
-            "enum": [
-              "cdp",
-              "native",
-              "pointer"
-            ]
-          }
-        },
-        "additionalProperties": false,
-        "$schema": "http://json-schema.org/draft-07/schema#"
-      }
-    },
-    {
       "name": "page_drag",
-      "description": "Drag from a point or element by dx and dy with a human-like track (acceleration, jitter, slight overshoot). Use it for sliders, canvas handles and precise distances instead of page_swipe. Start from x and y (viewport CSS pixels, or image pixels with shotWidth, shotHeight and shotId) or from xpath or selector. toSelector or toText drags onto another element. via defaults to cdp.",
+      "description": "Press, drag and release from an element or coordinates. Supports exact dx/dy or target element (toSelector / toText), OR directional swipe gestures (direction up/down/left/right with optional untilXpath/untilSelector). track defaults to human (natural acceleration and micro-jitter); pass linear for straight fast drags. Use page_scroll for scrolling overflow lists.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1220,36 +1248,6 @@
             ]
           },
           "y": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotWidth": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotHeight": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotX": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotY": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotScale": {
             "type": [
               "number",
               "string"
@@ -1270,11 +1268,33 @@
           "dy": {
             "type": "number"
           },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "up",
+              "down",
+              "left",
+              "right"
+            ]
+          },
+          "untilXpath": {
+            "type": "string"
+          },
+          "untilSelector": {
+            "type": "string"
+          },
           "toSelector": {
             "type": "string"
           },
           "toText": {
             "type": "string"
+          },
+          "track": {
+            "type": "string",
+            "enum": [
+              "human",
+              "linear"
+            ]
           },
           "via": {
             "type": "string",
@@ -1291,7 +1311,7 @@
     },
     {
       "name": "page_inspect",
-      "description": "Identify what an element is: video, image, canvas, audio, link, input or text. Returns kind, address (src, href or poster), tag, id, class, rect and text. Target by xpath or selector, or by x and y. After deriving coordinates from a screenshot, use this to confirm what you are about to click.",
+      "description": "Identify what an element is: video, image, canvas, audio, link, input or text. Returns kind, address (src, href or poster), tag, id, class, rect and text. Target by xpath or selector, or by x and y (optionally paired with shotId).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1322,35 +1342,8 @@
               "string"
             ]
           },
-          "shotWidth": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotHeight": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotX": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotY": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotScale": {
-            "type": [
-              "number",
-              "string"
-            ]
+          "shotId": {
+            "type": "string"
           }
         },
         "additionalProperties": false,
@@ -1390,42 +1383,12 @@
               "string"
             ]
           },
-          "shotWidth": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotHeight": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotX": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotY": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotScale": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
           "shotId": {
             "type": "string"
           },
           "savePath": {
             "type": "string",
-            "description": "A file path saves exactly there; an existing directory saves into it (name derived); omit to use the download folder (system default, changeable with download action=dir)"
+            "description": "A file path saves exactly there; an existing directory saves into it (name derived); omit to use the download folder (changeable with download_manage action=dir)"
           }
         },
         "additionalProperties": false,
@@ -1433,8 +1396,8 @@
       }
     },
     {
-      "name": "download",
-      "description": "Local download records, global download folder, and concurrency-safe per-tab download capture. action expect binds the next download from tabId (or env) directly to path without changing the global folder; omit wait to get expectId immediately before clicking, or pass wait (seconds) to wait in one call. action await waits on expectId or download id and returns path, bytes, md5 and sha256. action list lists downloads; action dir reads or updates the global folder; open, show, copy, pause, resume, cancel, retry, remove and clear manage records.",
+      "name": "download_manage",
+      "description": "Manage browser download queue, global download folder, and concurrency-safe per-tab download capture. action expect binds the next download from tabId (or env) directly to path without changing the global folder; omit wait to get expectId immediately before clicking, or pass wait (seconds) to wait in one call. action await waits on expectId or download id and returns path, bytes, md5 and sha256. action list lists downloads; action dir reads or updates the global folder.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1747,7 +1710,7 @@
     },
     {
       "name": "page_hover",
-      "description": "Move the pointer over an element or point to trigger hover menus and tooltips. Prefer text, a snapshot ref, or role plus name; xpath, selector and x and y also work. within and index behave like page_click. via defaults to cdp; inject fires mouseover and mouseenter.",
+      "description": "Move the pointer over an element or point to trigger hover menus and tooltips. Prefer text, a page_tree ref, or role plus name; xpath, selector and x/y with shotId also work.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1819,36 +1782,6 @@
               "string"
             ]
           },
-          "shotWidth": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotHeight": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotX": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotY": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
-          "shotScale": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
           "shotId": {
             "type": "string"
           },
@@ -1868,7 +1801,7 @@
     },
     {
       "name": "page_screenshot",
-      "description": "Look at the page: viewport, one element, or a region, with a coordinate grid by default so you can click by the printed ticks. Does not change who controls the browser.",
+      "description": "Capture a visual image of the page viewport, one element (selector/xpath), or a region (x/y/width/height) at 1x CSS resolution with an APCA coordinate grid by default. Outputs compact JPEG when grid is enabled (or pass format png/jpeg); set returnImage false when saving to disk only to spend zero vision tokens.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1920,11 +1853,22 @@
               "boolean",
               "number"
             ],
-            "description": "Grid spacing, default 100; false or 0 turns it off. Ticks are absolute viewport coordinates; a cropped element screenshot prints its origin in the corner (for example (424, 261)), so use the ticks directly as page_click x and y without adding offsets. Line color follows the background of each 32px block"
+            "description": "Grid spacing, default 100; false or 0 turns it off"
           },
           "edgeOnly": {
             "type": "boolean",
-            "description": "Draw ticks on the edges only; useful when content is dense"
+            "description": "Draw ticks on the edges only"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "jpeg",
+              "png"
+            ]
+          },
+          "returnImage": {
+            "type": "boolean",
+            "description": "Set false to save to disk without returning base64 image data"
           }
         },
         "additionalProperties": false,
@@ -2012,28 +1956,8 @@
       }
     },
     {
-      "name": "page_wait_load",
-      "description": "Wait until the page finishes loading (did-stop-loading). timeout seconds default 15, max 60. Throws when loading fails. More reliable than sleeping after navigation or a link click.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "tabId": {
-            "type": "string"
-          },
-          "timeout": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "tabId"
-        ],
-        "additionalProperties": false,
-        "$schema": "http://json-schema.org/draft-07/schema#"
-      }
-    },
-    {
-      "name": "screen",
-      "description": "Window recording. action start records this headed window (it comes to the front; the only tool that does), maxSeconds default 300 up to 3600, one recording per window. action stop writes an mp4 into the download directory and returns path, seconds and bytes. action status reports recording state, start time and elapsed seconds.",
+      "name": "window_record",
+      "description": "Record the entire headed BrowserPilot application window into an MP4 file. action start begins recording (maxSeconds default 300, up to 3600); action stop finalizes the MP4 in the download directory and returns path, seconds and bytes; action status reports current recording state.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2060,8 +1984,8 @@
       }
     },
     {
-      "name": "window_preview",
-      "description": "Composite screenshot of the app shell, page, overlays and popups for GUI automation. Full window by default; x, y, width and height crop the app content area. For clicking inside web pages keep using page_screenshot viewport coordinates.",
+      "name": "window_screenshot",
+      "description": "Capture a composite screenshot of the entire BrowserPilot window (tab bar, address bar, page, guardrails and popups). Full window by default; x, y, width and height crop the app content area. Set returnImage false to save to disk without returning base64 image data.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2072,22 +1996,19 @@
             "type": [
               "boolean",
               "number"
-            ],
-            "description": "Grid spacing, default 100; false or 0 turns it off. The origin is the app content area top-left, excluding the system title bar; cropped previews still use absolute content-area coordinates"
+            ]
           },
           "x": {
             "type": [
               "number",
               "string"
-            ],
-            "description": "Crop origin x in app content CSS pixels"
+            ]
           },
           "y": {
             "type": [
               "number",
               "string"
-            ],
-            "description": "Crop origin y in app content CSS pixels"
+            ]
           },
           "width": {
             "type": [
@@ -2102,8 +2023,17 @@
             ]
           },
           "edgeOnly": {
-            "type": "boolean",
-            "description": "Draw ticks on the edges only; useful when content is dense"
+            "type": "boolean"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "jpeg",
+              "png"
+            ]
+          },
+          "returnImage": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false,
@@ -2112,7 +2042,7 @@
     },
     {
       "name": "page_source",
-      "description": "Read page source. dom is the live document, response is the original HTML of this navigation.",
+      "description": "Read raw HTML source (dom is live outerHTML, response is initial navigation HTML). Prefer page_tree or page_script to save tokens; pass savePath to offload large HTML to disk or maxChars to cap returned text.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2128,6 +2058,12 @@
               "dom",
               "response"
             ]
+          },
+          "maxChars": {
+            "type": "number"
+          },
+          "savePath": {
+            "type": "string"
           }
         },
         "additionalProperties": false,
@@ -2337,32 +2273,55 @@
     },
     {
       "name": "plugin_record",
-      "description": "Record atomic tool calls and emit a standard TypeScript plugin project (manifest.json + src/index.ts). action start begins, action stop ends; optional outDir scaffolds a full buildable TS project.",
+      "description": "Record atomic tool calls and emit a standard multi-task TypeScript plugin project (manifest.json + src/index.ts with definePlugin lifecycle & tasks). action start begins, action stop ends; optional outDir scaffolds a full buildable TS project.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "action": {
             "type": "string",
-            "enum": ["start", "stop"]
+            "enum": [
+              "start",
+              "stop"
+            ]
           },
-          "name": { "type": "string" },
-          "description": { "type": "string" },
-          "outDir": { "type": "string" }
+          "name": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "taskName": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "outDir": {
+            "type": "string"
+          }
         },
-        "required": ["action"],
+        "required": [
+          "action"
+        ],
         "additionalProperties": false,
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
     },
     {
       "name": "plugin_install",
-      "description": "Install or hot-upgrade a compiled .zip plugin package (manifest.json + dist/index.js + optional assets/) from a local file path or remote URL.",
+      "description": "Install or hot-upgrade a compiled .zip plugin package (manifest.json + dist/index.js + optional assets/) from a local file path or remote URL. Executes onInstall or onUpgrade lifecycle hooks automatically and rolls back on failure.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "path": { "type": "string" },
-          "url": { "type": "string" },
-          "slug": { "type": "string" }
+          "path": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          }
         },
         "additionalProperties": false,
         "$schema": "http://json-schema.org/draft-07/schema#"
@@ -2370,7 +2329,7 @@
     },
     {
       "name": "plugin_list",
-      "description": "List installed .zip plugins, their manifest metadata, parameter schemas and URL match rules.",
+      "description": "List installed .zip plugins, their declared multi-task capabilities (tasks), parameter schemas and URL match rules.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -2380,20 +2339,35 @@
     },
     {
       "name": "plugin_run",
-      "description": "Execute an installed plugin by name, slug or id with inputs in one call. Optional url opens a new tab first; newTab runs in a fresh tab.",
+      "description": "Execute a task of an installed plugin by plugin (name, slug, id, or \"slug/taskId\") and optional task id with inputs in one call. Runs beforeTask and afterTask lifecycle hooks automatically.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "name": { "type": "string" },
-          "plugin": { "type": "string" },
+          "name": {
+            "type": "string"
+          },
+          "plugin": {
+            "type": "string"
+          },
+          "task": {
+            "type": "string"
+          },
           "inputs": {
             "type": "object",
             "additionalProperties": {}
           },
-          "url": { "type": "string" },
-          "newTab": { "type": "boolean" },
-          "tabId": { "type": "string" },
-          "env": { "type": "string" }
+          "url": {
+            "type": "string"
+          },
+          "newTab": {
+            "type": "boolean"
+          },
+          "tabId": {
+            "type": "string"
+          },
+          "env": {
+            "type": "string"
+          }
         },
         "additionalProperties": false,
         "$schema": "http://json-schema.org/draft-07/schema#"
@@ -2405,10 +2379,18 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "runId": { "type": "string" },
-          "plugin": { "type": "string" },
-          "tabId": { "type": "string" },
-          "env": { "type": "string" }
+          "runId": {
+            "type": "string"
+          },
+          "plugin": {
+            "type": "string"
+          },
+          "tabId": {
+            "type": "string"
+          },
+          "env": {
+            "type": "string"
+          }
         },
         "additionalProperties": false,
         "$schema": "http://json-schema.org/draft-07/schema#"
@@ -2416,23 +2398,37 @@
     },
     {
       "name": "plugin_batch",
-      "description": "Execute an installed plugin once per input row in one environment.",
+      "description": "Execute an installed plugin task once per input row in one environment with configurable parallel tab concurrency.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "plugin": { "type": "string" },
+          "plugin": {
+            "type": "string"
+          },
+          "task": {
+            "type": "string"
+          },
           "rows": {
             "type": "array",
             "items": {
               "type": "object",
-              "additionalProperties": { "type": "string" }
+              "additionalProperties": {}
             }
           },
-          "concurrency": { "type": "number" },
-          "env": { "type": "string" },
-          "tabId": { "type": "string" }
+          "concurrency": {
+            "type": "number"
+          },
+          "env": {
+            "type": "string"
+          },
+          "tabId": {
+            "type": "string"
+          }
         },
-        "required": ["plugin", "rows"],
+        "required": [
+          "plugin",
+          "rows"
+        ],
         "additionalProperties": false,
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
@@ -2443,9 +2439,15 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "name": { "type": "string" },
-          "plugin": { "type": "string" },
-          "dest": { "type": "string" }
+          "name": {
+            "type": "string"
+          },
+          "plugin": {
+            "type": "string"
+          },
+          "dest": {
+            "type": "string"
+          }
         },
         "additionalProperties": false,
         "$schema": "http://json-schema.org/draft-07/schema#"
@@ -2453,20 +2455,27 @@
     },
     {
       "name": "plugin_delete",
-      "description": "Uninstall a plugin from this machine.",
+      "description": "Uninstall a plugin from this machine, running its onUninstall lifecycle hook and removing its plugin-data storage (unless keepData is true).",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "name": { "type": "string" },
-          "plugin": { "type": "string" }
+          "name": {
+            "type": "string"
+          },
+          "plugin": {
+            "type": "string"
+          },
+          "keepData": {
+            "type": "boolean"
+          }
         },
         "additionalProperties": false,
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
     },
     {
-      "name": "net_start",
-      "description": "Start recording HTTP for this tab. Request headers may contain cookies; everything stays local.",
+      "name": "net_capture_start",
+      "description": "Start stateful full-body HTTP capture for this tab (required before net_capture_list, net_get and net_export). For zero-setup redacted XHR/Fetch inspection use net_recent instead.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2514,8 +2523,8 @@
       }
     },
     {
-      "name": "net_stop",
-      "description": "Stop recording and detach the debugger.",
+      "name": "net_capture_stop",
+      "description": "Stop stateful HTTP capture on this tab.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2531,8 +2540,8 @@
       }
     },
     {
-      "name": "net_list",
-      "description": "List request summaries without bodies.",
+      "name": "net_capture_list",
+      "description": "List stateful HTTP capture summaries recorded since net_capture_start (without bodies).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2551,8 +2560,8 @@
       }
     },
     {
-      "name": "net_log",
-      "description": "Inspect recent XHR and Fetch requests in this tab with auth headers and tokens automatically redacted. Returns method, url, status, request field structure and response preview. Automatically enables recording for subsequent requests if not yet active, and falls back to browser resource performance entries on first call.",
+      "name": "net_recent",
+      "description": "Always-on zero-setup inspector for recent XHR and Fetch requests in this tab with Cookie and Authorization headers automatically redacted. Returns method, url, status, request field structure and response preview.",
       "inputSchema": {
         "type": "object",
         "properties": {

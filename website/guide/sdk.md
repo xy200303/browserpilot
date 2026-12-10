@@ -1,6 +1,6 @@
 ---
 title: Python / TypeScript / Go SDK
-description: 用类 Playwright 风格的官方 Python、TypeScript (Node.js) 与 Go SDK 驱动本机 BrowserPilot 桌面浏览器，复用已登录环境、监听网络事件并调用全部 105 个工具。
+description: 用类 Playwright 风格的官方 Python、TypeScript (Node.js) 与 Go SDK 驱动本机 BrowserPilot 桌面浏览器，复用已登录环境、编写多任务与完整生命周期 .zip 插件并调用全部 99 个原子工具。
 ---
 
 # Python / TypeScript / Go SDK
@@ -39,8 +39,8 @@ with launch() as bp:
     page.locator("article").wait_for(timeout=15)
     print("仓库卡片数:", page.count("article"))
 
-    # 默认带 100px APCA 自适应坐标网格，直接返回 PNG 字节
-    png_bytes = page.screenshot()
+    # 默认带 100px APCA 自适应坐标网格，直接返回 1x CSS JPEG 字节
+    shot_bytes = page.screenshot()
     page.unlock()
 ```
 
@@ -141,7 +141,7 @@ bp, err := browserpilot.Launch(
 4. **SDK 本地缓存与按需下载**：当前三步均未命中时，自动拉取与 SDK 同版本的官方免安装压缩包至 `~/.browserpilot/sdk/<version>/` 并校验 SHA-256（设 `BROWSERPILOT_OFFLINE=1` 可禁止联网下载）。
 
 ::: tip 安全退出语义
-SDK 拉起桌面进程时采用独立拆离（detached）模式，脚本结束或异常退出不会关掉你的日常浏览器；`bp.close()` 只会关闭本次由 SDK 新打开的环境，附着已有窗口时不会误关你的标签页。
+SDK 拉起桌面进程时采用独立拆离（detached）模式，脚本结束或异常退出不会关掉你的日常浏览器；`bp.close()` 只会关闭当前会话里由 SDK 新打开的环境，附着已有窗口时不会误关你的标签页。
 :::
 
 ## 与 Playwright 概念对照
@@ -150,7 +150,7 @@ SDK 拉起桌面进程时采用独立拆离（detached）模式，脚本结束�
 
 | Playwright 写法 | BrowserPilot SDK 对应能力 |
 | --- | --- |
-| `browser.newContext()` | `bp.environment(id)` / `bp.api.envs.create(...)`（独立持久分区 + 独立窗口） |
+| `browser.newContext()` | `bp.environment(id)` / `bp.envs.create(...)`（独立持久分区 + 独立窗口） |
 | `context.newPage()` | `bp.newPage({ env })` / `env.newPage()`（返回全局唯一的 `tab-...`） |
 | `page.goto(url)` | `page.goto(url)`（自动等待主文档加载完成） |
 | `page.getByRole / getByText / getByLabel` | 同名方法，严格要求**唯一匹配**，命中多个直接报错不盲点第一项 |
@@ -164,7 +164,7 @@ SDK 拉起桌面进程时采用独立拆离（detached）模式，脚本结束�
 
 ### 1. 监听网络响应与控制台事件
 
-订阅 `response` 或 `request` 时 SDK 会自动引用计数开启 `net_start`，最后一个监听取消或调用 `page.close()` 时自动关闭抓包：
+订阅 `response` 或 `request` 时 SDK 会自动引用计数开启 `net_capture_start`，最后一个监听取消或调用 `page.close()` 时自动关闭抓包：
 
 ```python
 # 先挂好等待器再触发点击，不会漏掉瞬时发出的接口请求
@@ -189,8 +189,7 @@ frame.locator("button.confirm").click()
 无需重启浏览器，实时切换某套环境的代理、User-Agent、语言、时区与 WebRTC 策略：
 
 ```ts
-await bp.api.network.set({
-  env: 'env-store-us',
+await bp.network.set('env-store-us', {
   proxy: { mode: 'fixed', rules: 'http://127.0.0.1:7890' },
   timezone: 'America/New_York',
   acceptLanguages: 'en-US,en',
@@ -229,8 +228,8 @@ resp = page.fetch(
     form={"taskId": "1001"},
 )
 
-# 3) 查看脱敏后的最近 XHR / Fetch 请求（自动抹除 Cookie / Authorization）
-logs = page.net_log(filter="submit", status="error")
+# 3) 免开启抓包直接查看脱敏后的最近 XHR / Fetch 请求（自动抹除 Cookie / Authorization）
+logs = page.net_recent(filter="submit", status="error")
 
 # 4) 并发安全地把下一次点击触发的下载直接存到目标文件并校验哈希
 with page.expect_download(r"D:\workspace\report.xlsx") as dl:
@@ -238,19 +237,44 @@ with page.expect_download(r"D:\workspace\report.xlsx") as dl:
 print(dl.value["path"], dl.value["md5"])
 ```
 
-### 6. 直接调用全部 105 个底层工具
+### 6. 编写多任务 + 完整生命周期 TypeScript `.zip` 插件与调用全部 99 个底层工具
 
-SDK 封装层之外的工作流录制回放、极验滑块识别、流媒体下载等能力，均可通过类型化 `bp.api.*` 或原始 `bp.call(tool, args)` 调用：
+Node SDK 额外导出 `browserpilot-sdk/plugin`（`definePlugin`），用于编写带多任务（`tasks`）、完整生命周期钩子（`onInstall` / `onUpgrade` / `onUninstall` / `beforeTask` / `afterTask`）与独立 `ctx.storage` 的标准 `.zip` 插件（完整工程模板见仓库 `examples/plugin-template/`）；同时三套 SDK 均可通过分组入口或原始 `bp.call(tool, args)` 直调全部 99 个原子工具：
 
-```python
-# 直接运行已保存的 22 节点工作流
-result = bp.api.workflow.run("GitHub 话题速览", inputs={"话题": "browser-automation"})
+::: code-group
 
-# 或直接调任意底层工具
-solved = bp.call("captcha_solve", {"tabId": page.tab_id, "engine": "auto"})
+```ts [TypeScript 多任务插件 (src/index.ts)]
+import { definePlugin } from 'browserpilot-sdk/plugin'
+
+export default definePlugin({
+  async onInstall({ storage, manifest }) {
+    storage.set('installedVersion', manifest.version)
+  },
+  async onUninstall({ console, manifest }) {
+    console.log(`Uninstalling ${manifest.name}`)
+  },
+  tasks: {
+    async summary({ page, inputs, step, output }) {
+      await step('打开目标页面', () => page.goto(String(inputs.url || 'https://example.com')))
+      const title = await page.title()
+      const csvPath = await output.csv('summary.csv', ['url', 'title'], [[await page.url(), title]])
+      return { title, csvPath }
+    }
+  }
+})
 ```
+
+```python [Python 调用多任务插件与原子工具]
+# 按子任务运行已安装的 .zip 插件包
+result = bp.plugins.run("page-title", inputs={"keyword": "docs"}, task="extract-links")
+
+# 或直接调用任意底层原子工具
+media = bp.call("page_save_media", {"tabId": page.id})
+```
+
+:::
 
 ## 下一步
 
-- 了解任务、工作流、环境与三种控制状态的关系：[核心概念](/guide/concepts)
+- 了解环境、标签、`.zip` 插件与三种控制状态的关系：[核心概念](/guide/concepts)
 - 查看可直接复制的工具与定时任务示例：[可复制用例](/guide/recipes)

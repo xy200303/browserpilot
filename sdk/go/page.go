@@ -291,9 +291,9 @@ func (p *Page) Forward(ctx context.Context) error {
 	return err
 }
 
-// WaitForLoad 等 did-stop-loading。跳转和点链接之后比 sleep 可靠。
+// WaitForLoad 等加载完成。跳转和点链接之后比 sleep 可靠。
 func (p *Page) WaitForLoad(ctx context.Context) error {
-	_, err := p.call(ctx, "page_wait_load", map[string]any{"timeout": 15}, 0)
+	_, err := p.call(ctx, "page_wait", map[string]any{"state": "load", "timeout": 15}, 0)
 	return err
 }
 
@@ -590,7 +590,7 @@ func (p *Page) WaitFor(ctx context.Context, target Target, opts ...WaitOption) e
 		return p.pollText(ctx, spec.Text, options.state, options.timeout, options.poll)
 	}
 	if spec.Role != "" && spec.Name != "" {
-		return p.pollSnapshot(ctx, spec.Name, options.state, options.timeout, options.poll)
+		return p.pollTree(ctx, spec.Name, options.state, options.timeout, options.poll)
 	}
 	return newNotFoundError(
 		"waitFor 不支持 " + describe(spec) + "：用 selector / xpath / getByText / getByRole 都能等，" +
@@ -747,13 +747,29 @@ func (p *Page) ContentKind(ctx context.Context, kind string) (string, error) {
 	return stringField(data, "html"), nil
 }
 
-// Snapshot 返回无障碍树文本，Agent 看页面主要靠它。
-func (p *Page) Snapshot(ctx context.Context) (string, error) {
-	data, err := p.call(ctx, "page_snapshot", nil, 0)
+// Tree 返回无障碍元素树文本（非截图），可选传入过滤参数（mode/viewportOnly/within/diff/maxLines）。
+func (p *Page) Tree(ctx context.Context, options ...map[string]any) (string, error) {
+	var args map[string]any
+	if len(options) > 0 && options[0] != nil {
+		args = make(map[string]any, len(options[0]))
+		for k, v := range options[0] {
+			args[k] = v
+		}
+	}
+	data, err := p.call(ctx, "page_tree", args, 0)
 	if err != nil {
 		return "", err
 	}
-	return stringField(data, "snapshot"), nil
+	return stringField(data, "tree"), nil
+}
+
+// Batch 在单次往返中顺序批量执行多步原子工具，可选在末尾顺带返回无障碍元素树。
+func (p *Page) Batch(ctx context.Context, steps []map[string]any, options map[string]any) (map[string]any, error) {
+	args := map[string]any{"steps": steps}
+	for k, v := range options {
+		args[k] = v
+	}
+	return p.call(ctx, "page_batch", args, 0)
 }
 
 // CDP 直接下发一条 CDP 命令，返回原始结果。
@@ -997,8 +1013,8 @@ func (p *Page) acquireCapture(ctx context.Context) error {
 		p.captureUsers++
 		return nil
 	}
-	// 在锁里握手：并发订阅共用一次 net_start，失败时不能递增计数把后续订阅骗过去
-	if _, err := p.Call(ctx, "net_start", map[string]any{}); err != nil {
+	// 在锁里握手：并发订阅共用一次 net_capture_start，失败时不能递增计数把后续订阅骗过去
+	if _, err := p.Call(ctx, "net_capture_start", map[string]any{}); err != nil {
 		return err
 	}
 	p.captureUsers = 1
@@ -1015,7 +1031,7 @@ func (p *Page) releaseCapture(ctx context.Context) {
 	if p.captureUsers > 0 {
 		return
 	}
-	_, _ = p.Call(ctx, "net_stop", map[string]any{})
+	_, _ = p.Call(ctx, "net_capture_stop", map[string]any{})
 }
 
 func validResponseMatch(match any) bool {
@@ -1111,13 +1127,13 @@ func (p *Page) ExtractDoc(ctx context.Context, options map[string]any) (map[stri
 	return p.call(ctx, "page_extract_doc", args, 320*time.Second)
 }
 
-// NetLog 查看当前标签最近的 XHR / Fetch 请求（敏感头自动脱敏）。
-func (p *Page) NetLog(ctx context.Context, options map[string]any) (map[string]any, error) {
+// NetRecent 查看当前标签最近的 XHR / Fetch 请求（免开启抓包，敏感头自动脱敏）。
+func (p *Page) NetRecent(ctx context.Context, options map[string]any) (map[string]any, error) {
 	args := map[string]any{}
 	for k, v := range options {
 		args[k] = v
 	}
-	return p.call(ctx, "net_log", args, 0)
+	return p.call(ctx, "net_recent", args, 0)
 }
 
 // ExpectDownload 并发安全地把当前标签的下一次下载绑定到 savePath（不修改全局下载目录）：
@@ -1131,7 +1147,7 @@ func (p *Page) ExpectDownload(
 	if waitSeconds <= 0 {
 		waitSeconds = 60
 	}
-	armed, err := p.transport.Call(ctx, "download", map[string]any{
+	armed, err := p.transport.Call(ctx, "download_manage", map[string]any{
 		"action": "expect",
 		"tabId":  p.id,
 		"env":    p.env,
@@ -1149,7 +1165,7 @@ func (p *Page) ExpectDownload(
 	expectID := stringField(armed.Data, "expectId")
 	done, err := p.transport.CallWithTimeout(
 		ctx,
-		"download",
+		"download_manage",
 		map[string]any{"action": "await", "id": expectID, "wait": waitSeconds},
 		time.Duration(waitSeconds+15)*time.Second,
 	)
@@ -1350,15 +1366,14 @@ func (p *Page) pollText(ctx context.Context, text, state string, timeout, poll t
 	}
 }
 
-// pollSnapshot 等 role+name 出现。page_wait 不认 role，只能轮询无障碍树。
-// 命中条件是名字出现在树里——比 DOM 准确，但一页大表格会比较费。
-func (p *Page) pollSnapshot(ctx context.Context, name, state string, timeout, poll time.Duration) error {
+// pollTree 等 role+name 出现。page_wait 不认 role，只能轮询无障碍元素树。
+func (p *Page) pollTree(ctx context.Context, name, state string, timeout, poll time.Duration) error {
 	if poll <= 0 {
 		poll = 500 * time.Millisecond
 	}
 	deadline := time.Now().Add(timeout)
 	for {
-		tree, err := p.Snapshot(ctx)
+		tree, err := p.Tree(ctx, map[string]any{"mode": "interactive"})
 		if err != nil {
 			return err
 		}

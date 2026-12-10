@@ -126,7 +126,8 @@ export const defaults = {
   page_inspect: () => ({ ok: true, text: '按钮文字' }),
   page_source: () => ({ ok: true, html: '<html></html>' }),
   page_script: () => ({ ok: true, value: 42 }),
-  page_snapshot: () => ({ ok: true, snapshot: 'button 登录' }),
+  page_tree: () => ({ ok: true, tree: 'button 登录' }),
+  page_batch: (args) => ({ ok: true, completed: (args.steps ?? []).length, steps: [], tree: args.finalTree ? 'button 登录' : undefined }),
   page_console: () => ({ ok: true, messages: [{ level: 'error', message: 'boom' }] }),
   page_screenshot: () => ({ ok: true, width: 800, height: 600, path: '/tmp/a.jpg', image: { mimeType: 'image/png', data: Buffer.from('png-bytes').toString('base64') } })
 }

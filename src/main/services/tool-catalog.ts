@@ -6,7 +6,7 @@ import { existsSync, mkdirSync } from 'fs'
 import { rm } from 'fs/promises'
 import { isAbsolute, join } from 'path'
 import { DEFAULT_ENV, type ActVia, type Control, type Locator } from '@shared/types'
-import { formatMatchSummary, inferPluginSpec, isHttpWebUrl, urlMatchesAny } from '@shared/workflow-match'
+import { formatMatchSummary, inferPluginSpec, inferPluginTasks, isHttpWebUrl, urlMatchesAny } from '@shared/workflow-match'
 import { searchEngines } from '@shared/types'
 import { createId } from '../ids'
 import { applyMainLanguage } from '../i18n'
@@ -105,6 +105,8 @@ import {
   pasteLocator,
   pressShortcut,
   readTree,
+  type ReadTreeOptions,
+  type WaitUntilMode,
   queryLocator,
   recordVideo,
   resolveHit,
@@ -136,7 +138,9 @@ import {
   findPlugin,
   installPluginFile,
   listActivePluginRuns,
+  resolvePluginTask,
   runPlugin,
+  splitPluginTaskRef,
   workflowParams
 } from './RecordService'
 import { installMarketUrl } from './MarketService'
@@ -225,6 +229,38 @@ const RECORDABLE = new Set([
 
 const tools: Tool[] = []
 const shapes = new Map<string, z.ZodRawShape>()
+let cachedToolMeta: Array<{ name: string; description: string; inputSchema: unknown }> | null = null
+const cachedSchemaMap = new Map<string, unknown>()
+
+function getCachedSchema(item: Tool): unknown {
+  if (cachedSchemaMap.has(item.name)) return cachedSchemaMap.get(item.name)
+  let schema: unknown
+  try {
+    schema = zodToJsonSchema(item.schema, { target: 'jsonSchema7' })
+  } catch {
+    schema = {}
+  }
+  cachedSchemaMap.set(item.name, schema)
+  return schema
+}
+
+function compactParamList(toolName: string): string[] {
+  const shape = shapes.get(toolName)
+  if (!shape) return []
+  return Object.entries(shape).map(([k, field]) => (field.isOptional() ? `${k}?` : k))
+}
+
+async function piggybackTree(
+  tabRef: TabRuntime,
+  returnTree: unknown
+): Promise<{ tree?: string; treeNodes?: number }> {
+  if (returnTree !== 'interactive' && returnTree !== 'diff' && returnTree !== 'full') return {}
+  const res = await readTree(tabRef, {
+    mode: returnTree === 'interactive' ? 'interactive' : 'full',
+    diff: returnTree === 'diff'
+  })
+  return { tree: res.text, treeNodes: res.totalNodes }
+}
 
 function viaOf(value: unknown): ActVia {
   if (value === 'inject' || value === 'native' || value === 'cdp' || value === 'pointer') return value
@@ -249,7 +285,7 @@ function rememberShot(shot: { width: number; height: number; originX?: number; o
   return id
 }
 
-function pointArgs(args: { x?: unknown; y?: unknown; shotId?: unknown; shotWidth?: unknown; shotHeight?: unknown; shotX?: unknown; shotY?: unknown; shotScale?: unknown }): { x: number; y: number; shot?: { width: number; height: number; originX?: number; originY?: number; scale?: number } } | undefined {
+function pointArgs(args: { x?: unknown; y?: unknown; shotId?: unknown }): { x: number; y: number; shot?: { width: number; height: number; originX?: number; originY?: number; scale?: number } } | undefined {
   const hasX = args.x != null && args.x !== ''
   const hasY = args.y != null && args.y !== ''
   if (!hasX && !hasY) return undefined
@@ -262,25 +298,7 @@ function pointArgs(args: { x?: unknown; y?: unknown; shotId?: unknown; shotWidth
     if (!stored) throw new Error(mt('main.tc.shotStale', { id: shotId }))
     return { x, y, shot: stored.shot }
   }
-  const hasW = args.shotWidth != null && args.shotWidth !== ''
-  const hasH = args.shotHeight != null && args.shotHeight !== ''
-  if (hasW !== hasH) throw new Error(mt('main.tc.shotWH'))
-  if (!hasW) return { x, y }
-  const width = numArg(args.shotWidth)
-  const height = numArg(args.shotHeight)
-  if (width === undefined || height === undefined) throw new Error(mt('main.tc.shotWHNum'))
-  const hasOX = args.shotX != null && args.shotX !== ''
-  const hasOY = args.shotY != null && args.shotY !== ''
-  const hasScale = args.shotScale != null && args.shotScale !== ''
-  if (hasOX || hasOY || hasScale) {
-    if (!(hasOX && hasOY && hasScale)) throw new Error(mt('main.tc.shotOXY'))
-    const originX = numArg(args.shotX)
-    const originY = numArg(args.shotY)
-    const scale = numArg(args.shotScale)
-    if (originX === undefined || originY === undefined || scale === undefined) throw new Error(mt('main.tc.shotOXYNum'))
-    return { x, y, shot: { width, height, originX, originY, scale } }
-  }
-  return { x, y, shot: { width, height } }
+  return { x, y }
 }
 
 function gestureVia(value: unknown): 'cdp' | 'native' | 'pointer' {
@@ -326,14 +344,15 @@ function withTimeout<T>(task: Promise<T>, ms: number, label: string): Promise<T>
 function tool(name: string, description: string, schema: z.ZodTypeAny, run: Tool['run']): void {
   tools.push({ name, description, schema, run })
   if (schema instanceof z.ZodObject) shapes.set(name, schema.shape)
+  cachedToolMeta = null
+  cachedSchemaMap.clear()
 }
 const TOOL_GROUPS: Array<[string, string]> = [
   ['env_', 'Environments'],
   ['tab_', 'Tabs'],
   ['group_', 'Groups'],
   ['page_', 'Page'],
-  ['screen', 'Recording'],
-  ['screen_', 'Recording'],
+  ['window_', 'Window'],
   ['plugin_', 'Plugins'],
   ['net_', 'Network'],
   ['events_', 'Events'],
@@ -341,7 +360,6 @@ const TOOL_GROUPS: Array<[string, string]> = [
   ['history_', 'History'],
   ['session_', 'Sessions'],
   ['cookie_', 'Cookie'],
-  ['download', 'Downloads'],
   ['download_', 'Downloads'],
   ['clipboard_', 'Clipboard'],
   ['settings_', 'Settings'],
@@ -385,19 +403,19 @@ const TOOL_KEYWORDS: Record<string, string> = {
   page_back: 'history back previous',
   page_forward: 'history forward next',
   page_reload: 'refresh hard reload',
-  page_snapshot: 'a11y accessibility tree refs structure',
+  page_tree: 'a11y dom elements hierarchy snapshot outline',
+  page_batch: 'pipeline sequence macro chain multi-step',
   page_query: 'locator matches count list nodes',
   page_click: 'tap press hit button link',
-  page_wait: 'sleep delay poll until',
+  page_wait: 'sleep delay poll until ready complete',
   page_type: 'fill input text form',
   page_select: 'dropdown option choose select',
   page_key: 'hotkey shortcut keyboard enter escape',
   page_scroll: 'wheel down up scroll page',
-  page_swipe: 'swipe slider pan touch',
-  page_drag: 'drag drop move slider handle offset',
+  page_drag: 'swipe pan drop move slider handle offset',
   page_inspect: 'element info identify node',
   page_save_media: 'grab extract',
-  download: 'downloads files folder destination resume cancel retry captureNext checksum',
+  download_manage: 'files destination resume cancel retry captureNext checksum',
   page_extract_doc: 'feishu lark notion yuque sheet wiki harvest fulltext',
   page_fetch: 'ajax rest api formdata gateway cors csrf',
   page_record_video: 'capture video recording webm',
@@ -408,13 +426,12 @@ const TOOL_KEYWORDS: Record<string, string> = {
   page_handoff: 'human takeover pause user',
   page_dialog: 'alert confirm prompt modal',
   page_hover: 'mouseover pointermove',
-  page_screenshot: 'screenshot capture viewport region element grid',
+  page_screenshot: 'photo picture snap crop ticks',
   page_overlay: 'ads mask popup close dismiss',
   page_console: 'logs errors console exceptions',
   page_find: 'search text highlight ctrl f',
-  page_wait_load: 'load complete ready idle',
-  screen: 'record window video mp4',
-  window_preview: 'whole window screenshot gui desktop',
+  window_record: 'screencast movie video mp4',
+  window_screenshot: 'whole shell composite desktop preview',
   page_source: 'markup view-source',
   page_script: 'javascript eval execute js',
   page_cdp_batch: 'devtools protocol raw commands',
@@ -426,13 +443,13 @@ const TOOL_KEYWORDS: Record<string, string> = {
   plugin_batch: 'bulk csv parallel queue',
   plugin_export: 'share backup pack archive',
   plugin_delete: 'remove drop purge',
-  net_start: 'network capture http requests har',
+  net_capture_start: 'sniffer trace traffic har',
   events_wait: 'block wait subscribe notify stream change after action',
   network_get: 'proxy ip socks http network config exit',
   network_set: 'proxy ip socks http network config exit set',
-  net_stop: 'stop capture network',
-  net_list: 'requests list network',
-  net_log: 'xhr api inspect debug 403 gateway traffic',
+  net_capture_stop: 'halt sniffer detach',
+  net_capture_list: 'recorded entries sniffer',
+  net_recent: 'xhr api inspect debug 403 gateway log',
   net_get: 'request body details',
   net_export: 'save traffic archive',
   net_mock: 'mock intercept fake response stub',
@@ -472,20 +489,17 @@ function rankTool(name: string, tokens: string[]): number {
   return 3
 }
 
-tool('search_tools', 'Search tools by keyword across names, descriptions, groups and aliases (space separated). Tools matching every word come first and partial matches still return, so natural phrases work. Paginates with total/page/page_size and returns each schema. Pass name to get one tool in full; with no query it lists the catalog. Search first instead of guessing parameters.', z.object({
+tool('search_tools', 'Search tools by keyword across names, descriptions, groups and aliases (space separated). Keyword searches return compact summaries (name, description and parameter names) to save context tokens; pass name (or names / fullSchema: true) to retrieve full JSON inputSchemas. Search first instead of guessing parameters.', z.object({
   query: z.string().optional(),
   name: z.string().optional(),
+  names: z.array(z.string()).optional(),
+  fullSchema: z.boolean().optional(),
   page: z.number().optional(),
   page_size: z.number().optional()
 }), async (args) => {
   const schemaOf = (toolName: string): unknown => {
     const meta = tools.find((item) => item.name === toolName)
-    if (!meta) return undefined
-    try {
-      return zodToJsonSchema(meta.schema, { target: 'jsonSchema7' })
-    } catch {
-      return undefined
-    }
+    return meta ? getCachedSchema(meta) : undefined
   }
   if (typeof args.name === 'string' && args.name) {
     const wanted = args.name.trim().toLowerCase()
@@ -495,9 +509,23 @@ tool('search_tools', 'Search tools by keyword across names, descriptions, groups
       tool: { name: exact.name, group: groupOf(exact.name), description: exact.description, inputSchema: schemaOf(exact.name) }
     }
   }
+  if (Array.isArray(args.names) && args.names.length > 0) {
+    const wantedSet = new Set(args.names.map((n) => String(n || '').trim().toLowerCase()).filter(Boolean))
+    const found = tools.filter((item) => wantedSet.has(item.name.toLowerCase()))
+    return {
+      total: found.length,
+      tools: found.map((item) => ({
+        name: item.name,
+        group: groupOf(item.name),
+        description: item.description,
+        inputSchema: schemaOf(item.name)
+      }))
+    }
+  }
   const query = String(args.query ?? '').trim()
   const tokens = query.toLowerCase().split(/\s+/).filter(Boolean)
   const pageSize = Math.max(1, Math.min(50, Number(args.page_size ?? 10)))
+  const includeFullSchema = Boolean(args.fullSchema)
   const scored = tools.map((item) => {
     const fields = {
       name: item.name.toLowerCase(),
@@ -505,10 +533,8 @@ tool('search_tools', 'Search tools by keyword across names, descriptions, groups
       description: item.description.toLowerCase(),
       group: groupOf(item.name).toLowerCase()
     }
-    // 两三个字母的词按整词比，"js" 不该命中 JSON
     const hit = (text: string, token: string): boolean =>
       token.length < 3 ? text.split(/[^a-z0-9]+/).includes(token) : text.includes(token)
-    // 命中的字段越具体分越高：工具名 > 别名 > 描述 > 分组
     const weightOf = (token: string): number => {
       if (hit(fields.name, token)) return 4
       if (hit(fields.keywords, token)) return 3
@@ -519,8 +545,6 @@ tool('search_tools', 'Search tools by keyword across names, descriptions, groups
     const weights = tokens.map(weightOf)
     return { item, hits: weights.filter(Boolean).length, score: weights.reduce((sum, weight) => sum + weight, 0) }
   })
-  // 先按「所有词都命中」筛；一条都没有时才退到部分命中，避免 "take a screenshot"
-  // 这类多了个虚词的查询直接返回 0 条。
   const full = scored.filter((entry) => entry.hits === tokens.length)
   const matched = (full.length || !tokens.length ? full : scored.filter((entry) => entry.hits > 0))
     .sort((a, b) =>
@@ -539,12 +563,21 @@ tool('search_tools', 'Search tools by keyword across names, descriptions, groups
     page,
     page_size: pageSize,
     pages,
-    tools: slice.map((item) => ({
-      name: item.name,
-      group: groupOf(item.name),
-      description: item.description,
-      inputSchema: schemaOf(item.name)
-    }))
+    tools: slice.map((item) =>
+      includeFullSchema
+        ? {
+            name: item.name,
+            group: groupOf(item.name),
+            description: item.description,
+            inputSchema: schemaOf(item.name)
+          }
+        : {
+            name: item.name,
+            group: groupOf(item.name),
+            description: item.description,
+            params: compactParamList(item.name)
+          }
+    )
   }
 })
 
@@ -716,12 +749,17 @@ tool('tab_list', 'List tabs across all windows. Tab ids are globally unique.', z
   })))
 }))
 
-tool('tab_open', 'Open a new tab in an environment window. Defaults to the default environment.', z.object({
+tool('tab_open', 'Open a new tab in an environment window. Defaults to the default environment. Optional waitUntil waits for navigation readiness.', z.object({
   url: z.string(),
-  env: env
+  env: env,
+  waitUntil: z.enum(['none', 'commit', 'domcontentloaded', 'load']).optional()
 }), async (args) => {
   const runtime = openEnvironment(String(args.env || DEFAULT_ENV), windows.get(String(args.env || DEFAULT_ENV))?.headless ?? false)
   const tabRef = addTab(runtime, String(args.url), null, null, false)
+  if (args.waitUntil && args.waitUntil !== 'none' && tabRef.view && !tabRef.view.webContents.isDestroyed()) {
+    if (args.waitUntil === 'load') await waitForLoad(tabRef.view.webContents, 15_000).catch(() => undefined)
+    else await settleNavigation(tabRef, 120, 10_000).catch(() => undefined)
+  }
   return { tabId: tabRef.id, env: runtime.envId }
 })
 
@@ -983,10 +1021,16 @@ tool('clipboard_write', 'Write text to the system clipboard.', z.object({
   return { ok: true, length: text.length }
 })
 
-tool('page_navigate', 'Open an address.', z.object({ ...pageArgs, url: z.string() }), async (args) => {
+tool('page_navigate', 'Open an address in the tab. waitUntil defaults to domcontentloaded for fast interaction; optional returnTree piggybacks the accessibility tree in one turn.', z.object({
+  ...pageArgs,
+  url: z.string(),
+  waitUntil: z.enum(['none', 'commit', 'domcontentloaded', 'load']).optional(),
+  returnTree: z.enum(['interactive', 'diff', 'full']).optional()
+}), async (args) => {
   const tabRef = await pageTab(args)
-  await navigate(tabRef, String(args.url))
-  return { tabId: tabRef.id, url: tabRef.url }
+  await navigate(tabRef, String(args.url), (args.waitUntil as WaitUntilMode | undefined) ?? 'domcontentloaded')
+  const extra = await piggybackTree(tabRef, args.returnTree)
+  return { tabId: tabRef.id, url: tabRef.url, ...extra }
 })
 
 tool('page_back', 'Go back.', z.object(pageArgs), async (args) => {
@@ -1008,10 +1052,91 @@ tool('page_reload', 'Reload the page.', z.object(pageArgs), async (args) => {
   return { tabId: tabRef.id }
 })
 
-tool('page_snapshot', 'Read the accessibility tree. Refs are valid for this call only. Does not change who controls the browser.', z.object(pageArgs), async (args) => {
+tool('page_tree', 'Read the page accessibility element tree as compact text lines with [e1] refs (not an image screenshot; use page_screenshot for images). Automatically deduplicates redundant StaticText nodes. Pass mode interactive to keep only actionable controls and landmarks (saves ~80% tokens), viewportOnly or within to scope, or diff true to return only changes since the last page_tree call.', z.object({
+  ...pageArgs,
+  mode: z.enum(['full', 'interactive']).optional(),
+  viewportOnly: z.boolean().optional(),
+  within: z.string().optional(),
+  diff: z.boolean().optional(),
+  maxLines: z.number().optional()
+}), async (args) => {
   const tabRef = await pageTab(args, false)
-  const tree = await readTree(tabRef)
-  return { tabId: tabRef.id, snapshot: tree.text }
+  const opts: ReadTreeOptions = {
+    mode: args.mode === 'interactive' ? 'interactive' : 'full',
+    viewportOnly: Boolean(args.viewportOnly),
+    within: typeof args.within === 'string' && args.within.trim() ? args.within.trim() : undefined,
+    diff: Boolean(args.diff),
+    maxLines: typeof args.maxLines === 'number' ? args.maxLines : undefined
+  }
+  const tree = await readTree(tabRef, opts)
+  return {
+    tabId: tabRef.id,
+    tree: tree.text,
+    totalNodes: tree.totalNodes,
+    ...(tree.diffSummary ? { diffSummary: tree.diffSummary } : {})
+  }
+})
+
+tool('page_batch', 'Execute multiple deterministic browser tool steps sequentially in a single round-trip (eliminating per-step LLM turn latency and context replay). Halts immediately on the first failing step when stopOnError is true (default), and optionally appends a fresh page_tree at the end via finalTree.', z.object({
+  ...pageArgs,
+  steps: z.array(z.object({
+    tool: z.string(),
+    args: z.record(z.unknown()).optional()
+  })).min(1).max(30),
+  stopOnError: z.boolean().optional(),
+  finalTree: z.enum(['none', 'interactive', 'diff', 'full']).optional()
+}), async (args) => {
+  const defaultTabId = typeof args.tabId === 'string' && args.tabId ? args.tabId : undefined
+  const defaultEnv = typeof args.env === 'string' && args.env ? args.env : undefined
+  const stopOnError = args.stopOnError !== false
+  const steps = args.steps as Array<{ tool: string; args?: Record<string, unknown> }>
+  const results: Array<Record<string, unknown>> = []
+  let currentTabId = defaultTabId
+
+  for (let i = 0; i < steps.length; i += 1) {
+    const stepSpec = steps[i]
+    const subName = String(stepSpec.tool || '').trim()
+    if (!subName || subName === 'page_batch') {
+      throw new Error(`Invalid batch step tool at index ${i}: ${subName || '(empty)'}`)
+    }
+    const subArgs: Record<string, unknown> = { ...(stepSpec.args ?? {}) }
+    if (currentTabId && subArgs.tabId === undefined && (subName.startsWith('page_') || subName.startsWith('net_') || subName.startsWith('tab_'))) {
+      subArgs.tabId = currentTabId
+    }
+    if (defaultEnv && subArgs.env === undefined) {
+      subArgs.env = defaultEnv
+    }
+    const subRes = await callToolInternal(subName, subArgs, { captureErrorShot: stopOnError })
+    results.push({ step: i, tool: subName, ...subRes })
+    if (typeof subRes.tabId === 'string' && subRes.tabId) {
+      currentTabId = subRes.tabId
+    }
+    if (!subRes.ok && stopOnError) {
+      return {
+        ok: false,
+        failedStep: i,
+        failedTool: subName,
+        completedSteps: i,
+        error: subRes.error,
+        ...(subRes.errorShot ? { errorShot: subRes.errorShot } : {}),
+        ...(currentTabId ? { tabId: currentTabId } : {}),
+        results
+      }
+    }
+  }
+
+  let extra: { tree?: string; treeNodes?: number } = {}
+  if (args.finalTree && args.finalTree !== 'none') {
+    const resolved = resolveTab({ tabId: currentTabId, env: defaultEnv }, true)
+    extra = await piggybackTree(resolved.tab, args.finalTree)
+  }
+
+  return {
+    completedSteps: steps.length,
+    ...(currentTabId ? { tabId: currentTabId } : {}),
+    results,
+    ...extra
+  }
 })
 
 tool('page_query', 'Return every match for one locator with index, text, hittable flag and rect. Click and type never use this list; they require exactly one match. pierce also searches shadow DOM and same-origin iframes.', z.object({
@@ -1032,7 +1157,7 @@ tool('page_query', 'Return every match for one locator with index, text, hittabl
   return { tabId: tabRef.id, total: found.total, matches: found.matches }
 })
 
-tool('page_click', 'Click an element. Prefer text (visible label, textMatch exact optional), then role plus name, then xpath or selector. within narrows to a CSS container (supports :has-text), index picks the Nth match, offsetX and offsetY shift from the center. Use frame for cross-origin iframes and button right for context menus. For canvas targets use x and y: viewport CSS pixels, or image pixels when shotId comes from page_screenshot. via defaults to cdp; native uses sendInputEvent; inject dispatches pointer events in the page. untilXpath or untilSelector retries up to 3 times until the element appears. count 2 double-clicks.', z.object({
+tool('page_click', 'Click an element. Prefer text (visible label, textMatch exact optional), then role plus name, then a page_tree ref, xpath or selector. within narrows to a CSS container (supports :has-text), index picks the Nth match, offsetX and offsetY shift from center. Use frame for cross-origin iframes and button right for context menus. For canvas targets use x and y (viewport CSS pixels, or image pixels paired with shotId from page_screenshot). Optional returnTree piggybacks a fresh page_tree in one call.', z.object({
   ...pageArgs,
   ...locateFields,
   text: z.string().optional(),
@@ -1052,19 +1177,19 @@ tool('page_click', 'Click an element. Prefer text (visible label, textMatch exac
   frame: z.string().optional(),
   x: z.union([z.number(), z.string()]).optional(),
   y: z.union([z.number(), z.string()]).optional(),
-  shotWidth: z.union([z.number(), z.string()]).optional(),
-  shotHeight: z.union([z.number(), z.string()]).optional(),
-  shotX: z.union([z.number(), z.string()]).optional(),
-  shotY: z.union([z.number(), z.string()]).optional(),
-  shotScale: z.union([z.number(), z.string()]).optional(),
   shotId: z.string().optional(),
   button: z.enum(['left', 'right']).optional(),
   untilXpath: z.string().optional(),
   untilSelector: z.string().optional(),
   via: z.enum(['inject', 'native', 'cdp', 'pointer']).optional(),
-  count: z.number().optional()
+  count: z.number().optional(),
+  returnTree: z.enum(['interactive', 'diff', 'full']).optional()
 }), async (args) => {
   const tabRef = await pageTab(args)
+  const finishClick = async (payload: Record<string, unknown>) => {
+    const extra = await piggybackTree(tabRef, args.returnTree)
+    return { ...payload, ...extra }
+  }
   const button = args.button === 'right' ? 'right' as const : 'left' as const
   const count = Math.max(1, Math.min(3, Number(args.count ?? 1))) 
   if (args.canvasX !== undefined || args.canvasY !== undefined) {
@@ -1075,14 +1200,14 @@ tool('page_click', 'Click an element. Prefer text (visible label, textMatch exac
     const x = box.x + Number(args.canvasX)
     const y = box.y + Number(args.canvasY)
     await clickPoint(tabRef, x, y, viaOf(args.via), undefined, button, count)
-    return { tabId: tabRef.id, x: Math.round(x), y: Math.round(y) }
+    return finishClick({ tabId: tabRef.id, x: Math.round(x), y: Math.round(y) })
   }
   const frame = typeof args.frame === 'string' && args.frame ? String(args.frame) : ''
   const text = typeof args.text === 'string' && args.text.trim() ? String(args.text) : ''
   const textMatch = args.textMatch === 'exact' ? 'exact' as const : 'contains' as const
   if (typeof args.ref === 'string' && args.ref) {
     const target = await clickRef(tabRef, String(args.ref), viaOf(args.via))
-    return { tabId: tabRef.id, ref: String(args.ref), role: target.role, name: target.name }
+    return finishClick({ tabId: tabRef.id, ref: String(args.ref), role: target.role, name: target.name })
   }
   const offsetX = args.offsetX === undefined ? 0 : Number(args.offsetX)
   const offsetY = args.offsetY === undefined ? 0 : Number(args.offsetY)
@@ -1104,55 +1229,65 @@ tool('page_click', 'Click an element. Prefer text (visible label, textMatch exac
     }, frame || undefined)
     if (!hit) throw new Error(mt('main.tc.noTarget'))
     await clickHit(tabRef, hit, viaOf(args.via), offsetX, offsetY)
-    return { tabId: tabRef.id, text: hit.label, x: Math.round(hit.x + hit.w / 2 + offsetX), y: Math.round(hit.y + hit.h / 2 + offsetY), index: typeof args.index === 'number' ? args.index : undefined }
+    return finishClick({ tabId: tabRef.id, text: hit.label, x: Math.round(hit.x + hit.w / 2 + offsetX), y: Math.round(hit.y + hit.h / 2 + offsetY), index: typeof args.index === 'number' ? args.index : undefined })
   }
   if (frame) {
     if (text) {
       const hit = await clickTextInFrame(tabRef, frame, text, textMatch, viaOf(args.via))
-      return { tabId: tabRef.id, text: hit.label, x: Math.round(hit.x), y: Math.round(hit.y) }
+      return finishClick({ tabId: tabRef.id, text: hit.label, x: Math.round(hit.x), y: Math.round(hit.y) })
     }
     const located = locatorFrom(args)
     if (!located) throw new Error(mt('main.tc.frameClick'))
     const hit = await clickLocatorInFrame(tabRef, frame, located, viaOf(args.via))
-    return { tabId: tabRef.id, x: Math.round(hit.x), y: Math.round(hit.y) }
+    return finishClick({ tabId: tabRef.id, x: Math.round(hit.x), y: Math.round(hit.y) })
   }
   if (text) {
     const hit = await clickText(tabRef, text, textMatch, viaOf(args.via))
-    return { tabId: tabRef.id, text: hit.label, x: Math.round(hit.x), y: Math.round(hit.y) }
+    return finishClick({ tabId: tabRef.id, text: hit.label, x: Math.round(hit.x), y: Math.round(hit.y) })
   }
   const point = pointArgs(args)
   if (point) {
     await clickPoint(tabRef, point.x, point.y, viaOf(args.via), point.shot, button, count)
-    return { tabId: tabRef.id }
+    return finishClick({ tabId: tabRef.id })
   }
   const located = locatorFrom(args)
   if (!located) throw new Error(mt('main.tc.needTargetText'))
   if (located.pierce) {
     await clickDeep(tabRef, located, viaOf(args.via), button)
-    return { tabId: tabRef.id }
+    return finishClick({ tabId: tabRef.id })
   }
   const until = locatorFrom({ xpath: args.untilXpath, selector: args.untilSelector })
   await clickLocator(tabRef, located, viaOf(args.via), until, button, count)
-  return { tabId: tabRef.id }
+  return finishClick({ tabId: tabRef.id })
 })
 
-tool('page_wait', 'Wait for an element (state appear or gone with xpath or selector) or for the layout to settle (stable: seconds without change; use it after ads expand or images and fonts load). Both waits for the element first. timeout seconds default 10, max 60. Prefer this over fixed sleeps. pierce searches shadow DOM and same-origin iframes.', z.object({
+tool('page_wait', 'Wait for an element (state appear or gone with xpath or selector), for page navigation load completion (state load), or for layout stability (stable: seconds without layout shift). Uses zero-polling MutationObserver in-page for CSS and XPath targets. timeout seconds default 10, max 60.', z.object({
   ...pageArgs, ...locateFields,
-  state: z.enum(['appear', 'gone']).default('appear'),
+  state: z.enum(['appear', 'gone', 'load']).default('appear'),
   stable: z.number().optional(),
   timeout: z.number().optional()
 }), async (args) => {
   const located = locatorFrom(args)
-  const tabRef = await pageTab(args)
+  const tabRef = await pageTab(args, false)
+  const timeoutSec = Math.max(1, Math.min(60, Number(args.timeout ?? (args.state === 'load' ? 15 : 10))))
+  const timeout = timeoutSec * 1000
   const stableSeconds = typeof args.stable === 'number' ? Math.max(0.1, Math.min(10, args.stable)) : 0
+  if (args.state === 'load') {
+    const wc = tabRef.view?.webContents
+    if (!wc) throw new Error(mt('main.page.noPage'))
+    const started = Date.now()
+    await waitForLoad(wc, timeout)
+    if (stableSeconds) await waitForStable(tabRef, stableSeconds * 1000, timeout)
+    return { tabId: tabRef.id, state: 'load', url: wc.getURL(), elapsed: Date.now() - started }
+  }
   if (!located) {
     if (!stableSeconds) throw new Error(mt('main.tc.needWait'))
-    const settle = await waitForStable(tabRef, stableSeconds * 1000, Math.max(1, Math.min(60, Number(args.timeout ?? 10))) * 1000)
+    const settle = await waitForStable(tabRef, stableSeconds * 1000, timeout)
     return { tabId: tabRef.id, stable: stableSeconds, waited: settle.waited }
   }
-  const timeout = Math.max(1, Math.min(60, Number(args.timeout ?? 10))) * 1000
   if (located.pierce) {
     const started = Date.now()
+    let delay = 20
     for (;;) {
       const found = await deepQuery(tabRef, located).catch(() => ({ total: 0 }))
       const present = found.total > 0
@@ -1160,7 +1295,8 @@ tool('page_wait', 'Wait for an element (state appear or gone with xpath or selec
         return { tabId: tabRef.id, state: args.state }
       }
       if (Date.now() - started >= timeout) throw new Error(args.state === 'gone' ? mt('main.tc.pierceGoneTimeout', { label: locatorLabel(located) }) : mt('main.tc.pierceAppearTimeout', { label: locatorLabel(located) }))
-      await new Promise((resolve) => setTimeout(resolve, 250))
+      await new Promise((resolve) => setTimeout(resolve, delay))
+      delay = Math.min(180, delay * 2)
     }
   }
   if (args.state === 'gone') await waitForGone(tabRef, located, timeout)
@@ -1169,7 +1305,7 @@ tool('page_wait', 'Wait for an element (state appear or gone with xpath or selec
   return { tabId: tabRef.id, state: args.state, ...(stableSeconds ? { stable: stableSeconds } : {}) }
 })
 
-tool('page_type', 'Type text. Focus first, then type; non-Latin input uses Input.insertText. Locate with label (associated label or placeholder, simplest), a page_snapshot ref, xpath or selector, or x and y. entry paste inserts the whole string at once and avoids per-keystroke rewriting. via defaults to cdp; native clicks first; inject writes directly.', z.object({
+tool('page_type', 'Type text into an input or editable control. Fast single-shot Input.insertText is used by default for all text; pass perKey true or delayMs for keystroke-by-keystroke events. Locate by label/placeholder, a page_tree ref, xpath, selector, or x/y with shotId. Optional returnTree piggybacks a fresh page_tree.', z.object({
   ...pageArgs, text: z.string(), ...locateFields,
   label: z.string().optional(),
   placeholder: z.string().optional(),
@@ -1177,49 +1313,55 @@ tool('page_type', 'Type text. Focus first, then type; non-Latin input uses Input
   frame: z.string().optional(),
   x: z.union([z.number(), z.string()]).optional(),
   y: z.union([z.number(), z.string()]).optional(),
-  shotWidth: z.union([z.number(), z.string()]).optional(),
-  shotHeight: z.union([z.number(), z.string()]).optional(),
-  shotX: z.union([z.number(), z.string()]).optional(),
-  shotY: z.union([z.number(), z.string()]).optional(),
-  shotScale: z.union([z.number(), z.string()]).optional(),
   shotId: z.string().optional(),
   entry: z.enum(['type', 'paste']).optional(),
-  via: z.enum(['inject', 'native', 'cdp']).optional()
+  perKey: z.boolean().optional(),
+  delayMs: z.number().optional(),
+  via: z.enum(['inject', 'native', 'cdp']).optional(),
+  returnTree: z.enum(['interactive', 'diff', 'full']).optional()
 }), async (args) => {
   const tabRef = await pageTab(args)
+  const finishType = async (payload: Record<string, unknown>) => {
+    const extra = await piggybackTree(tabRef, args.returnTree)
+    return { ...payload, ...extra }
+  }
+  const typeOpts = {
+    perKey: Boolean(args.perKey),
+    delayMs: typeof args.delayMs === 'number' ? Math.max(0, Math.min(500, args.delayMs)) : undefined
+  }
   const frame = typeof args.frame === 'string' && args.frame ? String(args.frame) : ''
   if (typeof args.ref === 'string' && args.ref) {
     const target = await typeRef(tabRef, String(args.ref), String(args.text))
-    return { tabId: tabRef.id, ref: String(args.ref), role: target.role, name: target.name }
+    return finishType({ tabId: tabRef.id, ref: String(args.ref), role: target.role, name: target.name })
   }
   const labelText = typeof args.label === 'string' && args.label.trim() ? String(args.label) : (typeof args.placeholder === 'string' && args.placeholder.trim() ? String(args.placeholder) : '')
   if (labelText) {
     await typeByLabel(tabRef, labelText, String(args.text))
-    return { tabId: tabRef.id }
+    return finishType({ tabId: tabRef.id })
   }
   if (frame) {
     const located = locatorFrom(args)
     if (!located) throw new Error(mt('main.tc.frameType'))
     await typeLocatorInFrame(tabRef, frame, located, String(args.text), viaOf(args.via))
-    return { tabId: tabRef.id }
+    return finishType({ tabId: tabRef.id })
   }
   const point = pointArgs(args)
   if (point) {
     await typeAtPoint(tabRef, point.x, point.y, String(args.text), viaOf(args.via))
-    return { tabId: tabRef.id }
+    return finishType({ tabId: tabRef.id })
   }
   const located = locatorFrom(args)
   if (!located) throw new Error(NEED_LOCATOR)
   if (args.entry === 'paste') {
     await pasteLocator(tabRef, located, String(args.text), viaOf(args.via))
-    return { tabId: tabRef.id }
+    return finishType({ tabId: tabRef.id })
   }
   if (located.pierce) {
     await typeDeep(tabRef, located, String(args.text), viaOf(args.via))
-    return { tabId: tabRef.id }
+    return finishType({ tabId: tabRef.id })
   }
-  await typeLocator(tabRef, located, String(args.text), viaOf(args.via))
-  return { tabId: tabRef.id }
+  await typeLocator(tabRef, located, String(args.text), viaOf(args.via), typeOpts)
+  return finishType({ tabId: tabRef.id })
 })
 
 tool('page_select', 'Choose an option in a select. via defaults to cdp (click, then click the option); native uses real clicks; inject sets the value directly.', z.object({
@@ -1254,40 +1396,30 @@ tool('page_scroll', 'Scroll a long list. This is not the same as swipe. via defa
   return { tabId: tabRef.id }
 })
 
-tool('page_swipe', 'Press, drag and release: sliders or horizontal panning. Use page_scroll for long lists; swiping does not scroll the page. via defaults to cdp; native uses sendInputEvent. Without a target it swipes from the viewport center. untilXpath or untilSelector repeats at most 20 times.', z.object({
-  ...pageArgs,
-  direction: z.enum(['up', 'down', 'left', 'right']).default('up'),
-  ...locateFields,
-  untilXpath: z.string().optional(),
-  untilSelector: z.string().optional(),
-  via: z.enum(['cdp', 'native', 'pointer']).optional()
-}), async (args) => {
-  const tabRef = await pageTab(args)
-  const until = locatorFrom({ xpath: args.untilXpath, selector: args.untilSelector })
-  await swipePage(tabRef, args.direction as 'up' | 'down' | 'left' | 'right', locatorFrom(args), until, gestureVia(args.via))
-  return { tabId: tabRef.id }
-})
-
-tool('page_drag', 'Drag from a point or element by dx and dy with a human-like track (acceleration, jitter, slight overshoot). Use it for sliders, canvas handles and precise distances instead of page_swipe. Start from x and y (viewport CSS pixels, or image pixels with shotWidth, shotHeight and shotId) or from xpath or selector. toSelector or toText drags onto another element. via defaults to cdp.', z.object({
+tool('page_drag', 'Press, drag and release from an element or coordinates. Supports exact dx/dy or target element (toSelector / toText), OR directional swipe gestures (direction up/down/left/right with optional untilXpath/untilSelector). track defaults to human (natural acceleration and micro-jitter); pass linear for straight fast drags. Use page_scroll for scrolling overflow lists.', z.object({
   ...pageArgs,
   ...locateFields,
   x: z.union([z.number(), z.string()]).optional(),
   y: z.union([z.number(), z.string()]).optional(),
-  shotWidth: z.union([z.number(), z.string()]).optional(),
-  shotHeight: z.union([z.number(), z.string()]).optional(),
-  shotX: z.union([z.number(), z.string()]).optional(),
-  shotY: z.union([z.number(), z.string()]).optional(),
-  shotScale: z.union([z.number(), z.string()]).optional(),
   shotId: z.string().optional(),
   canvasX: z.number().optional(),
   canvasY: z.number().optional(),
   dx: z.number().optional(),
   dy: z.number().optional(),
+  direction: z.enum(['up', 'down', 'left', 'right']).optional(),
+  untilXpath: z.string().optional(),
+  untilSelector: z.string().optional(),
   toSelector: z.string().optional(),
   toText: z.string().optional(),
+  track: z.enum(['human', 'linear']).optional(),
   via: z.enum(['cdp', 'native', 'pointer']).optional()
 }), async (args) => {
   const tabRef = await pageTab(args)
+  if (args.direction && args.dx === undefined && args.dy === undefined && !args.toSelector && !args.toText) {
+    const until = locatorFrom({ xpath: args.untilXpath, selector: args.untilSelector })
+    await swipePage(tabRef, args.direction as 'up' | 'down' | 'left' | 'right', locatorFrom(args), until, gestureVia(args.via))
+    return { tabId: tabRef.id, direction: args.direction }
+  }
   let start: { x: number; y: number } | undefined
   if (args.canvasX !== undefined || args.canvasY !== undefined) {
     if (args.canvasX === undefined || args.canvasY === undefined) throw new Error(mt('main.tc.canvasXY'))
@@ -1316,23 +1448,20 @@ tool('page_drag', 'Drag from a point or element by dx and dy with a human-like t
     if (!hit) throw new Error(mt('main.tc.dragEnd'))
     dx = hit.x + hit.w / 2 - start.x
     dy = hit.y + hit.h / 2 - start.y
-  } else if (args.dx === undefined) {
+  } else if (args.dx === undefined && args.dy === undefined) {
     throw new Error(mt('main.tc.dragNeedDelta'))
   }
-  const moved = await dragPage(tabRef, gestureVia(args.via), start, dx, dy)
+  const trackKind = args.track === 'linear' ? 'linear' : 'human'
+  const moved = await dragPage(tabRef, gestureVia(args.via), start, dx, dy, trackKind)
   return { tabId: tabRef.id, from: moved.from, to: moved.to }
 })
 
-tool('page_inspect', 'Identify what an element is: video, image, canvas, audio, link, input or text. Returns kind, address (src, href or poster), tag, id, class, rect and text. Target by xpath or selector, or by x and y. After deriving coordinates from a screenshot, use this to confirm what you are about to click.', z.object({
+tool('page_inspect', 'Identify what an element is: video, image, canvas, audio, link, input or text. Returns kind, address (src, href or poster), tag, id, class, rect and text. Target by xpath or selector, or by x and y (optionally paired with shotId).', z.object({
   ...pageArgs,
   ...locateFields,
   x: z.union([z.number(), z.string()]).optional(),
   y: z.union([z.number(), z.string()]).optional(),
-  shotWidth: z.union([z.number(), z.string()]).optional(),
-  shotHeight: z.union([z.number(), z.string()]).optional(),
-  shotX: z.union([z.number(), z.string()]).optional(),
-  shotY: z.union([z.number(), z.string()]).optional(),
-  shotScale: z.union([z.number(), z.string()]).optional()
+  shotId: z.string().optional()
 }), async (args) => {
   const tabRef = await pageTab(args, false)
   const point = pointArgs(args)
@@ -1347,13 +1476,8 @@ tool('page_save_media', 'Save an image, video, audio or canvas element to a loca
   ...locateFields,
   x: z.union([z.number(), z.string()]).optional(),
   y: z.union([z.number(), z.string()]).optional(),
-  shotWidth: z.union([z.number(), z.string()]).optional(),
-  shotHeight: z.union([z.number(), z.string()]).optional(),
-  shotX: z.union([z.number(), z.string()]).optional(),
-  shotY: z.union([z.number(), z.string()]).optional(),
-  shotScale: z.union([z.number(), z.string()]).optional(),
   shotId: z.string().optional(),
-  savePath: z.string().optional().describe('A file path saves exactly there; an existing directory saves into it (name derived); omit to use the download folder (system default, changeable with download action=dir)')
+  savePath: z.string().optional().describe('A file path saves exactly there; an existing directory saves into it (name derived); omit to use the download folder (changeable with download_manage action=dir)')
 }), async (args) => {
   const tabRef = await pageTab(args)
   const point = pointArgs(args)
@@ -1364,7 +1488,7 @@ tool('page_save_media', 'Save an image, video, audio or canvas element to a loca
   return { tabId: tabRef.id, ...saved }
 })
 
-tool('download', 'Local download records, global download folder, and concurrency-safe per-tab download capture. action expect binds the next download from tabId (or env) directly to path without changing the global folder; omit wait to get expectId immediately before clicking, or pass wait (seconds) to wait in one call. action await waits on expectId or download id and returns path, bytes, md5 and sha256. action list lists downloads; action dir reads or updates the global folder; open, show, copy, pause, resume, cancel, retry, remove and clear manage records.', z.object({
+tool('download_manage', 'Manage browser download queue, global download folder, and concurrency-safe per-tab download capture. action expect binds the next download from tabId (or env) directly to path without changing the global folder; omit wait to get expectId immediately before clicking, or pass wait (seconds) to wait in one call. action await waits on expectId or download id and returns path, bytes, md5 and sha256. action list lists downloads; action dir reads or updates the global folder.', z.object({
   action: z.enum(['list', 'dir', 'expect', 'await', 'open', 'show', 'copy', 'pause', 'resume', 'cancel', 'retry', 'remove', 'clear']),
   env: env,
   tabId: tab,
@@ -1636,7 +1760,7 @@ tool('page_dialog', 'Page dialogs (alert, confirm, prompt) are answered automati
   }
 })
 
-tool('page_hover', 'Move the pointer over an element or point to trigger hover menus and tooltips. Prefer text, a snapshot ref, or role plus name; xpath, selector and x and y also work. within and index behave like page_click. via defaults to cdp; inject fires mouseover and mouseenter.', z.object({
+tool('page_hover', 'Move the pointer over an element or point to trigger hover menus and tooltips. Prefer text, a page_tree ref, or role plus name; xpath, selector and x/y with shotId also work.', z.object({
   ...pageArgs,
   ...locateFields,
   text: z.string().optional(),
@@ -1652,11 +1776,6 @@ tool('page_hover', 'Move the pointer over an element or point to trigger hover m
   frame: z.string().optional(),
   x: z.union([z.number(), z.string()]).optional(),
   y: z.union([z.number(), z.string()]).optional(),
-  shotWidth: z.union([z.number(), z.string()]).optional(),
-  shotHeight: z.union([z.number(), z.string()]).optional(),
-  shotX: z.union([z.number(), z.string()]).optional(),
-  shotY: z.union([z.number(), z.string()]).optional(),
-  shotScale: z.union([z.number(), z.string()]).optional(),
   shotId: z.string().optional(),
   via: z.enum(['inject', 'native', 'cdp', 'pointer']).optional()
 }), async (args) => {
@@ -1712,19 +1831,25 @@ tool('page_hover', 'Move the pointer over an element or point to trigger hover m
   return { tabId: tabRef.id }
 })
 
-tool('page_screenshot', 'Look at the page: viewport, one element, or a region, with a coordinate grid by default so you can click by the printed ticks. Does not change who controls the browser.', z.object({
+tool('page_screenshot', 'Capture a visual image of the page viewport, one element (selector/xpath), or a region (x/y/width/height) at 1x CSS resolution with an APCA coordinate grid by default. Outputs compact JPEG when grid is enabled (or pass format png/jpeg); set returnImage false when saving to disk only to spend zero vision tokens.', z.object({
   ...pageArgs,
   ...locateFields,
   x: z.union([z.number(), z.string()]).optional().describe('Left edge of the region in viewport CSS pixels'),
   y: z.union([z.number(), z.string()]).optional().describe('Top edge of the region in viewport CSS pixels'),
   width: z.union([z.number(), z.string()]).optional().describe('Region width in viewport CSS pixels'),
   height: z.union([z.number(), z.string()]).optional().describe('Region height in viewport CSS pixels'),
-  grid: z.union([z.boolean(), z.number()]).optional().describe('Grid spacing, default 100; false or 0 turns it off. Ticks are absolute viewport coordinates; a cropped element screenshot prints its origin in the corner (for example (424, 261)), so use the ticks directly as page_click x and y without adding offsets. Line color follows the background of each 32px block'),
-  edgeOnly: z.boolean().optional().describe('Draw ticks on the edges only; useful when content is dense')
+  grid: z.union([z.boolean(), z.number()]).optional().describe('Grid spacing, default 100; false or 0 turns it off'),
+  edgeOnly: z.boolean().optional().describe('Draw ticks on the edges only'),
+  format: z.enum(['jpeg', 'png']).optional(),
+  returnImage: z.boolean().optional().describe('Set false to save to disk without returning base64 image data')
 }), async (args) => {
   const tabRef = await pageTab(args, false)
   const step = args.grid === false || args.grid === 0 ? 0 : args.grid === undefined || args.grid === true ? 100 : Math.max(10, Math.min(500, Math.round(Number(args.grid) || 0)))
   const edgeOnly = Boolean(args.edgeOnly)
+  const extraOpts = {
+    format: args.format as 'jpeg' | 'png' | undefined,
+    returnImage: args.returnImage !== false
+  }
   const located = locatorFrom(args)
   const rect = [args.x, args.y, args.width, args.height].every((value) => value !== undefined)
     ? {
@@ -1735,7 +1860,7 @@ tool('page_screenshot', 'Look at the page: viewport, one element, or a region, w
       }
     : undefined
   if (located || rect) {
-    const shot = await screenshotRegion(tabRef, { locator: located ?? undefined, rect }, storage.dir('screenshots'), step, edgeOnly)
+    const shot = await screenshotRegion(tabRef, { locator: located ?? undefined, rect }, storage.dir('screenshots'), step, edgeOnly, extraOpts)
     return {
       tabId: tabRef.id,
       path: shot.path,
@@ -1748,10 +1873,10 @@ tool('page_screenshot', 'Look at the page: viewport, one element, or a region, w
       full: shot.full,
       shotId: rememberShot(shot.shot),
       bytes: shot.bytes,
-      image: shot.image ?? imageOf(shot.path)
+      ...(extraOpts.returnImage ? { image: shot.image ?? imageOf(shot.path) } : {})
     }
   }
-  const shot = await screenshot(tabRef, storage.dir('screenshots'), step, edgeOnly)
+  const shot = await screenshot(tabRef, storage.dir('screenshots'), step, edgeOnly, extraOpts)
   return {
     tabId: tabRef.id,
     path: shot.path,
@@ -1761,7 +1886,7 @@ tool('page_screenshot', 'Look at the page: viewport, one element, or a region, w
     coordinateSpace: shot.coordinateSpace,
     shotId: rememberShot(shot.shot),
     bytes: shot.bytes,
-    image: shot.image ?? imageOf(shot.path)
+    ...(extraOpts.returnImage ? { image: shot.image ?? imageOf(shot.path) } : {})
   }
 })
 
@@ -1808,20 +1933,7 @@ tool('page_find', 'Find text in the page like Ctrl+F. Pass text to start, findNe
   return { tabId: tabRef.id, ...result }
 })
 
-tool('page_wait_load', 'Wait until the page finishes loading (did-stop-loading). timeout seconds default 15, max 60. Throws when loading fails. More reliable than sleeping after navigation or a link click.', z.object({
-  tabId: z.string(),
-  timeout: z.number().optional()
-}), async (args) => {
-  const { tab: tabRef } = resolveTab({ tabId: String(args.tabId) })
-  const wc = tabRef.view?.webContents
-  if (!wc) throw new Error(mt('main.page.noPage'))
-  const seconds = Math.max(1, Math.min(60, Number(args.timeout ?? 15)))
-  const started = Date.now()
-  await waitForLoad(wc, seconds * 1000)
-  return { tabId: tabRef.id, url: wc.getURL(), elapsed: Date.now() - started }
-})
-
-tool('screen', 'Window recording. action start records this headed window (it comes to the front; the only tool that does), maxSeconds default 300 up to 3600, one recording per window. action stop writes an mp4 into the download directory and returns path, seconds and bytes. action status reports recording state, start time and elapsed seconds.', z.object({
+tool('window_record', 'Record the entire headed BrowserPilot application window into an MP4 file. action start begins recording (maxSeconds default 300, up to 3600); action stop finalizes the MP4 in the download directory and returns path, seconds and bytes; action status reports current recording state.', z.object({
   env: env,
   action: z.enum(['start', 'stop', 'status']),
   maxSeconds: z.number().optional()
@@ -1843,9 +1955,7 @@ tool('screen', 'Window recording. action start records this headed window (it co
   const runtime = openEnvironment(envId, false)
   if (runtime.headless) throw new Error(mt('main.tc.recordHeadless'))
   if (runtime.screenRecording) throw new Error(mt('main.tc.recordBusy'))
-  // 防御上次异常残留的分段状态
   abortScreenRecording(envId)
-  // 录屏必须让页面持续绘制，窗口被遮挡时子视图可能不刷新；这是少数需要主动前置的场景
   if (runtime.win.isMinimized()) runtime.win.restore()
   runtime.win.setAlwaysOnTop(true, 'screen-saver')
   runtime.win.show()
@@ -1886,17 +1996,20 @@ tool('screen', 'Window recording. action start records this headed window (it co
   return { env: envId, maxSeconds: seconds }
 })
 
-tool('window_preview', 'Composite screenshot of the app shell, page, overlays and popups for GUI automation. Full window by default; x, y, width and height crop the app content area. For clicking inside web pages keep using page_screenshot viewport coordinates.', z.object({
+tool('window_screenshot', 'Capture a composite screenshot of the entire BrowserPilot window (tab bar, address bar, page, guardrails and popups). Full window by default; x, y, width and height crop the app content area. Set returnImage false to save to disk without returning base64 image data.', z.object({
   env: env,
-  grid: z.union([z.boolean(), z.number()]).optional().describe('Grid spacing, default 100; false or 0 turns it off. The origin is the app content area top-left, excluding the system title bar; cropped previews still use absolute content-area coordinates'),
-  x: z.union([z.number(), z.string()]).optional().describe('Crop origin x in app content CSS pixels'),
-  y: z.union([z.number(), z.string()]).optional().describe('Crop origin y in app content CSS pixels'),
+  grid: z.union([z.boolean(), z.number()]).optional(),
+  x: z.union([z.number(), z.string()]).optional(),
+  y: z.union([z.number(), z.string()]).optional(),
   width: z.union([z.number(), z.string()]).optional(),
   height: z.union([z.number(), z.string()]).optional(),
-  edgeOnly: z.boolean().optional().describe('Draw ticks on the edges only; useful when content is dense')
+  edgeOnly: z.boolean().optional(),
+  format: z.enum(['jpeg', 'png']).optional(),
+  returnImage: z.boolean().optional()
 }), async (args) => {
   const envId = String(args.env || DEFAULT_ENV)
   const step = args.grid === false || args.grid === 0 ? 0 : args.grid === undefined || args.grid === true ? 100 : Math.max(10, Math.min(500, Math.round(Number(args.grid) || 0)))
+  const returnImage = args.returnImage !== false
   const crop = [args.x, args.y, args.width, args.height].every((value) => value !== undefined)
     ? {
         x: Number(args.x),
@@ -1905,7 +2018,10 @@ tool('window_preview', 'Composite screenshot of the app shell, page, overlays an
         height: Number(args.height)
       }
     : undefined
-  const shot = await windowPreview(envId, step, crop, Boolean(args.edgeOnly))
+  const shot = await windowPreview(envId, step, crop, Boolean(args.edgeOnly), {
+    format: args.format as 'jpeg' | 'png' | undefined,
+    returnImage
+  })
   return {
     env: envId,
     path: shot.path,
@@ -1914,7 +2030,7 @@ tool('window_preview', 'Composite screenshot of the app shell, page, overlays an
     origin: shot.origin,
     coordinateSpace: shot.coordinateSpace,
     bytes: shot.bytes,
-    image: shot.image ?? imageOf(shot.path)
+    ...(returnImage ? { image: shot.image ?? imageOf(shot.path) } : {})
   }
 })
 
@@ -1954,13 +2070,24 @@ async function stopScreen(envId: string): Promise<{ env: string; path: string; s
   }
 }
 
-tool('page_source', 'Read page source. dom is the live document, response is the original HTML of this navigation.', z.object({
-  ...pageArgs, kind: z.enum(['dom', 'response']).optional()
+tool('page_source', 'Read raw HTML source (dom is live outerHTML, response is initial navigation HTML). Prefer page_tree or page_script to save tokens; pass savePath to offload large HTML to disk or maxChars to cap returned text.', z.object({
+  ...pageArgs,
+  kind: z.enum(['dom', 'response']).optional(),
+  maxChars: z.number().optional(),
+  savePath: z.string().optional()
 }), async (args) => {
   const tabRef = await pageTab(args, false)
   const kind = (args.kind as 'dom' | 'response') || 'dom'
-  const html = await pageSource(tabRef, kind)
-  return { tabId: tabRef.id, kind, html }
+  const fullHtml = await pageSource(tabRef, kind)
+  const savePath = typeof args.savePath === 'string' && args.savePath.trim() ? args.savePath.trim() : ''
+  if (savePath) {
+    if (!isAbsolute(savePath)) throw new Error(mt('main.tc.absPath', { path: savePath }))
+    writeFileSync(savePath, fullHtml, 'utf8')
+    return { tabId: tabRef.id, kind, path: savePath, totalChars: fullHtml.length, preview: fullHtml.slice(0, 500) }
+  }
+  const cap = typeof args.maxChars === 'number' && args.maxChars > 0 ? Math.floor(args.maxChars) : fullHtml.length
+  const html = cap < fullHtml.length ? fullHtml.slice(0, cap) : fullHtml
+  return { tabId: tabRef.id, kind, totalChars: fullHtml.length, truncated: cap < fullHtml.length, html }
 })
 
 tool('page_extract_doc', 'Extract full Markdown and tables from virtual-scroll or canvas online documents (such as Tencent Docs, online sheets and wiki pages) in one call. Auto-detects the scroll container, steps from top to bottom deduplicating blocks and tables, falls back to canvas copy when DOM is empty, and restores scroll position.', z.object({
@@ -2070,11 +2197,13 @@ tool('page_cdp_batch', 'Run CDP commands in order on one debugger session withou
 const recordingCall = z.object({
   action: z.enum(['start', 'stop']),
   name: z.string().optional(),
+  taskId: z.string().optional(),
+  taskName: z.string().optional(),
   description: z.string().optional(),
   outDir: z.string().optional()
 })
 
-tool('plugin_record', 'Record atomic tool calls and emit a standard TypeScript plugin project (manifest.json + src/index.ts). action start begins, action stop ends; optional outDir scaffolds a full buildable TS project.', recordingCall, async (args) => {
+tool('plugin_record', 'Record atomic tool calls and emit a standard multi-task TypeScript plugin project (manifest.json + src/index.ts with definePlugin lifecycle & tasks). action start begins, action stop ends; optional outDir scaffolds a full buildable TS project.', recordingCall, async (args) => {
   if (String(args.action) === 'start') {
     recording = { startedAt: Date.now(), calls: [] }
     return { recording: true, startedAt: recording.startedAt }
@@ -2085,6 +2214,8 @@ tool('plugin_record', 'Record atomic tool calls and emit a standard TypeScript p
   const name = typeof args.name === 'string' && args.name.trim() ? args.name.trim() : 'Recorded Plugin'
   const generated = recordedCallsToPluginProject({
     name,
+    taskId: typeof args.taskId === 'string' ? args.taskId : undefined,
+    taskName: typeof args.taskName === 'string' ? args.taskName : undefined,
     description: args.description ? String(args.description) : mt('main.tc.recordDesc', { count: calls.length }),
     calls
   })
@@ -2101,7 +2232,7 @@ tool('plugin_record', 'Record atomic tool calls and emit a standard TypeScript p
   }
 })
 
-tool('plugin_install', 'Install or hot-upgrade a compiled .zip plugin package (manifest.json + dist/index.js + optional assets/) from a local file path or remote URL.', z.object({
+tool('plugin_install', 'Install or hot-upgrade a compiled .zip plugin package (manifest.json + dist/index.js + optional assets/) from a local file path or remote URL. Executes onInstall or onUpgrade lifecycle hooks automatically and rolls back on failure.', z.object({
   path: z.string().optional(),
   url: z.string().optional(),
   slug: z.string().optional()
@@ -2113,39 +2244,61 @@ tool('plugin_install', 'Install or hot-upgrade a compiled .zip plugin package (m
   if (remoteUrl) {
     const installed = await installMarketUrl(remoteUrl, slug)
     const doc = findPlugin(installed.workflow)
+    const resolvedTasks = inferPluginTasks({
+      tasks: doc.manifest.tasks,
+      pluginMatches: doc.manifest.matches,
+      pluginTargetMode: doc.manifest.targetMode,
+      pluginSite: doc.manifest.site
+    })
     bridge.broadcast()
     return {
       plugin: doc.id,
       slug: doc.slug,
       name: doc.manifest.name,
       version: doc.manifest.version,
+      lifecycle: installed.lifecycle,
+      hookRan: installed.hookRan,
+      logs: installed.logs,
+      tasks: resolvedTasks.tasks,
+      matches: resolvedTasks.aggregateMatches,
       dir: doc.dir
     }
   }
-  const saved = installPluginFile(localPath, slug)
+  const receipt = await installPluginFile(localPath, slug)
+  const saved = receipt.plugin
   bridge.broadcast()
-  const spec = inferPluginSpec({
-    declaredMatches: saved.manifest.matches,
-    declaredTargetMode: saved.manifest.targetMode
+  const resolvedTasks = inferPluginTasks({
+    tasks: saved.manifest.tasks,
+    pluginMatches: saved.manifest.matches,
+    pluginTargetMode: saved.manifest.targetMode,
+    pluginSite: saved.manifest.site
   })
   return {
     plugin: saved.id,
     slug: saved.slug,
     name: saved.manifest.name,
     version: saved.manifest.version,
+    ...(receipt.previousVersion ? { previousVersion: receipt.previousVersion } : {}),
+    lifecycle: receipt.lifecycle,
+    hookRan: receipt.hookRan,
+    ...(receipt.hookOutput !== undefined ? { hookOutput: receipt.hookOutput } : {}),
+    logs: receipt.logs,
+    tasks: resolvedTasks.tasks,
     params: workflowParams(saved),
-    matches: spec.matches,
-    targetMode: spec.targetMode,
+    matches: resolvedTasks.aggregateMatches,
+    targetMode: resolvedTasks.primaryTargetMode,
     assetCount: saved.assetCount,
     dir: saved.dir
   }
 })
 
-tool('plugin_list', 'List installed .zip plugins, their manifest metadata, parameter schemas and URL match rules.', z.object({}), async () => ({
+tool('plugin_list', 'List installed .zip plugins, their declared multi-task capabilities (tasks), parameter schemas and URL match rules.', z.object({}), async () => ({
   plugins: listPlugins().map((item) => {
-    const spec = inferPluginSpec({
-      declaredMatches: item.manifest.matches,
-      declaredTargetMode: item.manifest.targetMode
+    const resolvedTasks = inferPluginTasks({
+      tasks: item.manifest.tasks,
+      pluginMatches: item.manifest.matches,
+      pluginTargetMode: item.manifest.targetMode,
+      pluginSite: item.manifest.site
     })
     return {
       id: item.id,
@@ -2155,9 +2308,11 @@ tool('plugin_list', 'List installed .zip plugins, their manifest metadata, param
       author: item.manifest.author,
       category: item.manifest.category,
       remark: item.manifest.description,
+      ...(item.manifest.defaultTask ? { defaultTask: item.manifest.defaultTask } : {}),
+      tasks: resolvedTasks.tasks,
       params: workflowParams(item),
-      matches: spec.matches,
-      targetMode: spec.targetMode,
+      matches: resolvedTasks.aggregateMatches,
+      targetMode: resolvedTasks.primaryTargetMode,
       assetCount: item.assetCount,
       dir: item.dir
     }
@@ -2165,21 +2320,25 @@ tool('plugin_list', 'List installed .zip plugins, their manifest metadata, param
   activeRuns: listActivePluginRuns()
 }))
 
-tool('plugin_run', 'Execute an installed plugin by name, slug or id with inputs in one call. Optional url opens a new tab first; newTab runs in a fresh tab.', z.object({
+tool('plugin_run', 'Execute a task of an installed plugin by plugin (name, slug, id, or "slug/taskId") and optional task id with inputs in one call. Runs beforeTask and afterTask lifecycle hooks automatically.', z.object({
   name: z.string().optional(),
   plugin: z.string().optional(),
+  task: z.string().optional(),
   inputs: z.record(z.unknown()).optional(),
   url: z.string().optional(),
   newTab: z.boolean().optional(),
   tabId: tab,
   env: env
 }), async (args) => {
-  const key = String(args.plugin || args.name || '')
-  if (!key) throw new Error(mt('main.tc.workflowKey'))
-  const doc = findPlugin(key)
+  const rawKey = String(args.plugin || args.name || '')
+  if (!rawKey) throw new Error(mt('main.tc.workflowKey'))
+  const { pluginKey, taskKey } = splitPluginTaskRef(rawKey, typeof args.task === 'string' ? args.task : undefined)
+  const doc = findPlugin(pluginKey)
+  const selectedTask = resolvePluginTask(doc, taskKey)
   const spec = inferPluginSpec({
-    declaredMatches: doc.manifest.matches,
-    declaredTargetMode: doc.manifest.targetMode
+    declaredMatches: selectedTask.matches && selectedTask.matches.length > 0 ? selectedTask.matches : doc.manifest.matches,
+    declaredTargetMode: selectedTask.targetMode ?? doc.manifest.targetMode,
+    declaredSite: doc.manifest.site
   })
   const envId = args.env ? String(args.env) : DEFAULT_ENV
   const rawInputs = (args.inputs as Record<string, unknown>) ?? {}
@@ -2198,7 +2357,7 @@ tool('plugin_run', 'Execute an installed plugin by name, slug or id with inputs 
       userTookOver: false,
       refs: new Map()
     }
-    return runPlugin(stub, doc, rawInputs, { pure: true })
+    return runPlugin(stub, doc, rawInputs, { task: selectedTask.id, pure: true })
   }
   if (typeof args.url === 'string' && args.url.trim()) {
     const targetUrl = normalizeUrl(args.url.trim())
@@ -2208,18 +2367,18 @@ tool('plugin_run', 'Execute an installed plugin by name, slug or id with inputs 
     const win = openEnvironment(envId, windows.get(envId)?.headless ?? false)
     const fresh = addTab(win, targetUrl, null, null, false)
     await settleNavigation(fresh).catch(() => undefined)
-    return runPlugin(fresh, doc, rawInputs)
+    return runPlugin(fresh, doc, rawInputs, { task: selectedTask.id })
   }
   if (args.newTab || (!args.tabId && spec.targetMode === 'new-tab')) {
     const win = openEnvironment(envId, windows.get(envId)?.headless ?? false)
     const fresh = addTab(win, 'about:blank', null, null, false)
-    return runPlugin(fresh, doc, rawInputs)
+    return runPlugin(fresh, doc, rawInputs, { task: selectedTask.id })
   }
   const resolved = resolveTab({ tabId: args.tabId ? String(args.tabId) : undefined, env: args.env ? String(args.env) : undefined }, true)
   if (spec.isSiteSpecific && isHttpWebUrl(resolved.tab.url) && !urlMatchesAny(resolved.tab.url, spec.matches)) {
     throw new Error(mt('main.wf.urlNotMatched', { patterns: formatMatchSummary(spec.matches) }))
   }
-  return runPlugin(resolved.tab, doc, rawInputs)
+  return runPlugin(resolved.tab, doc, rawInputs, { task: selectedTask.id })
 })
 
 tool('plugin_cancel', 'Stop a running plugin execution by runId, plugin, tabId or env.', z.object({
@@ -2237,29 +2396,32 @@ tool('plugin_cancel', 'Stop a running plugin execution by runId, plugin, tabId o
   })
 })
 
-tool('plugin_batch', 'Execute an installed plugin once per input row in one environment.', z.object({
+tool('plugin_batch', 'Execute an installed plugin task once per input row in one environment with configurable parallel tab concurrency.', z.object({
   plugin: z.string(),
-  rows: z.array(z.record(z.string())),
+  task: z.string().optional(),
+  rows: z.array(z.record(z.unknown())),
   concurrency: z.number().optional(),
   env: env,
   tabId: tab
 }), async (args) => {
-  const appItem = findPlugin(String(args.plugin))
-  const rows = args.rows as Record<string, string>[]
+  const { pluginKey, taskKey } = splitPluginTaskRef(String(args.plugin), typeof args.task === 'string' ? args.task : undefined)
+  const appItem = findPlugin(pluginKey)
+  const selectedTask = resolvePluginTask(appItem, taskKey)
+  const rows = args.rows as Record<string, unknown>[]
   if (!rows.length) return { results: [] }
   const cap = storage.settings.batchConcurrency
   const requested = Math.max(1, Math.min(cap, Number(args.concurrency ?? 1)))
-  const concurrency = Math.min(requested, 1, rows.length)
+  const concurrency = Math.min(requested, rows.length)
   const resolved = resolveTab({ tabId: args.tabId ? String(args.tabId) : undefined, env: args.env ? String(args.env) : undefined }, true)
   const results: Record<string, unknown>[] = []
   let cursor = 0
   const worker = async (workerIndex: number): Promise<void> => {
-    const workerTab = workerIndex === 0 ? resolved.tab : addTab(resolved.win, resolved.tab.url || 'about:blank')
+    const workerTab = workerIndex === 0 ? resolved.tab : addTab(resolved.win, resolved.tab.url || 'about:blank', null, null, false)
     try {
       while (cursor < rows.length) {
         const index = cursor
         cursor += 1
-        results[index] = await runPlugin(workerTab, appItem, rows[index])
+        results[index] = await runPlugin(workerTab, appItem, rows[index], { task: selectedTask.id })
       }
     } finally {
       if (workerIndex > 0) {
@@ -2272,7 +2434,7 @@ tool('plugin_batch', 'Execute an installed plugin once per input row in one envi
     }
   }
   await Promise.all(Array.from({ length: concurrency }, (_item, i) => worker(i)))
-  return { results }
+  return { task: selectedTask.id, results }
 })
 
 tool('plugin_export', 'Export an installed plugin back to a .zip archive file and return its local path.', z.object({
@@ -2286,19 +2448,20 @@ tool('plugin_export', 'Export an installed plugin back to a .zip archive file an
   return { path: exportPlugin(key, dest) }
 })
 
-tool('plugin_delete', 'Uninstall a plugin from this machine.', z.object({
+tool('plugin_delete', 'Uninstall a plugin from this machine, running its onUninstall lifecycle hook and removing its plugin-data storage (unless keepData is true).', z.object({
   name: z.string().optional(),
-  plugin: z.string().optional()
+  plugin: z.string().optional(),
+  keepData: z.boolean().optional()
 }), async (args) => {
   const key = String(args.plugin || args.name || '')
   if (!key) throw new Error(mt('main.tc.workflowKey'))
-  const removed = deletePlugin(key)
+  const removed = await deletePlugin(key, { keepData: Boolean(args.keepData) })
   closeWorkflowPages(removed.id)
   bridge.broadcast()
   return removed
 })
 
-tool('net_start', 'Start recording HTTP for this tab. Request headers may contain cookies; everything stays local.', z.object({ tabId: z.string() }), async (args) => {
+tool('net_capture_start', 'Start stateful full-body HTTP capture for this tab (required before net_capture_list, net_get and net_export). For zero-setup redacted XHR/Fetch inspection use net_recent instead.', z.object({ tabId: z.string() }), async (args) => {
   await netStart(String(args.tabId))
   return { tabId: args.tabId }
 })
@@ -2329,16 +2492,16 @@ tool('events_wait', 'Block until matching browser events happen, then return the
   }
 })
 
-tool('net_stop', 'Stop recording and detach the debugger.', z.object({ tabId: z.string() }), async (args) => {
+tool('net_capture_stop', 'Stop stateful HTTP capture on this tab.', z.object({ tabId: z.string() }), async (args) => {
   netStop(String(args.tabId))
   return { tabId: args.tabId }
 })
 
-tool('net_list', 'List request summaries without bodies.', z.object({ tabId: z.string(), urlContains: z.string().optional() }), async (args) => ({
+tool('net_capture_list', 'List stateful HTTP capture summaries recorded since net_capture_start (without bodies).', z.object({ tabId: z.string(), urlContains: z.string().optional() }), async (args) => ({
   requests: netList(String(args.tabId), args.urlContains ? String(args.urlContains) : undefined)
 }))
 
-tool('net_log', 'Inspect recent XHR and Fetch requests in this tab with auth headers and tokens automatically redacted. Returns method, url, status, request field structure and response preview. Automatically enables recording for subsequent requests if not yet active, and falls back to browser resource performance entries on first call.', z.object({
+tool('net_recent', 'Always-on zero-setup inspector for recent XHR and Fetch requests in this tab with Cookie and Authorization headers automatically redacted. Returns method, url, status, request field structure and response preview.', z.object({
   tabId: z.string(),
   filter: z.string().optional(),
   status: z.union([z.number(), z.literal('error')]).optional(),
@@ -2723,7 +2886,8 @@ const CORE_TOOLS = new Set([
   'tab_list',
   'tab_open',
   'page_navigate',
-  'page_snapshot',
+  'page_tree',
+  'page_batch',
   'page_click',
   'page_type',
   'page_wait',
@@ -2738,22 +2902,25 @@ export function advertisedToolMeta(mode: string): { name: string; description: s
 }
 
 export function listToolMeta(): { name: string; description: string; inputSchema: unknown }[] {
-  return tools.map((item) => ({
+  if (cachedToolMeta) return cachedToolMeta
+  cachedToolMeta = tools.map((item) => ({
     name: item.name,
     description: item.description,
-    inputSchema: zodToJsonSchema(item.schema)
+    inputSchema: getCachedSchema(item)
   }))
+  return cachedToolMeta
 }
 
 const longToolTimeouts: Array<[string, number]> = [
   ['page_record_video', 3700000],
-  ['screen', 3700000],
+  ['window_record', 3700000],
   ['page_save_media', 900000],
   ['page_watch', 150000],
   ['page_wait', 90000],
+  ['page_batch', 300000],
   ['page_fetch', 320000],
   ['page_extract_doc', 320000],
-  ['download', 320000],
+  ['download_manage', 320000],
   ['plugin_run', 1800000],
   ['plugin_batch', 1800000]
 ]
@@ -2766,7 +2933,11 @@ export function toolTimeoutFor(name: string): number {
 const MAX_RECORDED_CALLS = 500
 const MAX_RECORDING_AGE_MS = 30 * 60_000
 
-export async function callTool(name: string, raw: unknown): Promise<ToolResult> {
+async function callToolInternal(
+  name: string,
+  raw: unknown,
+  options: { captureErrorShot?: boolean } = {}
+): Promise<ToolResult> {
   const item = tools.find((toolItem) => toolItem.name === name)
   if (!item) return { ok: false, control: 'shared', error: mt('main.tc.noToolName', { name }) }
   if (raw && typeof raw === 'object' && !Array.isArray(raw) && item.schema instanceof z.ZodObject) {
@@ -2814,10 +2985,10 @@ export async function callTool(name: string, raw: unknown): Promise<ToolResult> 
   } catch (error) {
     const tabId = typeof (raw as { tabId?: string })?.tabId === 'string' ? (raw as { tabId: string }).tabId : undefined
     let errorShot: string | undefined
-    if (tabId) {
+    if (tabId && options.captureErrorShot !== false) {
       try {
         const found = resolveTab({ tabId }, true)
-        const shot = await withTimeout(screenshot(found.tab, storage.dir('screenshots')), 8_000, mt('main.tc.shotTimeout'))
+        const shot = await withTimeout(screenshot(found.tab, storage.dir('screenshots'), 100, false, { returnImage: false }), 8_000, mt('main.tc.shotTimeout'))
         errorShot = shot.path
       } catch {
         /* 现场截图失败就算了 */
@@ -2830,5 +3001,9 @@ export async function callTool(name: string, raw: unknown): Promise<ToolResult> 
       ...(errorShot ? { errorShot } : {})
     }
   }
+}
+
+export async function callTool(name: string, raw: unknown): Promise<ToolResult> {
+  return callToolInternal(name, raw, { captureErrorShot: true })
 }
 

@@ -263,8 +263,12 @@ func defaultHandlers() map[string]fakeHandler {
 		"page_script": func(map[string]any, []fakeCall) (map[string]any, error) {
 			return map[string]any{"ok": true, "value": 42}, nil
 		},
-		"page_snapshot": func(map[string]any, []fakeCall) (map[string]any, error) {
-			return map[string]any{"ok": true, "snapshot": "button 登录"}, nil
+		"page_tree": func(map[string]any, []fakeCall) (map[string]any, error) {
+			return map[string]any{"ok": true, "tree": "button 登录"}, nil
+		},
+		"page_batch": func(args map[string]any, _ []fakeCall) (map[string]any, error) {
+			steps, _ := args["steps"].([]any)
+			return map[string]any{"ok": true, "completed": len(steps), "tree": "button 登录"}, nil
 		},
 		"page_console": func(map[string]any, []fakeCall) (map[string]any, error) {
 			return map[string]any{"ok": true, "messages": []map[string]any{{"level": "error", "message": "boom"}}}, nil

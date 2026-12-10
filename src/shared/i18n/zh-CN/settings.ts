@@ -110,7 +110,7 @@ export const zhSettings = {
     net: {
       title: '抓包',
       detail: '当前网页标签上的请求。正文里的 Cookie 只留在本机。',
-      empty: '还没有记录。让 Agent 对这个标签调用 net_start。',
+      empty: '还没有记录。让 Agent 对这个标签调用 net_capture_start 或 net_recent。',
       search: '搜索请求网址或方法'
     },
     privacy: {

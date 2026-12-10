@@ -145,7 +145,7 @@ Accept: application/json, text/event-stream
 
 ## 5. 版本
 
-**SDK 版本号和 App 版本号同号**：`browserpilot-sdk==0.23.*` 对应 `v0.23.0`。
+**SDK 版本号和 App 版本号同号**：`browserpilot-sdk==0.24.*` 对应 `v0.24.0`。
 
 - 已经装好的桌面版优先级更高：用户装的是 0.20，SDK 是 0.19，**用 0.20**，打一条版本不一致的警告
 - `BROWSERPILOT_STRICT_VERSION=1` 时改为报错，适合要求可复现的 CI
@@ -191,9 +191,9 @@ Go 用 `time.Duration`，单位写在类型里（`500 * time.Millisecond`）。
 | `locator.click()` | `page_click`，按 text → role+name → xpath/selector 的顺序 |
 | `locator.fill()` | 点击 → 全选 → `page_type {entry:"paste"}`（**三步**，见下） |
 | `locator.pressSequentially()` | `page_type`，在光标处追加 |
-| `expect(locator)` | `page_wait` 轮询，直到元素出现/消失 |
-| `page.waitForLoadState()` | `page_wait_load` |
-| `page.screenshot()` | `page_screenshot`，返回 `content[1]` 的图片字节 |
+| `expect(locator)` | `page_wait`（页内 `MutationObserver` 零轮询等待元素出现/消失） |
+| `page.waitForLoadState()` | `page_wait`（`state: "load"`） |
+| `page.screenshot()` | `page_screenshot`，返回图片字节（默认 100px APCA 坐标网格 JPEG） |
 | `page.content()` | `page_source` |
 | `page.evaluate()` | `page_script` |
 | `page.frames()` / `frameLocator()` | `page_script` 枚举 iframe + `frame` 参数（App 只按 URL 片段进 iframe） |
@@ -266,9 +266,9 @@ bp.clear_cookies(name='sid', env='env-default')
 | 定位 | `locator` `xpath` `getByText` `getByRole` `getByLabel` `getByPlaceholder` `getByTestId` `frames` `frameLocator` `frame` |
 | 交互 | `click` `fill` `type` `press` `hover` `select` `scroll` `scrollTo` `upload` |
 | 等待 | `waitFor` `waitForText` `expectText` `waitForFunction` `watch` |
-| 诊断 | `find` `findStop` `inspect` `overlays` `dismissOverlays` `consoleLogs` `netLog` |
+| 诊断 | `find` `findStop` `inspect` `overlays` `dismissOverlays` `consoleLogs` `netRecent` |
 | 弹窗与交接 | `dialogs` `acceptDialog` `dismissDialog` `lock` `unlock` `handoff` |
-| 读取与代发 | `count` `isVisible` `textContent` `content` `snapshot` `extractDoc` `fetch` `expectDownload` `screenshot` |
+| 读取、批处理与代发 | `count` `isVisible` `textContent` `content` `tree` `batch` `extractDoc` `fetch` `expectDownload` `screenshot` |
 | 事件 | `on` `waitForResponse`（response / request / navigation / console / loading） |
 | 标签 | `bringToFront` `close` |
 
@@ -281,21 +281,22 @@ bp.clear_cookies(name='sid', env='env-default')
 | `bp.newPage({env})` / `bp.pages()` | 开标签、列标签 |
 | `bp.tab(id)` | 按标签 id 明确绑定一个 Page（别用 `bp.locator()` 猜第一页） |
 | `bp.sessions` | `list` / `save` / `restore` / `clear`：关窗口时保存的标签组 |
-| `bp.net` | `start` / `stop` / `list` / `get` / `log` / `export` / `mock`：抓包、脱敏日志观测与规则改包 |
-| `bp.downloads` | `list` / `get` / `expect` / `awaitResult` / `cancel`：下载列表与按标签预约保存路径（含 MD5/SHA256） |
+| `bp.plugins` | `list` / `install` / `run`（支持 `task`）/ `runBatch` / `cancel` / `export` / `delete`（支持 `keepData`）/ `record` |
+| `bp.net` | `captureStart` / `captureStop` / `captureList` / `get` / `recent` / `export` / `mock`：抓包会话、免开启近期脱敏请求观测与规则改包 |
+| `bp.downloads` | `list` / `directory` / `expect` / `awaitResult` / `cancel`（底层 `download_manage`）：下载队列与按标签预约保存路径 |
 | `bp.clipboardRead()` / `clipboardWrite()` | 系统剪贴板（中文走剪贴板比逐键输入稳） |
 | `bp.permissions(env)` / `bp.passwords(env)` | 站点权限、已保存登录（只有站点和账号） |
 | `bp.cookies()` / `addCookies()` / `clearCookies()` | 导出、注入、清 cookie（按环境；`page` 上同名方法自动带 env） |
 | `bp.events()` / `bp.on(type, fn)` | 事件流（长轮询，`seq` 续传） |
 | `bp.call(tool, args)` | 直接调任意工具，不做封装 |
 
-底层 105 个工具都能从 `bp.call` / `page.call` 直接调：工作流（录制、运行、导入导出）、市场、历史、书签、下载、网络抓包、在线文档提取、同站请求代发、每环境代理、环境与分组管理。
+底层 99 个原子工具（14 个核心 + 85 个按需检索）都能从 `bp.call` / `page.call` 直接调：多任务与完整生命周期 `.zip` 插件（安装、按任务运行、实时取消、批量并发、录制工程、导出卸载）、市场、历史、书签、下载、网络抓包、在线文档提取、同站请求代发、每环境代理、环境与分组管理。
 
 ### 事件与等响应
 
 `page.on(event, handler)` 返回取消函数，三个语言用同一组事件名：
-`response` / `request`（订阅时自动 `net_start`）、`navigation` / `console` / `loading`。
-抓包按订阅计数，最后一个取消才 `net_stop`；取消会立刻结束在途的长轮询。
+`response` / `request`（订阅时自动 `net_capture_start`）、`navigation` / `console` / `loading`。
+抓包按订阅计数，最后一个取消才 `net_capture_stop`；取消会立刻结束在途的长轮询。
 Node 的 `on()` 是 async 的，`await` 返回时抓包已经挂好；Python / Go 的 `on()` 同步阻塞到挂好为止。
 
 ```python
@@ -334,7 +335,7 @@ Python 是 `page.cdp(method, params)` / `page.cdp_batch([...])`，Go 是 `page.C
 批量里混 `Runtime.evaluate` 也能拿到返回值。
 
 有了这条通道，`Fetch` 拦截改写、`Emulation` 系列、`DOM` / `Page` 域都不用等 SDK 封装。
-App 的 debugger 是引用计数的租约，和 `net_start` 抓包共存，不会互相踢掉。
+App 的 debugger 是引用计数 + 20 秒空闲保活的温热租约，和 `net_capture_start` 抓包共存，不会互相踢掉。
 
 ### 一条命令跑一遍
 
@@ -364,8 +365,8 @@ node sdk/scripts/demo.mjs
 单元测试对假服务端跑，三套都不需要真机（CI 的 `sdk` job 就是这三条命令）：
 
 ```bash
-cd sdk/node   && node build.mjs && node test/sdk.test.mjs      # 51
-cd sdk/python && python -m unittest discover -s tests          # 87
+cd sdk/node   && node build.mjs && node test/sdk.test.mjs      # 53
+cd sdk/python && python -m unittest discover -s tests          # 89
 cd sdk/go     && go test ./...                                 # 全套通过
 ```
 
@@ -386,7 +387,7 @@ cd sdk/go && go run ./cmd/smoke
 工具目录快照用脚本生成，别手改：
 
 ```bash
-node sdk/scripts/dump-tools.mjs     # → sdk/spec/tools.json（105 个工具）
+node sdk/scripts/dump-tools.mjs     # → sdk/spec/tools.json（99 个原子工具）
 ```
 
 发版前对齐三个语言的版本号（和根 `package.json` 同号）：
@@ -408,9 +409,9 @@ python sdk/python/scripts/showcase.py --mcp x    # 指定端点
    screen.width / devicePixelRatio 验证（注意 mobile:true 时布局视口固定 980px，设备宽度看 screen.width）
 2. **net_mock 改包**：把 example.com/api/demo 的响应换成假 JSON，页面拿到的就是假的
 3. **多环境并行**：两套环境各自伪装不同时区（Europe/London / Asia/Tokyo），同时跑、互不影响
-4. **工作流**：录制一小段操作 → 跑一遍 → workflow_batch 两行并发
+4. **插件（`.zip`）**：运行已安装的 `.zip` 插件 → `plugin_batch` 两行并发
 
-上次实测：四段全过，工作流跑一遍 ok=True，批量 2 行 2 成功。
+上次实测：四段全过，插件跑一遍 ok=True，批量 2 行 2 成功。
 
 ## 10. 目录
 

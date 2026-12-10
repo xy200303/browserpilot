@@ -106,12 +106,12 @@ launch(env=None, headless=None, timeout=60, exe=None, version=None,
 | 成员 | 说明 |
 | --- | --- |
 | `goto` `reload` `back` `forward` | 导航，`goto` 内部已经等到 load 完成 |
-| `wait_for_load(timeout=15)` | 等 `did-stop-loading` |
+| `wait_for_load(timeout=15)` | 等页面加载完成（底层 `page_wait` `state="load"`） |
 | `url()` `title()` | 从 `tab_list` 里读 |
 | `get_by_role` `get_by_text` `get_by_label` `get_by_placeholder` `get_by_test_id` `locator` `xpath` | 定位器工厂 |
-| `click` `fill` `type` `press` `hover` `select` `scroll` `scroll_to` | 动作 |
+| `click` `fill` `type` `press` `hover` `select` `scroll` `scroll_to` `batch` | 动作与单次往返批量动作 |
 | `wait_for` `wait_for_text` `expect_text` | 等待 |
-| `count` `is_visible` `text_content` `content` `snapshot` `evaluate` `console_logs` | 读取 |
+| `count` `is_visible` `text_content` `content` `tree` `evaluate` `console_logs` `net_recent` | 读取与近期请求观测 |
 | `on(event, handler)` `wait_for_response(match, timeout=30)` | 事件：`response` / `request` 自动开抓包；返回取消函数 |
 | `screenshot(path=None, ...)` | 返回 `bytes`，给了 `path` 就顺手写一份 |
 | `bring_to_front` `close` | 标签生命周期 |
@@ -171,7 +171,7 @@ page.clear_cookies(name='sid')
 ## 事件
 
 页面级：`page.on(event, handler)` 返回取消函数，回调在后台线程里跑。
-`response` / `request` 订阅时自动 `net_start`，最后一个订阅取消时 `net_stop`；取消后最多一次
+`response` / `request` 订阅时自动 `net_capture_start`，最后一个订阅取消时 `net_capture_stop`；取消后最多一次
 长轮询（约 1 秒）收手。
 
 ```python

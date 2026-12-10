@@ -179,6 +179,8 @@ export function toolCallToJsStep(call: RecordedToolCall): { line?: string; skip?
 export function recordedCallsToPluginProject(input: {
   name: string
   description?: string
+  taskId?: string
+  taskName?: string
   calls: RecordedToolCall[]
 }): {
   manifest: PluginManifest
@@ -204,17 +206,19 @@ export function recordedCallsToPluginProject(input: {
       }
     }
     const converted = toolCallToJsStep(call)
-    if (converted.line) stepLines.push(`  ${converted.line}`)
+    if (converted.line) stepLines.push(`      ${converted.line}`)
     else if (converted.skip) skipped.push({ tool: call.tool, reason: converted.skip })
   })
 
   const body =
     stepLines.length > 0
-      ? `${stepLines.join('\n')}\n  return { url: await page.url(), title: await page.title() }`
-      : '  return { url: await page.url(), title: await page.title() }'
+      ? `${stepLines.join('\n')}\n      return { url: await page.url(), title: await page.title() }`
+      : '      return { url: await page.url(), title: await page.title() }'
 
   const targetMode = startsWithGoto ? 'new-tab' : 'active-page'
   const matches = firstNavHost ? [normalizeMatchPattern(firstNavHost)] : targetMode === 'active-page' ? ['<all_urls>'] : undefined
+  const taskId = input.taskId?.trim() || 'run'
+  const taskName = input.taskName?.trim() || input.name
 
   const manifest: PluginManifest = {
     slug: slugFromName(input.name),
@@ -223,16 +227,30 @@ export function recordedCallsToPluginProject(input: {
     description: input.description ?? '',
     main: 'dist/index.js',
     ...(matches ? { matches } : {}),
-    targetMode,
-    params: []
+    tasks: [
+      {
+        id: taskId,
+        name: taskName,
+        description: input.description ?? '',
+        targetMode,
+        params: []
+      }
+    ]
   }
 
   const sourceTs = [
-    "import type { PluginContext } from 'browserpilot'",
+    "import { definePlugin } from 'browserpilot-sdk/plugin'",
     '',
-    'export default async function run({ page, bp, inputs, step, output, console }: PluginContext) {',
+    'export default definePlugin({',
+    '  async onInstall({ storage, version }) {',
+    "    storage.set('installedVersion', version)",
+    '  },',
+    '  tasks: {',
+    `    ${JSON.stringify(taskId)}: async ({ page, step }) => {`,
     body,
-    '}',
+    '    }',
+    '  }',
+    '})',
     ''
   ].join('\n')
 
@@ -344,7 +362,7 @@ export function writePluginScaffoldDir(outDir: string, manifest: PluginManifest,
       build: 'node scripts/build.mjs'
     },
     devDependencies: {
-      browserpilot: '^0.23.2',
+      'browserpilot-sdk': '^0.24.0',
       esbuild: '^0.25.0',
       typescript: '^5.8.0'
     }

@@ -83,6 +83,26 @@ export type ScreenshotOptions = {
    */
   grid?: boolean | number
   edgeOnly?: boolean
+  format?: 'jpeg' | 'png'
+  returnImage?: boolean
+}
+
+export type TreeOptions = {
+  mode?: 'interactive' | 'full'
+  viewportOnly?: boolean
+  within?: string
+  diff?: boolean
+  maxLines?: number
+}
+
+export type BatchStep = {
+  tool: string
+  args?: Record<string, unknown>
+}
+
+export type BatchOptions = {
+  stopOnError?: boolean
+  finalTree?: 'none' | 'interactive' | 'diff' | 'full' | false
 }
 
 export type WaitOptions = { state?: 'appear' | 'gone'; /** 最多等多少秒 */ timeout?: number; /** 轮询间隔，秒 */ poll?: number }
@@ -130,9 +150,9 @@ export class Page {
     await this.raw('page_forward', {})
   }
 
-  /** 等 did-stop-loading。跳转和点链接之后比 sleep 可靠。 */
+  /** 等加载完成。跳转和点链接之后比 sleep 可靠。 */
   async waitForLoad(timeout = 15): Promise<void> {
-    await this.raw('page_wait_load', { timeout })
+    await this.raw('page_wait', { state: 'load', timeout })
   }
 
   async url(): Promise<string> {
@@ -465,7 +485,7 @@ export class Page {
       return
     }
     if (spec.text) return this.pollText(spec.text, state, timeout, options.poll)
-    if (spec.role && spec.name) return this.pollSnapshot(spec.name, state, timeout, options.poll)
+    if (spec.role && spec.name) return this.pollTree(spec.name, state, timeout, options.poll)
     throw new NotFoundError(
       `waitFor 不支持 ${describe(spec)}：用 selector / xpath / getByText / getByRole 都能等，` +
         `label 和 placeholder 请改写成 selector。`
@@ -518,10 +538,20 @@ export class Page {
     return String(data.html ?? '')
   }
 
-  /** 无障碍树，Agent 看页面主要靠它。 */
-  async snapshot(): Promise<string> {
-    const data = await this.call('page_snapshot', {})
-    return String(data.snapshot ?? '')
+  /** 读取页面无障碍元素树（非截图），支持 interactive 过滤、视口裁剪与增量 diff。 */
+  async tree(options: TreeOptions = {}): Promise<string> {
+    const clean: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(options)) if (v !== undefined) clean[k] = v
+    const data = await this.call('page_tree', clean)
+    return String(data.tree ?? '')
+  }
+
+  /** 单次往返顺序批量执行多步原子工具，可选在末尾顺带返回无障碍元素树。 */
+  async batch(steps: BatchStep[], options: BatchOptions = {}): Promise<Record<string, unknown>> {
+    const args: Record<string, unknown> = { steps }
+    if (options.stopOnError !== undefined) args.stopOnError = options.stopOnError
+    if (options.finalTree !== undefined) args.finalTree = options.finalTree === false ? 'none' : options.finalTree
+    return this.call('page_batch', args)
   }
 
   /**
@@ -679,7 +709,7 @@ export class Page {
   private async acquireCapture(): Promise<void> {
     this.captureUsers += 1
     if (!this.captureReady) {
-      this.captureReady = this.call('net_start', {})
+      this.captureReady = this.call('net_capture_start', {})
         .then(() => undefined)
         .catch(() => undefined)
     }
@@ -690,10 +720,10 @@ export class Page {
     this.captureUsers = Math.max(0, this.captureUsers - 1)
     if (this.captureUsers > 0) return
     const ready = this.captureReady
-    // 抓包还在握手就先等它挂上，否则 net_stop 可能跑在 net_start 前面
+    // 抓包还在握手就先等它挂上，否则 net_capture_stop 可能跑在 net_capture_start 前面
     if (ready) await ready
     if (this.captureUsers > 0) return
-    const stop = this.call('net_stop', {}).then(() => undefined).catch(() => undefined)
+    const stop = this.call('net_capture_stop', {}).then(() => undefined).catch(() => undefined)
     this.captureReady = stop
     await stop
     if (this.captureReady === stop) this.captureReady = null
@@ -705,6 +735,8 @@ export class Page {
   async screenshot(options: ScreenshotOptions = {}): Promise<Buffer> {
     const args: Record<string, unknown> = { grid: options.grid ?? true }
     if (options.edgeOnly) args.edgeOnly = true
+    if (options.format) args.format = options.format
+    if (options.returnImage !== undefined) args.returnImage = options.returnImage
     if (options.target) {
       const spec = this.specOf(options.target)
       if (spec.frame) {
@@ -718,6 +750,7 @@ export class Page {
     }
     if (options.clip) Object.assign(args, options.clip)
     const result = await this.raw('page_screenshot', args)
+    if (options.returnImage === false) return Buffer.alloc(0)
     if (!result.image) throw new ToolError('page_screenshot', { ok: false, error: '截图没有返回图片内容' })
     if (options.path) writeFileSync(options.path, result.image.data)
     return result.image.data
@@ -761,19 +794,18 @@ export class Page {
     return (await this.raw('page_extract_doc', clean, { timeout: 320 })).data
   }
 
-  /** 查看当前标签最近的 XHR / Fetch 请求摘要（敏感鉴权头自动脱敏）。 */
-  async netLog(
+  /** 查看当前标签最近的 XHR / Fetch 请求摘要（免开启抓包、敏感鉴权头自动脱敏）。 */
+  async netRecent(
     options: {
       filter?: string
       status?: number | 'error'
       types?: string[]
       limit?: number
-      autoStart?: boolean
     } = {}
   ): Promise<Record<string, unknown>> {
     const clean: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(options)) if (v !== undefined) clean[k] = v
-    return (await this.raw('net_log', clean)).data
+    return (await this.raw('net_recent', clean)).data
   }
 
   /**
@@ -799,13 +831,13 @@ export class Page {
     }
     if (options.urlContains !== undefined) req.urlContains = options.urlContains
     if (options.overwrite !== undefined) req.overwrite = options.overwrite
-    const armed = (await this.transport.call('download', req)).data
+    const armed = (await this.transport.call('download_manage', req)).data
     const expectId = String(armed.expectId)
     if (options.trigger) {
       await options.trigger()
       return (
         await this.transport.call(
-          'download',
+          'download_manage',
           { action: 'await', id: expectId, wait: waitSec },
           { timeout: Math.max(waitSec + 15, 30) }
         )
@@ -951,10 +983,10 @@ export class Page {
    * 等 role+name 出现。page_wait 不认 role，这里只能轮询无障碍树。
    * 命中条件是名字出现在树里——比 DOM 准确，但一页大表格会比较费。
    */
-  private async pollSnapshot(name: string, state: 'appear' | 'gone', timeoutSeconds: number, pollSeconds = 0.5): Promise<void> {
+  private async pollTree(name: string, state: 'appear' | 'gone', timeoutSeconds: number, pollSeconds = 0.5): Promise<void> {
     const deadline = Date.now() + timeoutSeconds * 1000
     for (;;) {
-      const tree = await this.snapshot()
+      const tree = await this.tree({ mode: 'interactive' })
       const present = tree.includes(name)
       if (state === 'gone' ? !present : present) return
       if (Date.now() > deadline) {

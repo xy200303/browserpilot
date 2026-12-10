@@ -5,7 +5,7 @@ description: 选择器匹配多个、等待超时、跨域 iframe、MCP 401、�
 
 # 常见失败与数据位置
 
-大多数失败直接看工具返回的错误信息与自动附带的现场截图（`errorShot`）就能定位；工作流失败则打开「**运行记录**」查看停止节点、错误详情与 HAR 抓包。
+大多数失败直接看工具返回的错误信息与自动附带的现场截图（`errorShot`）就能定位；插件运行失败则打开「**运行记录**」查看报错步骤、打印日志与现场截图。
 
 ## 1. 元素定位与脚本执行
 
@@ -29,13 +29,11 @@ description: 选择器匹配多个、等待超时、跨域 iframe、MCP 401、�
 - 错误写法：`return { title: document.title }`
 - 正确写法：`(() => ({ title: document.title }))()`
 
-（注：可视化工作流里的「页面脚本」节点已自动包裹异步函数，可以直接写 `return`。）
-
 ## 2. MCP、SDK 与 CLI 连接问题
 
-### 客户端只看到 13 个工具？
+### 客户端只看到 14 个工具？
 
-这是正常的默认行为：BrowserPilot 默认开启**按需检索（`search`）**模式以节省模型上下文。让 Agent 调用 `search_tools`（例如 `{"query": "cookie"}` 或 `{"query": "captcha"}`）即可查到对应工具与完整参数定义；也可在 **设置 → 通用 → 工具列表** 切为「全部」一次暴露全部 105 个工具。
+这是正常的默认行为：BrowserPilot 默认开启**按需检索（`search`）**模式以节省模型上下文。初始只暴露 14 个核心工具，让 Agent 调用 `search_tools`（例如 `{"query": "cookie"}` 先看紧凑参数摘要，再用 `{"name": "cookie_set"}` 取完整定义）即可查到其余 85 个工具；也可在 **设置 → 通用 → 工具列表** 切为「全部」一次暴露全部 99 个原子工具。
 
 ### `401 Unauthorized` 或连接拒绝
 
@@ -50,10 +48,10 @@ description: 选择器匹配多个、等待超时、跨域 iframe、MCP 401、�
 
 Windows 命令行转义容易破坏引号与非 ASCII 字符。请始终把参数保存为 UTF-8（无 BOM）JSON 文件，使用 `browserpilot call <工具名> --json-file args.json`。
 
-## 3. 流媒体保存与验证码
+## 3. 流媒体保存与人机验证交接
 
 - **视频保存（`page_save_media`）**：B 站、抖音、YouTube 等 DASH 双轨流与 m3u8 清单首次合并时会自动下载 `ffmpeg` 到用户数据目录下的 `tools/`；若遇到加密 Worker 流无法抓轨，可改用 `page_record_video` 实时录制视频元素。
-- **验证码**：极验 v4 滑块直接调 `captcha_solve`（按 `cv → ddddocr → onnx` 自动降级并拟人拖拽重试）；英文数字图用 `captcha_read`（需本机 Python 安装 `ddddocr`）；点选或棋牌类用 `captcha_panel` 截图交由视觉模型换算点击，或调 `page_handoff` 交给人完成。
+- **人机验证与二次核验**：遇到扫码登录、短信验证码或人机核验关卡时，调用 `page_handoff` 收起遮罩并置顶提示用户在当前真实窗口完成操作，完成后调用 `page_unlock` 即可无缝继续。
 
 ## 4. 本机数据目录总表
 
@@ -63,11 +61,11 @@ Windows 命令行转义容易破坏引号与非 ASCII 字符。请始终把参�
 | --- | --- |
 | MCP / API 端点与令牌 | `mcp.json` |
 | 环境列表、标签分组、全局设置 | `envs.json`、`groups.json`、`settings.json` |
-| 已安装工作流与运行记录 | `workflows/`、`runs.json`、`runs/`（失败截图与 HAR） |
+| 已安装 `.zip` 插件、持久数据与运行记录 | `plugins/<slug>/`、`plugin-data/<slug>/`、`runs.db`、`runs/` |
 | 单环境独立数据（历史库、网络代理等） | `profiles/<env-id>/browserpilot/`（含 `history.db`、`network.json`） |
 | 单环境 Chromium 登录态分区 | `Partitions/<env-id>/`（或环境对应 profile 分区） |
 | 现场截图与导出 CSV | `screenshots/`、`exports/` |
 | 自动下载的 ffmpeg | `tools/` |
-| 网页下载、保存媒体与窗口录屏 | 系统默认下载目录（可在设置或通过 `download` 工具修改） |
+| 网页下载、保存媒体与窗口录屏 | 系统默认下载目录（可在设置或通过 `download_manage` 工具修改） |
 
 整目录拷贝即可完成完整备份（卸载程序默认保留该目录不删除）。注意 `env_export` 导出的 Cookie JSON 为明文凭据，仅限本机迁移使用。

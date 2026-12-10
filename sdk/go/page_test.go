@@ -184,7 +184,7 @@ func TestWaitForNativeSelector(t *testing.T) {
 	}
 }
 
-func TestWaitForRolePollsSnapshot(t *testing.T) {
+func TestWaitForRolePollsTree(t *testing.T) {
 	fake := startFakeServer(t, fakeServerOptions{})
 	page := newTestPage(fake)
 
@@ -193,9 +193,9 @@ func TestWaitForRolePollsSnapshot(t *testing.T) {
 	}
 	calls := fake.recorded()
 	if len(calls) == 0 {
-		t.Fatal("应该至少调一次 page_snapshot")
+		t.Fatal("应该至少调一次 page_tree")
 	}
-	if calls[0].Name != "page_snapshot" {
+	if calls[0].Name != "page_tree" {
 		t.Fatalf("role 应该走无障碍树轮询，实际 %s", calls[0].Name)
 	}
 }
@@ -396,7 +396,7 @@ func TestNavigationTools(t *testing.T) {
 	}
 
 	calls := fake.recorded()
-	names := []string{"page_reload", "page_back", "page_forward", "page_wait_load", "tab_activate", "tab_close"}
+	names := []string{"page_reload", "page_back", "page_forward", "page_wait", "tab_activate", "tab_close"}
 	if len(calls) != len(names) {
 		t.Fatalf("调用数不对：%#v", calls)
 	}
@@ -405,8 +405,8 @@ func TestNavigationTools(t *testing.T) {
 			t.Fatalf("第 %d 个应该是 %s，实际 %s", index, name, calls[index].Name)
 		}
 	}
-	if intOf(t, calls[3].Args["timeout"]) != 15 {
-		t.Fatalf("waitForLoad 默认 15 秒：%#v", calls[3].Args)
+	if calls[3].Args["state"] != "load" || intOf(t, calls[3].Args["timeout"]) != 15 {
+		t.Fatalf("waitForLoad 默认 state=load, 15 秒：%#v", calls[3].Args)
 	}
 	if calls[4].Args["tabId"] != "tab-test" || calls[5].Args["tabId"] != "tab-test" {
 		t.Fatalf("标签操作应该带 tabId：%#v", calls)
@@ -449,9 +449,9 @@ func TestContentSnapshotEvaluateConsole(t *testing.T) {
 	if _, err := page.ContentKind(ctx, "response"); err != nil {
 		t.Fatalf("content(response) 失败：%v", err)
 	}
-	snapshot, err := page.Snapshot(ctx)
-	if err != nil || snapshot != "button 登录" {
-		t.Fatalf("snapshot 不对：%q %v", snapshot, err)
+	tree, err := page.Tree(ctx)
+	if err != nil || tree != "button 登录" {
+		t.Fatalf("tree 不对：%q %v", tree, err)
 	}
 	value, err := page.Evaluate(ctx, "1+1")
 	if err != nil || toInt(value) != 42 {
@@ -630,7 +630,7 @@ func TestPageOnResponse(t *testing.T) {
 		url, _ := event.Payload["url"].(string)
 		seen = append(seen, url)
 	})
-	if got := countCall(callNames(fake), "net_start"); got != 1 {
+	if got := countCall(callNames(fake), "net_capture_start"); got != 1 {
 		t.Fatalf("订阅 response 应该开一次抓包，实际 %d", got)
 	}
 
@@ -649,7 +649,7 @@ func TestPageOnResponse(t *testing.T) {
 
 	stop()
 	waitForCondition(t, 3*time.Second, func() bool {
-		return countCall(callNames(fake), "net_stop") == 1
+		return countCall(callNames(fake), "net_capture_stop") == 1
 	}, "取消订阅后没有关抓包")
 
 	fake.pushEvent("net.response", map[string]any{"url": "https://a.test/late"})
@@ -679,7 +679,7 @@ func TestPageOnConsoleDoesNotCapture(t *testing.T) {
 		return len(seen) == 1
 	}, "没收到 console 事件")
 	stop()
-	if name := "net_start"; countCall(callNames(fake), name) != 0 {
+	if name := "net_capture_start"; countCall(callNames(fake), name) != 0 {
 		t.Fatalf("console 订阅不该开抓包")
 	}
 }
@@ -699,10 +699,10 @@ func TestPageWaitForResponse(t *testing.T) {
 	names := callNames(fake)
 	start, stop := -1, -1
 	for i, name := range names {
-		if name == "net_start" {
+		if name == "net_capture_start" {
 			start = i
 		}
-		if name == "net_stop" {
+		if name == "net_capture_stop" {
 			stop = i
 		}
 	}
@@ -737,7 +737,7 @@ func TestPageWaitForResponseTimeout(t *testing.T) {
 	if elapsed := time.Since(started); elapsed > 2*time.Second {
 		t.Fatalf("超时释放太慢：%s", elapsed)
 	}
-	if countCall(callNames(fake), "net_stop") != 1 {
+	if countCall(callNames(fake), "net_capture_stop") != 1 {
 		t.Fatalf("超时后没有关抓包")
 	}
 }
@@ -762,7 +762,7 @@ func TestPageCaptureIsReferenceCounted(t *testing.T) {
 		url, _ := event.Payload["url"].(string)
 		second = append(second, url)
 	})
-	if got := countCall(callNames(fake), "net_start"); got != 1 {
+	if got := countCall(callNames(fake), "net_capture_start"); got != 1 {
 		t.Fatalf("两个订阅应该共用一次抓包，实际 %d", got)
 	}
 	defer stopSecond()
@@ -776,7 +776,7 @@ func TestPageCaptureIsReferenceCounted(t *testing.T) {
 
 	stopFirst()
 	time.Sleep(300 * time.Millisecond)
-	if got := countCall(callNames(fake), "net_stop"); got != 0 {
+	if got := countCall(callNames(fake), "net_capture_stop"); got != 0 {
 		t.Fatalf("还有一路订阅时不该关抓包，实际关了 %d 次", got)
 	}
 
@@ -789,7 +789,7 @@ func TestPageCaptureIsReferenceCounted(t *testing.T) {
 
 	stopSecond()
 	waitForCondition(t, 3*time.Second, func() bool {
-		return countCall(callNames(fake), "net_stop") == 1
+		return countCall(callNames(fake), "net_capture_stop") == 1
 	}, "最后一个订阅取消后没有关抓包")
 }
 
