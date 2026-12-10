@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Activity, ChevronDown, ExternalLink, Globe, Play, Square, Workflow, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type { UiState, WorkflowRunResult } from '../../../shared/types'
+import type { PluginTaskInfo, UiState, WorkflowRunResult } from '../../../shared/types'
 import { formatMatchSummary, isHttpWebUrl, urlMatchesAny } from '../../../shared/workflow-match'
 import { Button } from '@/components/ui/button'
 import { WorkflowMark } from '../WorkflowMark'
@@ -18,6 +18,13 @@ function hostOf(url?: string): string {
   }
 }
 
+type QuickTaskEntry = {
+  key: string
+  wf: UiState['workflows'][number]
+  task: PluginTaskInfo
+  multi: boolean
+}
+
 export function WorkflowQuickPanel({
   x,
   y,
@@ -32,31 +39,51 @@ export function WorkflowQuickPanel({
   close: () => void
 }) {
   const { t } = useTranslation()
-  const width = 400
+  const width = 408
   const { left, top } = popoverPosition(x, y, width, 8, 460, 'end')
   const activeTab = state.tabs.find((tab) => tab.active && tab.kind === 'page' && isHttpWebUrl(tab.url))
   const currentUrl = activeTab?.url || ''
   const currentHost = hostOf(currentUrl)
 
-  const [expandedId, setExpandedId] = useState<string>(initialId || '')
+  const [expandedKey, setExpandedKey] = useState<string>(initialId || '')
   const [showOthers, setShowOthers] = useState(false)
-  const [runningId, setRunningId] = useState('')
+  const [runningKey, setRunningKey] = useState('')
   const [quickResults, setQuickResults] = useState<Record<string, WorkflowRunResult>>({})
 
   const { matched, others } = useMemo(() => {
-    const hit: UiState['workflows'] = []
-    const rest: UiState['workflows'] = []
+    const hit: QuickTaskEntry[] = []
+    const rest: QuickTaskEntry[] = []
     for (const wf of state.workflows) {
-      if (currentUrl && wf.matches.length > 0 && urlMatchesAny(currentUrl, wf.matches)) {
-        hit.push(wf)
-      } else {
-        rest.push(wf)
+      const tasks: PluginTaskInfo[] =
+        wf.tasks && wf.tasks.length > 0
+          ? wf.tasks
+          : [
+              {
+                id: 'default',
+                name: wf.name,
+                description: wf.remark,
+                params: wf.params,
+                matches: wf.matches,
+                declaredMatches: wf.declaredMatches ?? [],
+                targetMode: wf.targetMode,
+                declaredTargetMode: wf.declaredTargetMode ?? 'auto',
+                site: wf.site
+              }
+            ]
+      const multi = tasks.length > 1
+      for (const task of tasks) {
+        const entry: QuickTaskEntry = { key: `${wf.id}:${task.id}`, wf, task, multi }
+        if (currentUrl && task.matches.length > 0 && urlMatchesAny(currentUrl, task.matches)) {
+          hit.push(entry)
+        } else {
+          rest.push(entry)
+        }
       }
     }
     // 站点专属规则排在 <all_urls> 通用插件前面
     hit.sort((a, b) => {
-      const aSpecific = !a.matches.includes('<all_urls>') ? 1 : 0
-      const bSpecific = !b.matches.includes('<all_urls>') ? 1 : 0
+      const aSpecific = !a.task.matches.includes('<all_urls>') ? 1 : 0
+      const bSpecific = !b.task.matches.includes('<all_urls>') ? 1 : 0
       return bSpecific - aSpecific
     })
     return { matched: hit, others: rest }
@@ -64,54 +91,58 @@ export function WorkflowQuickPanel({
 
   const activeRuns = state.activeRuns ?? []
 
-  const runZeroParam = (wf: UiState['workflows'][number]): void => {
-    setRunningId(wf.id)
+  const runZeroParam = (entry: QuickTaskEntry): void => {
+    const { key, wf, task } = entry
+    setRunningKey(key)
     setQuickResults((prev) => {
       const next = { ...prev }
-      delete next[wf.id]
+      delete next[key]
       return next
     })
     const target =
-      wf.targetMode === 'pure'
+      task.targetMode === 'pure'
         ? ({ mode: 'pure', background: true } as const)
-        : wf.targetMode === 'new-tab'
+        : task.targetMode === 'new-tab'
           ? ({ mode: 'new-tab', background: true } as const)
           : ({ mode: 'tab', currentTab: true, tabId: activeTab?.id, background: false } as const)
 
     void window.browser
-      .runWorkflow({ workflow: wf.id, inputs: {}, target })
+      .runWorkflow({ workflow: wf.id, task: task.id, inputs: {}, target })
       .then((res) => {
-        setQuickResults((prev) => ({ ...prev, [wf.id]: res }))
+        setQuickResults((prev) => ({ ...prev, [key]: res }))
       })
       .catch((reason: unknown) => {
         const raw = reason instanceof Error ? reason.message : t('market.runFailed')
         const clean = raw.replace(/^Error invoking remote method '[^']+': Error: /, '') || t('market.runFailed')
-        setQuickResults((prev) => ({ ...prev, [wf.id]: { ok: false, error: clean } }))
+        setQuickResults((prev) => ({ ...prev, [key]: { ok: false, error: clean } }))
       })
-      .finally(() => setRunningId((cur) => (cur === wf.id ? '' : cur)))
+      .finally(() => setRunningKey((cur) => (cur === key ? '' : cur)))
   }
 
-  const renderItem = (wf: UiState['workflows'][number], isMatched: boolean) => {
-    const expanded = expandedId === wf.id
-    const liveRun = activeRuns.find((r) => r.workflowId === wf.id)
-    const busy = runningId === wf.id || Boolean(liveRun)
-    const isSpecific = isMatched && !wf.matches.includes('<all_urls>')
-    const matchText = formatMatchSummary(wf.matches)
-    const quickRes = quickResults[wf.id]
+  const renderItem = (entry: QuickTaskEntry, isMatched: boolean) => {
+    const { key, wf, task, multi } = entry
+    const expanded = expandedKey === key || expandedKey === wf.id
+    const liveRun = activeRuns.find((r) => r.workflowId === wf.id && (!r.taskId || r.taskId === task.id))
+    const busy = runningKey === key || Boolean(liveRun)
+    const isSpecific = isMatched && !task.matches.includes('<all_urls>')
+    const matchText = formatMatchSummary(task.matches)
+    const quickRes = quickResults[key]
+    const titleText = multi ? `${wf.name} · ${task.name}` : wf.name
+    const subText = task.description || wf.remark
 
     return (
-      <div key={wf.id} className="overflow-hidden rounded-xl border border-border/80 bg-bp-surface">
+      <div key={key} className="overflow-hidden rounded-xl border border-border/80 bg-bp-surface">
         <div className="flex items-center gap-2.5 p-2.5">
-          <WorkflowMark icon={wf.icon} site={wf.site}>
+          <WorkflowMark icon={wf.icon} site={task.site || wf.site}>
             <Workflow className="size-4" />
           </WorkflowMark>
           <button
             type="button"
-            onClick={() => setExpandedId(expanded ? '' : wf.id)}
+            onClick={() => setExpandedKey(expanded ? '' : key)}
             className="min-w-0 flex-1 text-left"
           >
             <div className="flex items-center gap-1.5">
-              <span className="truncate text-[13px] font-semibold text-foreground">{wf.name}</span>
+              <span className="truncate text-[13px] font-semibold text-foreground">{titleText}</span>
               {isSpecific && (
                 <span className="shrink-0 rounded-full bg-bp-agent/14 px-1.5 py-0 text-[10px] font-medium text-bp-agent">
                   {t('workflow.quick.siteMatch')}
@@ -120,15 +151,15 @@ export function WorkflowQuickPanel({
             </div>
             <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-muted-foreground">
               <span className="font-mono text-[10.5px]">
-                {wf.targetMode === 'pure'
+                {task.targetMode === 'pure'
                   ? t('workflow.target.badgePure')
-                  : wf.targetMode === 'new-tab'
+                  : task.targetMode === 'new-tab'
                     ? t('workflow.target.badgeNewTab')
                     : matchText === '<all_urls>'
                       ? t('workflow.target.badgeAllPages')
                       : matchText}
               </span>
-              {wf.remark && <span className="truncate">· {wf.remark}</span>}
+              {subText && <span className="truncate">· {subText}</span>}
             </div>
           </button>
 
@@ -143,12 +174,12 @@ export function WorkflowQuickPanel({
               <Square className="size-2.5 fill-current" />
               {t('workflow.run.stop')}
             </Button>
-          ) : wf.params.length === 0 && (wf.targetMode !== 'active-page' || Boolean(activeTab)) ? (
+          ) : task.params.length === 0 && (task.targetMode !== 'active-page' || Boolean(activeTab)) ? (
             <Button
               type="button"
               size="xs"
               className="shrink-0 gap-1"
-              onClick={() => runZeroParam(wf)}
+              onClick={() => runZeroParam(entry)}
             >
               <Play className="size-3 fill-current" />
               {t('market.run')}
@@ -159,7 +190,7 @@ export function WorkflowQuickPanel({
               variant="outline"
               size="xs"
               className="shrink-0 gap-1"
-              onClick={() => setExpandedId(expanded ? '' : wf.id)}
+              onClick={() => setExpandedKey(expanded ? '' : key)}
             >
               <ChevronDown className={`size-3 transition-transform ${expanded ? 'rotate-180' : ''}`} />
               {t('market.run')}
@@ -172,7 +203,8 @@ export function WorkflowQuickPanel({
             <WorkflowUse
               workflow={wf}
               state={state}
-              fixedTab={wf.targetMode === 'active-page' && isMatched ? activeTab : undefined}
+              fixedTab={task.targetMode === 'active-page' && isMatched ? activeTab : undefined}
+              fixedTaskId={task.id}
               compact
             />
           </div>
@@ -253,7 +285,7 @@ export function WorkflowQuickPanel({
               <span>{t('workflow.quick.matchedSection', { count: matched.length })}</span>
             </div>
             {matched.length > 0 ? (
-              matched.map((wf) => renderItem(wf, true))
+              matched.map((entry) => renderItem(entry, true))
             ) : (
               <div className="rounded-xl border border-dashed border-border bg-bp-canvas/60 px-3 py-4 text-center text-xs text-muted-foreground">
                 {t('workflow.quick.noneMatched')}
@@ -274,7 +306,7 @@ export function WorkflowQuickPanel({
                 <ChevronDown className={`size-3.5 transition-transform ${showOthers || matched.length === 0 ? 'rotate-180' : ''}`} />
               </button>
             ) : null}
-            {(!currentUrl || showOthers || matched.length === 0) && others.map((wf) => renderItem(wf, false))}
+            {(!currentUrl || showOthers || matched.length === 0) && others.map((entry) => renderItem(entry, false))}
           </div>
         )}
 

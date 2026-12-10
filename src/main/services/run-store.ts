@@ -11,6 +11,8 @@ import { collectArtifacts } from './ArtifactService'
 export type StoredRun = {
   id: string
   workflowId: string
+  taskId?: string
+  taskName?: string
   at: number
   ok: boolean
   cancelled?: boolean
@@ -29,6 +31,8 @@ export type StoredRun = {
 type RunRow = {
   id: string
   workflow_id: string
+  task_id?: string | null
+  task_name?: string | null
   workflow_name: string | null
   node: string | null
   ok: number
@@ -52,6 +56,8 @@ function ensureColumns(handle: DatabaseSync): void {
   const rows = handle.prepare('PRAGMA table_info(runs)').all() as Array<{ name?: string }>
   const existing = new Set(rows.map((r) => String(r.name || '')))
   const extras: Array<[string, string]> = [
+    ['task_id', 'TEXT'],
+    ['task_name', 'TEXT'],
     ['cancelled', 'INTEGER NOT NULL DEFAULT 0'],
     ['duration_ms', 'INTEGER'],
     ['target_url', 'TEXT'],
@@ -76,6 +82,8 @@ function open(): DatabaseSync {
     CREATE TABLE IF NOT EXISTS runs (
       id TEXT PRIMARY KEY,
       workflow_id TEXT NOT NULL,
+      task_id TEXT,
+      task_name TEXT,
       workflow_name TEXT,
       node TEXT,
       ok INTEGER NOT NULL,
@@ -105,6 +113,8 @@ function toRun(row: RunRow): StoredRun {
     at: row.started_at,
     ok: row.ok === 1
   }
+  if (row.task_id) run.taskId = row.task_id
+  if (row.task_name) run.taskName = row.task_name
   if (row.cancelled) run.cancelled = row.cancelled === 1
   if (typeof row.duration_ms === 'number') run.durationMs = row.duration_ms
   if (row.target_url) run.targetUrl = row.target_url
@@ -158,12 +168,14 @@ export function insertRun(run: StoredRun): void {
   open()
     .prepare(
       `INSERT OR REPLACE INTO runs
-         (id, workflow_id, workflow_name, node, ok, cancelled, duration_ms, target_url, error, screenshot, started_at, outputs, files, artifacts, logs)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         (id, workflow_id, task_id, task_name, workflow_name, node, ok, cancelled, duration_ms, target_url, error, screenshot, started_at, outputs, files, artifacts, logs)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       run.id,
       run.workflowId,
+      run.taskId ?? null,
+      run.taskName ?? null,
       run.title ?? null,
       run.node ?? null,
       run.ok ? 1 : 0,

@@ -1,6 +1,6 @@
 {
   "name": "browserpilot-sdk",
-  "version": "0.23.2",
+  "version": "0.24.0",
   "description": "Drive the BrowserPilot desktop browser from Node, Playwright style.",
   "keywords": ["browser", "automation", "mcp", "playwright", "browserpilot"],
   "license": "MIT",
@@ -23,6 +23,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "require": "./dist/cjs/index.js"
+    },
+    "./plugin": {
+      "types": "./dist/plugin.d.ts",
+      "import": "./dist/plugin.js",
+      "require": "./dist/cjs/plugin.js"
     }
   },
   "files": ["dist", "README.md"],

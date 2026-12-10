@@ -135,6 +135,7 @@ const api = {
   installMarket: (input: { file?: string; url?: string; slug?: string }): Promise<{ workflow: string; name: string }> => ipcRenderer.invoke('market:install', input),
   runWorkflow: (input: {
     workflow: string
+    task?: string
     inputs?: Record<string, string>
     target?: WorkflowRunTarget
   }): Promise<WorkflowRunResult> => ipcRenderer.invoke('workflow:run', input),
@@ -143,7 +144,7 @@ const api = {
   previewArtifact: (filePath: string): Promise<ArtifactPreview> => ipcRenderer.invoke('artifact:preview', filePath),
   openArtifact: (filePath: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('artifact:open', filePath),
   showArtifact: (filePath: string): Promise<{ ok: boolean }> => ipcRenderer.invoke('artifact:show', filePath),
-  copyAgentPrompt: (id: string): Promise<{ copied: boolean }> => ipcRenderer.invoke('workflow:agent', id),
+  copyAgentPrompt: (id: string | { id: string; task?: string }): Promise<{ copied: boolean }> => ipcRenderer.invoke('workflow:agent', id),
   find: (text: string): Promise<void> => ipcRenderer.invoke('find:query', text),
   stopFind: (): Promise<void> => ipcRenderer.invoke('find:stop'),
   onScreenStart: (callback: () => void): (() => void) => {

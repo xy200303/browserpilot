@@ -5,7 +5,7 @@ description: Solutions for multiple selector matches, cross-origin iframes, MCP 
 
 # Troubleshooting & Local Data
 
-Most failures can be diagnosed immediately from the returned error message and its attached `errorShot` screenshot. For workflow runs, open the **Runs** view to inspect the stopping node, outputs and HAR capture.
+Most failures can be diagnosed immediately from the returned error message and its attached `errorShot` screenshot. For plugin runs, open the **Runs** view to inspect the failing step, print logs and failure screenshot.
 
 ## 1. Locators & Page Scripts
 
@@ -29,13 +29,11 @@ Most failures can be diagnosed immediately from the returned error message and i
 - Invalid: `return { title: document.title }`
 - Valid: `(() => ({ title: document.title }))()`
 
-(Inside a visual Workflow "Page Script" node, code is wrapped in an async function automatically so `return` works directly.)
-
 ## 2. MCP, SDK & CLI Connectivity
 
-### Why does my agent only see 13 tools?
+### Why does my agent only see 14 tools?
 
-BrowserPilot defaults to **on-demand (`search`)** mode so 105 schemas do not bloat your model's context window. Have the agent call `search_tools` (e.g. `{"query": "cookie"}` or `{"query": "captcha"}`) to fetch any tool and its schema, or switch **Settings → General → Tool list** to **Full**.
+BrowserPilot defaults to **on-demand (`search`)** mode so 99 schemas do not bloat your model's context window. Have the agent call `search_tools` (e.g. `{"query": "cookie"}` for compact summaries, then `{"name": "cookie_set"}` for the full schema), or switch **Settings → General → Tool list** to **Full**.
 
 ### `401 Unauthorized` or Connection Refused
 
@@ -50,10 +48,10 @@ BrowserPilot defaults to **on-demand (`search`)** mode so 105 schemas do not blo
 
 Always place non-ASCII or nested JSON arguments in a UTF-8 file and invoke `browserpilot call <tool> --json-file args.json` instead of inline shell quoting.
 
-## 3. Streaming Media & Captchas
+## 3. Streaming Media & Human Verification Handoff
 
 - **Video downloads (`page_save_media`)**: DASH two-track merges (Bilibili, Douyin, YouTube) and `m3u8` streams automatically download `ffmpeg` into `tools/` on first use. When encrypted worker streams cannot be extracted, fall back to `page_record_video`.
-- **Captchas**: Geetest v4 sliders are handled automatically by `captcha_solve` (`cv → ddddocr → onnx`). Use `captcha_read` for alphanumeric OCR (requires local Python + `ddddocr`), `captcha_panel` for vision-agent coordinate solving, or `page_handoff` for human verification.
+- **2FA & Human Verification**: When a flow hits QR login, SMS verification or a human check, call `page_handoff` to lift the overlay and prompt the user inside the live desktop window, then call `page_unlock` once completed.
 
 ## 4. Where Local Data Lives
 
@@ -63,11 +61,11 @@ All state stays inside your OS user data folder (`%APPDATA%\BrowserPilot` on Win
 | --- | --- |
 | MCP / API endpoint & token | `mcp.json` |
 | Environments, tab groups, settings | `envs.json`, `groups.json`, `settings.json` |
-| Workflows & run records | `workflows/`, `runs.json`, `runs/` (error shots & HAR) |
+| Installed `.zip` plugins, persistent data & runs | `plugins/<slug>/`, `plugin-data/<slug>/`, `runs.db`, `runs/` |
 | Per-environment SQLite history & proxy config | `profiles/<env-id>/browserpilot/` (`history.db`, `network.json`) |
 | Per-environment Chromium cookie partition | `Partitions/<env-id>/` |
 | Viewport screenshots & CSV exports | `screenshots/`, `exports/` |
 | Managed ffmpeg binary | `tools/` |
-| Page downloads, saved media & recordings | System `Downloads` folder by default (configurable in Settings) |
+| Page downloads, saved media & recordings | System `Downloads` folder by default (configurable in Settings or via `download_manage`) |
 
-Copy the entire folder to back up your environments and workflows. Note that files produced by `env_export` contain plain-text cookies — keep them strictly local.
+Copy the entire folder to back up your environments and plugins. Note that files produced by `env_export` contain plain-text cookies — keep them strictly local.

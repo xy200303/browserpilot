@@ -1,12 +1,12 @@
 import { defineConfig } from 'vitepress'
 
-const APP_VERSION = '0.23.2'
+const APP_VERSION = '0.24.0'
 const SITE_ORIGIN = 'https://browser.xyun.dev'
 const BASE = '/'
 const SITE_URL = `${SITE_ORIGIN}${BASE}`
 const SITE_NAME = 'BrowserPilot'
 const SITE_DESC =
-  'BrowserPilot 是给 Agent 与自动化脚本用的本机桌面浏览器：一套环境一套独立登录态，支持本机 MCP、Python / TypeScript / Go SDK、22 节点工作流与随时人工接管。'
+  'BrowserPilot 是给 Agent 与自动化脚本用的本机桌面浏览器：一套环境一套独立登录态，支持本机 MCP、Python / TypeScript / Go SDK、TS 编译 .zip 插件与随时人工接管。'
 const OG_IMAGE = `${SITE_URL}og-image.png`
 
 const softwareJsonLd = {
@@ -26,9 +26,9 @@ const softwareJsonLd = {
   offers: { '@type': 'Offer', price: '0', priceCurrency: 'CNY' },
   author: { '@type': 'Person', name: 'xy200303', url: 'https://github.com/xy200303' },
   keywords:
-    '浏览器自动化,AI Agent,MCP,Playwright SDK,Python SDK,TypeScript SDK,Go SDK,工作流,CDP,登录态,人机协作,BrowserPilot',
+    '浏览器自动化,AI Agent,MCP,Playwright SDK,Python SDK,TypeScript SDK,Go SDK,TS插件,CDP,登录态,人机协作,BrowserPilot',
   featureList:
-    '同窗口人机共驾,多套隔离环境与独立代理,102个本机MCP工具,Python/Node/Go三语言SDK,22节点工作流录制与回放,APCA坐标网格截图,极验滑块识别,全平台流媒体合并'
+    '同窗口人机共驾,多套隔离环境与独立代理,99个本机原子工具,Python/Node/Go三语言SDK,多任务与完整生命周期TypeScript.zip插件引擎,在线文档全文提取与同源代发上传,主进程APCA坐标网格截图,全平台流媒体合并'
 }
 
 const websiteJsonLd = {
@@ -55,7 +55,7 @@ export default defineConfig({
     ['link', { rel: 'apple-touch-icon', href: `${BASE}apple-touch-icon.png` }],
     ['link', { rel: 'stylesheet', href: `${BASE}fonts/noto/noto-sans-sc.css` }],
     ['link', { rel: 'stylesheet', href: `${BASE}fonts/mono/jetbrains-mono.css` }],
-    ['meta', { name: 'keywords', content: 'BrowserPilot,浏览器自动化,AI Agent,MCP,SDK,Python,TypeScript,Go,工作流,CDP,登录态,人机协作,Electron' }],
+    ['meta', { name: 'keywords', content: 'BrowserPilot,浏览器自动化,AI Agent,MCP,SDK,Python,TypeScript,Go,插件,CDP,登录态,人机协作,Electron' }],
     ['meta', { name: 'author', content: 'xy200303' }],
     ['meta', { name: 'robots', content: 'index, follow, max-image-preview:large, max-snippet:-1' }],
     ['meta', { name: 'theme-color', content: '#ffffff', media: '(prefers-color-scheme: light)' }],
@@ -106,7 +106,8 @@ export default defineConfig({
               items: [
                 { text: 'Quickstart (MCP & CLI)', link: '/en/guide/quickstart' },
                 { text: 'Python / TS / Go SDK', link: '/en/guide/sdk' },
-                { text: 'Core Concepts', link: '/en/guide/concepts' }
+                { text: 'Core Concepts', link: '/en/guide/concepts' },
+                { text: 'Interface Overview', link: '/en/guide/interface' }
               ]
             },
             {
@@ -125,7 +126,7 @@ export default defineConfig({
         darkModeSwitchLabel: 'Theme',
         footer: {
           message:
-            '<a href="https://github.com/xy200303/browserpilot">GitHub</a> · <a href="https://github.com/xy200303/browserpilot-market">Workflow Market</a> · <a href="https://github.com/xy200303/browserpilot/releases">Releases</a> · <a href="https://github.com/xy200303/browserpilot/issues">Issues</a>',
+            '<a href="https://github.com/xy200303/browserpilot">GitHub</a> · <a href="https://github.com/xy200303/browserpilot-market">Plugin Market</a> · <a href="https://github.com/xy200303/browserpilot/releases">Releases</a> · <a href="https://github.com/xy200303/browserpilot/issues">Issues</a>',
           copyright: `Copyright © 2026 ${SITE_NAME} · v${APP_VERSION}`
         }
       }
@@ -173,7 +174,7 @@ export default defineConfig({
     darkModeSwitchTitle: '切换到深色模式',
     footer: {
       message:
-        '<a href="https://github.com/xy200303/browserpilot">GitHub</a> · <a href="https://github.com/xy200303/browserpilot-market">工作流市场</a> · <a href="https://github.com/xy200303/browserpilot/releases">更新日志</a> · <a href="https://github.com/xy200303/browserpilot/issues">问题反馈</a>',
+        '<a href="https://github.com/xy200303/browserpilot">GitHub</a> · <a href="https://github.com/xy200303/browserpilot-market">插件市场</a> · <a href="https://github.com/xy200303/browserpilot/releases">更新日志</a> · <a href="https://github.com/xy200303/browserpilot/issues">问题反馈</a>',
       copyright: `Copyright © 2026 ${SITE_NAME} · v${APP_VERSION}`
     }
   }

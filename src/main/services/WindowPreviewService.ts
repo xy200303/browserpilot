@@ -142,7 +142,8 @@ export async function windowPreview(
   envId: string,
   grid = 0,
   crop?: { x: number; y: number; width: number; height: number },
-  edgeOnly = false
+  edgeOnly = false,
+  options: { format?: 'jpeg' | 'png'; returnImage?: boolean } = {}
 ): Promise<{
   path: string
   width: number
@@ -215,16 +216,17 @@ export async function windowPreview(
   }
   const dir = storage.dir('screenshots')
   await mkdir(dir, { recursive: true })
-  const jpeg = grid > 0
-  const path = join(dir, `${createId('preview')}.${jpeg ? 'jpg' : 'png'}`)
-  const data = jpeg ? image.toJPEG(90) : image.toPNG()
+  const jpeg = options.format ? options.format === 'jpeg' : grid > 0
+  const path = join(dir, `${createId('window')}.${jpeg ? 'jpg' : 'png'}`)
+  const data = jpeg ? image.toJPEG(86) : image.toPNG()
   await writeFile(path, data)
+  const returnImage = options.returnImage !== false
   return {
     path,
     width: image.getSize().width,
     height: image.getSize().height,
     bytes: data.length,
-    image: encodeShotPreview(image, data, jpeg),
+    ...(returnImage ? { image: encodeShotPreview(image, data, jpeg) } : {}),
     origin,
     coordinateSpace: 'window-content'
   }

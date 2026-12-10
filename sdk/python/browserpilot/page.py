@@ -145,8 +145,8 @@ class Page:
         return self._raw('page_forward', {}).data
 
     def wait_for_load(self, timeout: float = 15) -> Dict[str, Any]:
-        """等 did-stop-loading。跳转和点链接之后比 sleep 可靠。"""
-        return self._raw('page_wait_load', {'timeout': timeout}).data
+        """等加载完成。跳转和点链接之后比 sleep 可靠。"""
+        return self._raw('page_wait', {'state': 'load', 'timeout': timeout}).data
 
     def url(self) -> str:
         return self._info()['url']
@@ -495,7 +495,7 @@ class Page:
             self._poll_text(spec.text, state, timeout, poll if poll is not None else 0.3)
             return
         if spec.role and spec.name:
-            self._poll_snapshot(spec.name, state, timeout, poll if poll is not None else 0.5)
+            self._poll_tree(spec.name, state, timeout, poll if poll is not None else 0.5)
             return
         raise NotFoundError(
             f'waitFor 不支持 {describe(spec)}：用 selector / xpath / getByText / getByRole 都能等，'
@@ -546,10 +546,42 @@ class Page:
         html = self.call('page_source', {'kind': kind}).get('html')
         return '' if html is None else str(html)
 
-    def snapshot(self) -> str:
-        """无障碍树，Agent 看页面主要靠它。"""
-        tree = self.call('page_snapshot', {}).get('snapshot')
-        return '' if tree is None else str(tree)
+    def tree(
+        self,
+        mode: Optional[str] = None,
+        viewport_only: Optional[bool] = None,
+        within: Optional[str] = None,
+        diff: Optional[bool] = None,
+        max_lines: Optional[int] = None,
+    ) -> str:
+        """读取无障碍元素树（非截图），支持 interactive 过滤、视口裁剪与增量 diff。"""
+        args: Dict[str, Any] = {}
+        if mode is not None:
+            args['mode'] = mode
+        if viewport_only is not None:
+            args['viewportOnly'] = viewport_only
+        if within is not None:
+            args['within'] = within
+        if diff is not None:
+            args['diff'] = diff
+        if max_lines is not None:
+            args['maxLines'] = max_lines
+        tree_str = self.call('page_tree', args).get('tree')
+        return '' if tree_str is None else str(tree_str)
+
+    def batch(
+        self,
+        steps: List[Mapping[str, Any]],
+        stop_on_error: Optional[bool] = None,
+        final_tree: Optional[Union[str, bool]] = None,
+    ) -> Dict[str, Any]:
+        """单次往返顺序批量执行多步原子工具，可选在末尾顺带返回无障碍元素树。"""
+        args: Dict[str, Any] = {'steps': [dict(s) for s in steps]}
+        if stop_on_error is not None:
+            args['stopOnError'] = stop_on_error
+        if final_tree is not None:
+            args['finalTree'] = 'none' if final_tree is False else final_tree
+        return self.call('page_batch', args)
 
     def cdp(self, method: str, params: Optional[Dict[str, Any]] = None) -> Any:
         """直接下发一条 CDP 命令，返回原始结果。
@@ -633,7 +665,7 @@ class Page:
             page.goto('https://example.com')
             off()
 
-        ``response`` / ``request`` 会自动开抓包（net_start），最后一个订阅取消时关掉。
+        ``response`` / ``request`` 会自动开抓包（net_capture_start），最后一个订阅取消时关掉。
         事件在后台线程里回调；取消后最多一次长轮询（约 1 秒）内收手。
         """
         if event not in PAGE_EVENT_TYPES:
@@ -745,11 +777,11 @@ class Page:
                 yield record
 
     def _acquire_capture(self) -> None:
-        # 在锁里做 net_start：并发订阅共用一次握手，后来的不用抢跑
+        # 在锁里做 net_capture_start：并发订阅共用一次握手，后来的不用抢跑
         with self._capture_lock:
             if self._capture_users == 0:
                 try:
-                    self.call('net_start', {})
+                    self.call('net_capture_start', {})
                 except BrowserPilotError:
                     pass
             self._capture_users += 1
@@ -759,7 +791,7 @@ class Page:
             self._capture_users = max(0, self._capture_users - 1)
             if self._capture_users == 0:
                 try:
-                    self.call('net_stop', {})
+                    self.call('net_capture_stop', {})
                 except BrowserPilotError:
                     pass
 
@@ -772,6 +804,8 @@ class Page:
         clip: Optional[Mapping[str, Any]] = None,
         grid: Union[bool, int] = True,
         edge_only: bool = False,
+        format: Optional[str] = None,
+        return_image: Optional[bool] = None,
     ) -> bytes:
         """返回图片字节，给了 path 就顺手写一份。
 
@@ -781,6 +815,10 @@ class Page:
         args: Dict[str, Any] = {'grid': grid}
         if edge_only:
             args['edgeOnly'] = True
+        if format is not None:
+            args['format'] = format
+        if return_image is not None:
+            args['returnImage'] = return_image
         if target is not None:
             spec = self._spec_of(target)
             if spec.frame:
@@ -793,6 +831,8 @@ class Page:
         if clip:
             args.update(dict(clip))
         result = self._raw('page_screenshot', args)
+        if return_image is False:
+            return b''
         if result.image is None:
             raise ToolError('page_screenshot', {'ok': False, 'error': '截图没有返回图片内容'})
         if path:
@@ -885,15 +925,14 @@ class Page:
             args['maxChars'] = max_chars
         return self._raw('page_extract_doc', args, timeout=320.0).data
 
-    def net_log(
+    def net_recent(
         self,
         filter: Optional[str] = None,
         status: Optional[Union[int, str]] = None,
         types: Optional[List[str]] = None,
         limit: Optional[int] = None,
-        auto_start: Optional[bool] = None,
     ) -> Dict[str, Any]:
-        """查看当前标签最近的 XHR / Fetch 请求（敏感头自动脱敏）。"""
+        """查看当前标签最近的 XHR / Fetch 请求（免开启抓包，敏感头自动脱敏）。"""
         args: Dict[str, Any] = {}
         if filter is not None:
             args['filter'] = filter
@@ -903,9 +942,7 @@ class Page:
             args['types'] = list(types)
         if limit is not None:
             args['limit'] = limit
-        if auto_start is not None:
-            args['autoStart'] = auto_start
-        return self._raw('net_log', args).data
+        return self._raw('net_recent', args).data
 
     def expect_download(
         self,
@@ -1034,11 +1071,11 @@ class Page:
             except BrowserPilotError:
                 pass
 
-    def _poll_snapshot(self, name: str, state: str, timeout: float, poll: float) -> None:
-        """page_wait 不认 role，只能轮询无障碍树。"""
+    def _poll_tree(self, name: str, state: str, timeout: float, poll: float) -> None:
+        """page_wait 不认 role，只能轮询无障碍元素树。"""
         deadline = time.monotonic() + timeout
         while True:
-            present = name in self.snapshot()
+            present = name in self.tree(mode='interactive')
             if present != (state == 'gone'):
                 return
             if time.monotonic() > deadline:
@@ -1079,7 +1116,7 @@ class _ExpectedDownload:
             args['urlContains'] = self._url_contains
         if self._overwrite is not None:
             args['overwrite'] = self._overwrite
-        armed = self._page._transport.call('download', args).data
+        armed = self._page._transport.call('download_manage', args).data
         self.expect_id = str(armed.get('expectId') or '')
         return self
 
@@ -1087,7 +1124,7 @@ class _ExpectedDownload:
         if exc_type is not None or not self.expect_id:
             return False
         self.value = self._page._transport.call(
-            'download',
+            'download_manage',
             {'action': 'await', 'id': self.expect_id, 'wait': self._timeout},
             timeout=max(self._timeout + 15.0, 30.0),
         ).data

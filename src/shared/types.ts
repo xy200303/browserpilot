@@ -204,6 +204,36 @@ export type WorkflowParam = {
   options: string[]
 }
 
+export type PluginTaskManifest = {
+  id: string
+  name: string
+  description?: string
+  matches?: string[]
+  targetMode?: WorkflowTargetMode
+  params?: WorkflowParam[]
+}
+
+export type InstalledPluginTask = {
+  id: string
+  name: string
+  description: string
+  matches?: string[]
+  targetMode?: WorkflowTargetMode
+  params: WorkflowParam[]
+}
+
+export type PluginTaskInfo = {
+  id: string
+  name: string
+  description: string
+  params: WorkflowParam[]
+  matches: string[]
+  declaredMatches: string[]
+  targetMode: Exclude<WorkflowTargetMode, 'auto'>
+  declaredTargetMode: WorkflowTargetMode
+  site: string
+}
+
 export type PluginManifest = {
   id?: string
   slug?: string
@@ -212,11 +242,14 @@ export type PluginManifest = {
   description?: string
   author?: string
   category?: string
+  site?: string
   icon?: string
   main?: string
   matches?: string[]
   targetMode?: WorkflowTargetMode
   params?: WorkflowParam[]
+  defaultTask?: string
+  tasks?: PluginTaskManifest[]
 }
 
 export type InstalledPlugin = {
@@ -231,11 +264,14 @@ export type InstalledPlugin = {
     description: string
     author: string
     category: string
+    site?: string
     icon: string
     main: string
     matches?: string[]
     targetMode?: WorkflowTargetMode
     params: WorkflowParam[]
+    defaultTask?: string
+    tasks: InstalledPluginTask[]
   }
 }
 
@@ -263,6 +299,8 @@ export type ActiveWorkflowRun = {
   runId: string
   workflowId: string
   workflowName: string
+  taskId?: string
+  taskName?: string
   envId: string
   tabId?: string
   stepIndex: number
@@ -285,6 +323,8 @@ export type WorkflowRunResult = {
   cancelled?: boolean
   runId?: string
   workflow?: string
+  task?: string
+  taskName?: string
   title?: string
   targetUrl?: string
   durationMs?: number
@@ -320,6 +360,8 @@ export type WorkflowInfo = {
   declaredTargetMode: WorkflowTargetMode
   site: string
   assetCount: number
+  defaultTask?: string
+  tasks: PluginTaskInfo[]
 }
 
 export type PluginInfo = WorkflowInfo

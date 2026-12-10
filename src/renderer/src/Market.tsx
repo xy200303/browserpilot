@@ -33,17 +33,50 @@ export function WorkflowUse({
   workflow,
   state,
   fixedTab,
+  fixedTaskId,
   compact = false
 }: {
   workflow: UiState['workflows'][number]
   state?: UiState | null
   fixedTab?: TabInfo
+  fixedTaskId?: string
   compact?: boolean
 }) {
   const { t } = useTranslation()
+  const tasks = useMemo(
+    () =>
+      workflow.tasks && workflow.tasks.length > 0
+        ? workflow.tasks
+        : [
+            {
+              id: 'default',
+              name: workflow.name,
+              description: workflow.remark,
+              params: workflow.params,
+              matches: workflow.matches,
+              declaredMatches: workflow.declaredMatches ?? [],
+              targetMode: workflow.targetMode,
+              declaredTargetMode: workflow.declaredTargetMode ?? 'auto',
+              site: workflow.site
+            }
+          ],
+    [workflow]
+  )
+  const [selectedTaskId, setSelectedTaskId] = useState<string>(
+    () => fixedTaskId || workflow.defaultTask || tasks[0]?.id || 'default'
+  )
+  const activeTask = useMemo(
+    () => tasks.find((item) => item.id === (fixedTaskId || selectedTaskId)) ?? tasks[0],
+    [tasks, fixedTaskId, selectedTaskId]
+  )
+
+  useEffect(() => {
+    setSelectedTaskId(fixedTaskId || workflow.defaultTask || tasks[0]?.id || 'default')
+  }, [workflow.id, workflow.defaultTask, fixedTaskId, tasks])
+
   const [inputs, setInputs] = useState<Record<string, string>>(() => {
     const init: Record<string, string> = {}
-    for (const p of workflow.params) {
+    for (const p of activeTask.params) {
       if (p.defaultValue !== undefined) init[p.name] = p.defaultValue
     }
     return init
@@ -55,11 +88,13 @@ export function WorkflowUse({
 
   useEffect(() => {
     const init: Record<string, string> = {}
-    for (const p of workflow.params) {
+    for (const p of activeTask.params) {
       if (p.defaultValue !== undefined) init[p.name] = p.defaultValue
     }
     setInputs(init)
-  }, [workflow.id])
+    setLastResult(null)
+    setNotice('')
+  }, [workflow.id, activeTask.id, activeTask.params])
 
   const webTabs = useMemo(() => {
     const list = (state?.tabs ?? []).filter((tab) => tab.kind === 'page' && isHttpWebUrl(tab.url))
@@ -71,12 +106,12 @@ export function WorkflowUse({
   }, [state?.tabs])
 
   const matchingTabs = useMemo(() => {
-    if (!workflow.matches.length) return webTabs
-    return webTabs.filter((tab) => urlMatchesAny(tab.url, workflow.matches))
-  }, [webTabs, workflow.matches])
+    if (!activeTask.matches.length) return webTabs
+    return webTabs.filter((tab) => urlMatchesAny(tab.url, activeTask.matches))
+  }, [webTabs, activeTask.matches])
 
   const [targetChoice, setTargetChoice] = useState<'tab' | 'url'>(() =>
-    workflow.targetMode === 'active-page' && matchingTabs.length === 0 ? 'url' : 'tab'
+    activeTask.targetMode === 'active-page' && matchingTabs.length === 0 ? 'url' : 'tab'
   )
   const [selectedTabId, setSelectedTabId] = useState<string>(() => fixedTab?.id || matchingTabs[0]?.id || '')
   const [targetUrl, setTargetUrl] = useState('')
@@ -88,7 +123,7 @@ export function WorkflowUse({
       setTargetChoice('tab')
       return
     }
-    if (workflow.targetMode !== 'active-page') return
+    if (activeTask.targetMode !== 'active-page') return
     if (matchingTabs.length > 0) {
       if (!matchingTabs.some((item) => item.id === selectedTabId)) {
         setSelectedTabId(matchingTabs[0].id)
@@ -98,22 +133,22 @@ export function WorkflowUse({
       setSelectedTabId('')
       setTargetChoice('url')
     }
-  }, [fixedTab, workflow.id, workflow.targetMode, matchingTabs, selectedTabId])
+  }, [fixedTab, workflow.id, activeTask.id, activeTask.targetMode, matchingTabs, selectedTabId])
 
-  const activeRun = state?.activeRuns?.find((r) => r.workflowId === workflow.id)
+  const activeRun = state?.activeRuns?.find((r) => r.workflowId === workflow.id && (!r.taskId || r.taskId === activeTask.id))
   const isRunning = busy || Boolean(activeRun)
-  const fields = groupParams(workflow.params)
-  const matchSummary = formatMatchSummary(workflow.matches)
+  const fields = groupParams(activeTask.params)
+  const matchSummary = formatMatchSummary(activeTask.matches)
 
   const setValue = (name: string, value: string): void => {
     setInputs((current) => ({ ...current, [name]: value }))
   }
 
   const buildTarget = (): WorkflowRunTarget => {
-    if (workflow.targetMode === 'pure') {
+    if (activeTask.targetMode === 'pure') {
       return { mode: 'pure', background: true }
     }
-    if (workflow.targetMode === 'new-tab') {
+    if (activeTask.targetMode === 'new-tab') {
       return { mode: 'new-tab', background: stayInView }
     }
     if (fixedTab) {
@@ -126,7 +161,7 @@ export function WorkflowUse({
   }
 
   const canSubmit =
-    workflow.targetMode !== 'active-page' ||
+    activeTask.targetMode !== 'active-page' ||
     Boolean(fixedTab) ||
     (targetChoice === 'tab' ? Boolean(selectedTabId) : Boolean(targetUrl.trim()))
 
@@ -140,7 +175,7 @@ export function WorkflowUse({
         setNotice('')
         setLastResult(null)
         void window.browser
-          .runWorkflow({ workflow: workflow.id, inputs, target: buildTarget() })
+          .runWorkflow({ workflow: workflow.id, task: activeTask.id, inputs, target: buildTarget() })
           .then((result) => {
             setLastResult(result)
           })
@@ -151,6 +186,51 @@ export function WorkflowUse({
           .finally(() => setBusy(false))
       }}
     >
+      {tasks.length > 1 && !fixedTaskId && (
+        <div className="grid gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-medium text-foreground">{i18n.t('market.selectTask')}</span>
+            <span className="font-mono text-[10.5px] text-muted-foreground">{activeTask.id}</span>
+          </div>
+          {tasks.length <= 4 ? (
+            <SegmentedControl
+              size="xs"
+              surface={compact ? 'surface' : 'canvas'}
+              value={activeTask.id}
+              onValueChange={setSelectedTaskId}
+              options={tasks.map((task) => ({
+                value: task.id,
+                activeClassName: 'text-bp-agent',
+                label: task.name
+              }))}
+            />
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {tasks.map((task) => {
+                const picked = task.id === activeTask.id
+                return (
+                  <button
+                    key={task.id}
+                    type="button"
+                    onClick={() => setSelectedTaskId(task.id)}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      picked
+                        ? 'border-bp-agent bg-bp-agent/12 text-bp-agent'
+                        : 'border-border/80 bg-bp-canvas text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {task.name}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+          {activeTask.description && (
+            <p className="text-xs leading-relaxed text-muted-foreground">{activeTask.description}</p>
+          )}
+        </div>
+      )}
+
       {/* 目标网页与 Chrome 插件式匹配范围区 */}
       <div
         className={
@@ -161,17 +241,17 @@ export function WorkflowUse({
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 font-medium text-foreground">
-            {workflow.targetMode === 'pure' ? (
+            {activeTask.targetMode === 'pure' ? (
               <Sparkles className="size-3.5 text-bp-agent" />
-            ) : workflow.targetMode === 'new-tab' ? (
+            ) : activeTask.targetMode === 'new-tab' ? (
               <ExternalLink className="size-3.5 text-bp-agent" />
             ) : (
               <Layers className="size-3.5 text-bp-agent" />
             )}
             <span>
-              {workflow.targetMode === 'pure'
+              {activeTask.targetMode === 'pure'
                 ? t('workflow.target.pureTitle')
-                : workflow.targetMode === 'new-tab'
+                : activeTask.targetMode === 'new-tab'
                   ? t('workflow.target.newTabTitle')
                   : t('workflow.target.activePageTitle')}
             </span>
@@ -185,7 +265,7 @@ export function WorkflowUse({
           )}
         </div>
 
-        {workflow.targetMode === 'active-page' && !fixedTab && (
+        {activeTask.targetMode === 'active-page' && !fixedTab && (
           <div className="grid gap-2 pt-0.5">
             <SegmentedControl
               size="xs"
@@ -250,8 +330,8 @@ export function WorkflowUse({
                 value={targetUrl}
                 onChange={(event) => setTargetUrl(event.target.value)}
                 placeholder={
-                  workflow.site
-                    ? `${workflow.site}/...`
+                  activeTask.site
+                    ? `${activeTask.site}/...`
                     : t('workflow.target.urlPlaceholder')
                 }
                 className="solid-field h-8 font-mono text-xs"
@@ -260,14 +340,14 @@ export function WorkflowUse({
           </div>
         )}
 
-        {workflow.targetMode === 'active-page' && fixedTab && (
+        {activeTask.targetMode === 'active-page' && fixedTab && (
           <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
             <span>{t('workflow.target.currentTab')}：</span>
             <span className="min-w-0 flex-1 truncate font-medium text-foreground">{fixedTab.title || fixedTab.url}</span>
           </div>
         )}
 
-        {workflow.targetMode !== 'pure' && !fixedTab && (
+        {activeTask.targetMode !== 'pure' && !fixedTab && (
           <label className="inline-flex cursor-pointer items-center gap-2 pt-0.5 text-[11px] text-muted-foreground select-none">
             <Checkbox
               checked={stayInView}
@@ -357,7 +437,7 @@ export function WorkflowUse({
               className="gap-1.5"
               onClick={() => {
                 void window.browser
-                  .copyAgentPrompt(workflow.id)
+                  .copyAgentPrompt({ id: workflow.id, task: tasks.length > 1 ? activeTask.id : undefined })
                   .then(() => {
                     setNotice('')
                     setCopiedAgent(true)

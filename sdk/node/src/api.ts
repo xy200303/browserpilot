@@ -1,5 +1,5 @@
 /**
- * 按用途分组的工具入口，省得到处写 `bp.call('workflow_run', ...)`。
+ * 按用途分组的工具入口，省得到处写 `bp.call('plugin_run', ...)`。
  *
  * 每个方法就是一次工具调用：参数名和工具一致，返回载荷里的字段，不额外包一层。
  */
@@ -161,7 +161,11 @@ export class Plugins extends Api {
     return this.call('plugin_install', source)
   }
 
-  run(plugin: string, inputs: Record<string, unknown> = {}, options: { url?: string; newTab?: boolean; tabId?: string; env?: string } = {}): Promise<Record<string, unknown>> {
+  run(
+    plugin: string,
+    inputs: Record<string, unknown> = {},
+    options: { task?: string; url?: string; newTab?: boolean; tabId?: string; env?: string } = {}
+  ): Promise<Record<string, unknown>> {
     return this.call('plugin_run', { plugin, inputs, ...options })
   }
 
@@ -172,7 +176,7 @@ export class Plugins extends Api {
   runBatch(
     plugin: string,
     rows: Array<Record<string, unknown>>,
-    options?: string | { env?: string; tabId?: string; concurrency?: number }
+    options?: string | { task?: string; env?: string; tabId?: string; concurrency?: number }
   ): Promise<Record<string, unknown>> {
     const extra = typeof options === 'string' ? { env: options } : (options ?? {})
     return this.call('plugin_batch', { plugin, rows, ...extra })
@@ -182,40 +186,42 @@ export class Plugins extends Api {
     return this.call('plugin_export', { plugin, ...(dest ? { dest } : {}) })
   }
 
-  delete(plugin: string): Promise<Record<string, unknown>> {
-    return this.call('plugin_delete', { plugin })
+  delete(plugin: string, options: { keepData?: boolean } = {}): Promise<Record<string, unknown>> {
+    return this.call('plugin_delete', { plugin, ...options })
   }
 
-  record(action: 'start' | 'stop', options: { name?: string; description?: string; outDir?: string } = {}): Promise<Record<string, unknown>> {
+  record(
+    action: 'start' | 'stop',
+    options: { name?: string; taskId?: string; taskName?: string; description?: string; outDir?: string } = {}
+  ): Promise<Record<string, unknown>> {
     return this.call('plugin_record', { action, ...options })
   }
 }
 
 export class Net extends Api {
-  start(tab: TabLike): Promise<Record<string, unknown>> {
-    return this.call('net_start', { tabId: tabId(tab) })
+  captureStart(tab: TabLike): Promise<Record<string, unknown>> {
+    return this.call('net_capture_start', { tabId: tabId(tab) })
   }
 
-  stop(tab: TabLike): Promise<Record<string, unknown>> {
-    return this.call('net_stop', { tabId: tabId(tab) })
+  captureStop(tab: TabLike): Promise<Record<string, unknown>> {
+    return this.call('net_capture_stop', { tabId: tabId(tab) })
   }
 
-  async list(tab: TabLike, urlContains?: string): Promise<Array<Record<string, unknown>>> {
-    return ((await this.call('net_list', { tabId: tabId(tab), urlContains })).requests as Array<Record<string, unknown>>) ?? []
+  async captureList(tab: TabLike, urlContains?: string): Promise<Array<Record<string, unknown>>> {
+    return ((await this.call('net_capture_list', { tabId: tabId(tab), urlContains })).requests as Array<Record<string, unknown>>) ?? []
   }
 
-  /** 只读观测最近 XHR / Fetch 请求（自动脱敏 Cookie 与 Token；若尚未开抓包会自动开启并兜底读取浏览器资源表）。 */
-  log(
+  /** 只读观测最近 XHR / Fetch 请求（免开启抓包，自动脱敏 Cookie 与 Token）。 */
+  recent(
     tab: TabLike,
     options: {
       filter?: string
       status?: number | 'error'
       types?: string[]
       limit?: number
-      autoStart?: boolean
     } = {}
   ): Promise<Record<string, unknown>> {
-    return this.call('net_log', { tabId: tabId(tab), ...options })
+    return this.call('net_recent', { tabId: tabId(tab), ...options })
   }
 
   get(reqId: string): Promise<Record<string, unknown>> {
@@ -262,15 +268,15 @@ export class Bookmarks extends Api {
 export class Downloads extends Api {
   /** wait 是等活跃下载完成的秒数，最多 120。 */
   async list(wait?: number): Promise<Array<Record<string, unknown>>> {
-    return ((await this.call('download', { action: 'list', wait })).downloads as Array<Record<string, unknown>>) ?? []
+    return ((await this.call('download_manage', { action: 'list', wait })).downloads as Array<Record<string, unknown>>) ?? []
   }
 
   directory(): Promise<Record<string, unknown>> {
-    return this.call('download', { action: 'dir' })
+    return this.call('download_manage', { action: 'dir' })
   }
 
   setDirectory(path: string): Promise<Record<string, unknown>> {
-    return this.call('download', { action: 'dir', path })
+    return this.call('download_manage', { action: 'dir', path })
   }
 
   /**
@@ -289,7 +295,7 @@ export class Downloads extends Api {
     } = {}
   ): Promise<Record<string, unknown>> {
     const { tab, ...rest } = options
-    return this.call('download', {
+    return this.call('download_manage', {
       action: 'expect',
       path,
       tabId: tab === undefined ? undefined : tabId(tab),
@@ -299,11 +305,11 @@ export class Downloads extends Api {
 
   /** 等待 `expectId` 或下载 `id` 完成并返回 `{ id, path, bytes, md5, sha256, state }`。 */
   awaitResult(id: string, wait = 60): Promise<Record<string, unknown>> {
-    return this.call('download', { action: 'await', id, wait })
+    return this.call('download_manage', { action: 'await', id, wait })
   }
 
   private act(action: string, id?: string): Promise<Record<string, unknown>> {
-    return this.call('download', { action, id })
+    return this.call('download_manage', { action, id })
   }
 
   open(id: string): Promise<Record<string, unknown>> {

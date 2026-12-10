@@ -170,7 +170,8 @@ test('waitFor 走原生 page_wait，role 走无障碍树轮询', async () => {
 
     server.calls.length = 0
     await page.getByRole('button', { name: '登录' }).waitFor()
-    assert.equal(server.calls[0].name, 'page_snapshot')
+    assert.equal(server.calls[0].name, 'page_tree')
+    assert.equal(server.calls[0].args.mode, 'interactive')
   })
 })
 
@@ -304,22 +305,22 @@ test('page.on(response) 自动开抓包，收到事件，off 后停止并关抓�
     const page = pageOf(server)
     const seen = []
     const off = await page.on('response', (event) => seen.push(event.payload.url))
-    await waitFor(() => server.calls.some((call) => call.name === 'net_start'))
+    await waitFor(() => server.calls.some((call) => call.name === 'net_capture_start'))
 
     server.pushEvent({ type: 'net.response', payload: { url: 'https://a.test/api', status: 200 } })
     await waitFor(() => seen.length === 1)
     assert.equal(seen[0], 'https://a.test/api')
 
     off()
-    await waitFor(() => server.calls.some((call) => call.name === 'net_stop'))
+    await waitFor(() => server.calls.some((call) => call.name === 'net_capture_stop'))
     server.pushEvent({ type: 'net.response', payload: { url: 'https://a.test/late', status: 200 } })
     await new Promise((resolve) => setTimeout(resolve, 150))
     assert.equal(seen.length, 1, 'off() 之后不该再收到事件')
-    assert.equal(server.calls.filter((call) => call.name === 'net_start').length, 1)
+    assert.equal(server.calls.filter((call) => call.name === 'net_capture_start').length, 1)
   })
 })
 
-test('page.on(console) 不需要抓包，也不会发 net_start', async () => {
+test('page.on(console) 不需要抓包，也不会发 net_capture_start', async () => {
   await withServer({}, async (server) => {
     const page = pageOf(server)
     const seen = []
@@ -328,7 +329,7 @@ test('page.on(console) 不需要抓包，也不会发 net_start', async () => {
     await waitFor(() => seen.length === 1)
     assert.equal(seen[0], 'hello')
     off()
-    assert.ok(!server.calls.some((call) => call.name === 'net_start'))
+    assert.ok(!server.calls.some((call) => call.name === 'net_capture_start'))
   })
 })
 
@@ -350,8 +351,8 @@ test('waitForResponse 命中 URL 返回事件，命中前抓包已经挂好', as
     const record = await page.waitForResponse('api/user', { timeout: 2 })
     assert.equal(record.payload.status, 201)
     const names = server.calls.map((call) => call.name)
-    assert.ok(names.indexOf('net_start') >= 0)
-    assert.ok(names.indexOf('net_start') < names.indexOf('net_stop'))
+    assert.ok(names.indexOf('net_capture_start') >= 0)
+    assert.ok(names.indexOf('net_capture_start') < names.indexOf('net_capture_stop'))
   })
 })
 
@@ -361,7 +362,7 @@ test('waitForResponse 超时抛 NotFoundError，不会一直等下去', async ()
     const started = Date.now()
     await assert.rejects(() => page.waitForResponse('never', { timeout: 0.4 }), NotFoundError)
     assert.ok(Date.now() - started < 2500, `超时释放太慢：${Date.now() - started}ms`)
-    await waitFor(() => server.calls.some((call) => call.name === 'net_stop'))
+    await waitFor(() => server.calls.some((call) => call.name === 'net_capture_stop'))
   })
 })
 
@@ -372,20 +373,20 @@ test('抓包按订阅计数：先取消一个不关，最后一个取消才关',
     const second = []
     const offFirst = await page.on('response', (event) => first.push(event.payload.url))
     const offSecond = await page.on('response', (event) => second.push(event.payload.url))
-    await waitFor(() => server.calls.filter((call) => call.name === 'net_start').length === 1)
+    await waitFor(() => server.calls.filter((call) => call.name === 'net_capture_start').length === 1)
 
     server.pushEvent({ type: 'net.response', payload: { url: 'https://a.test/one' } })
     await waitFor(() => first.length === 1 && second.length === 1)
 
     offFirst()
     await new Promise((resolve) => setTimeout(resolve, 150))
-    assert.equal(server.calls.filter((call) => call.name === 'net_stop').length, 0, '还有一路订阅，不该关抓包')
+    assert.equal(server.calls.filter((call) => call.name === 'net_capture_stop').length, 0, '还有一路订阅，不该关抓包')
 
     server.pushEvent({ type: 'net.response', payload: { url: 'https://a.test/two' } })
     await waitFor(() => second.length === 2)
 
     offSecond()
-    await waitFor(() => server.calls.filter((call) => call.name === 'net_stop').length === 1)
+    await waitFor(() => server.calls.filter((call) => call.name === 'net_capture_stop').length === 1)
   })
 })
 
@@ -872,7 +873,7 @@ test('本地 mcp.json 发现与远程 api + token 双模式', async () => {
   })
 })
 
-test('四大实战新能力：page_fetch / page_extract_doc / net_log / expectDownload', async () => {
+test('实战新能力：page_fetch / page_extract_doc / net_recent / expectDownload / page_tree / page_batch / 多任务插件', async () => {
   await withServer(
     {
       handlers: {
@@ -894,10 +895,9 @@ test('四大实战新能力：page_fetch / page_extract_doc / net_log / expectDo
           tables: [[['指标', '目标'], ['延迟', '<1ms']]],
           savedPath: args.savePath
         }),
-        net_log: (args) => ({
+        net_recent: (args) => ({
           ok: true,
-          recording: true,
-          autoStarted: false,
+          recording: false,
           entries: [
             {
               id: 'req-1',
@@ -908,7 +908,18 @@ test('四大实战新能力：page_fetch / page_extract_doc / net_log / expectDo
             }
           ]
         }),
-        download: (args) => {
+        plugin_run: (args) => ({
+          ok: true,
+          plugin: args.plugin,
+          taskId: args.task ?? 'default',
+          output: { published: true }
+        }),
+        plugin_delete: (args) => ({
+          ok: true,
+          removed: true,
+          keepData: Boolean(args.keepData)
+        }),
+        download_manage: (args) => {
           if (args.action === 'expect') {
             return { ok: true, expectId: 'exp-123', tabId: args.tabId, savePath: args.path }
           }
@@ -932,6 +943,19 @@ test('四大实战新能力：page_fetch / page_extract_doc / net_log / expectDo
       const bp = await launch({ endpoint: server.endpoint })
       const page = await bp.newPage()
 
+      const treeText = await page.tree({ mode: 'interactive', diff: true })
+      assert.equal(treeText, 'button 登录')
+
+      const batchRes = await page.batch(
+        [
+          { tool: 'page_type', args: { selector: '#u', text: 'alice', via: 'inject' } },
+          { tool: 'page_click', args: { selector: '#submit' } }
+        ],
+        { finalTree: 'interactive' }
+      )
+      assert.equal(batchRes.completed, 2)
+      assert.equal(batchRes.tree, 'button 登录')
+
       const fetchRes = await page.fetch('https://developer.example.com/submitAcceptance', {
         multipartFiles: [{ field: 'file', localPath: 'D:\\pkg\\submit.zip' }],
         form: { taskId: '1001' }
@@ -943,9 +967,9 @@ test('四大实战新能力：page_fetch / page_extract_doc / net_log / expectDo
       assert.equal(docRes.strategy, 'virtual_scroll')
       assert.ok(String(docRes.markdown).includes('# 任务书'))
 
-      const logRes = await bp.net.log(page, { filter: 'submitAcceptance', status: 'error' })
-      assert.equal(logRes.entries.length, 1)
-      assert.equal(logRes.entries[0].requestHeaders.authorization, '[REDACTED len=32]')
+      const recentRes = await bp.net.recent(page, { filter: 'submitAcceptance', status: 'error' })
+      assert.equal(recentRes.entries.length, 1)
+      assert.equal(recentRes.entries[0].requestHeaders.authorization, '[REDACTED len=32]')
 
       const dlRes = await page.expectDownload('D:\\tasks\\report.xlsx', {
         trigger: () => page.click('#export-btn')
@@ -953,6 +977,11 @@ test('四大实战新能力：page_fetch / page_extract_doc / net_log / expectDo
       assert.equal(dlRes.path, 'D:\\tasks\\report.xlsx')
       assert.equal(dlRes.bytes, 4096)
       assert.ok(dlRes.md5)
+
+      const runRes = await bp.plugins.run('wechat-mp', { title: '周报' }, { task: 'draft-article' })
+      assert.equal(runRes.taskId, 'draft-article')
+      const delRes = await bp.plugins.delete('wechat-mp', { keepData: true })
+      assert.equal(delRes.keepData, true)
 
       await bp.close()
     }

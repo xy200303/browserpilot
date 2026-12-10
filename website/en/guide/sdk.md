@@ -39,8 +39,8 @@ with launch() as bp:
     page.locator("article").wait_for(timeout=15)
     print("Cards matched:", page.count("article"))
 
-    # PNG bytes with an APCA-adaptive 100px coordinate grid
-    png_bytes = page.screenshot()
+    # 1x CSS JPEG bytes with an APCA-adaptive 100px coordinate grid
+    shot_bytes = page.screenshot()
     page.unlock()
 ```
 
@@ -150,7 +150,7 @@ All timeout, poll and delay values use **seconds** in Python and TypeScript, and
 
 | Playwright | BrowserPilot SDK |
 | --- | --- |
-| `browser.newContext()` | `bp.environment(id)` / `bp.api.envs.create(...)` (isolated partition + window) |
+| `browser.newContext()` | `bp.environment(id)` / `bp.envs.create(...)` (isolated partition + window) |
 | `context.newPage()` | `bp.newPage({ env })` / `env.newPage()` (globally unique `tab-...` id) |
 | `page.goto(url)` | `page.goto(url)` (waits for load completion) |
 | `page.getByRole / getByText / getByLabel` | Same methods; enforces **strict single-element match** instead of silently clicking the first |
@@ -164,7 +164,7 @@ All timeout, poll and delay values use **seconds** in Python and TypeScript, and
 
 ### 1. Event Streams & Network Waiting
 
-Subscribing to `response` or `request` automatically enables reference-counted CDP capture (`net_start`) and tears it down when the last listener unsubscribes or `page.close()` is called:
+Subscribing to `response` or `request` automatically enables reference-counted CDP capture (`net_capture_start`) and tears it down when the last listener unsubscribes or `page.close()` is called:
 
 ```python
 off = page.on("response", lambda ev: print(ev.payload["status"], ev.payload["url"]))
@@ -188,8 +188,7 @@ frame.locator("button.submit").click()
 Update proxy rules, User-Agent, locale, timezone and WebRTC policy for a specific environment without restarting:
 
 ```ts
-await bp.api.network.set({
-  env: 'env-store-us',
+await bp.network.set('env-store-us', {
   proxy: { mode: 'fixed', rules: 'http://127.0.0.1:7890' },
   timezone: 'America/New_York',
   acceptLanguages: 'en-US,en',
@@ -226,8 +225,8 @@ resp = page.fetch(
     form={"taskId": "1001"},
 )
 
-# 3) Inspect recent XHR/Fetch traffic with auth headers automatically redacted
-logs = page.net_log(filter="submit", status="error")
+# 3) Inspect recent XHR/Fetch traffic anytime (zero setup) with auth headers automatically redacted
+logs = page.net_recent(filter="submit", status="error")
 
 # 4) Bind the next download on this tab to an exact path with MD5/SHA-256 verification
 with page.expect_download("/tmp/report.xlsx") as dl:
@@ -235,16 +234,41 @@ with page.expect_download("/tmp/report.xlsx") as dl:
 print(dl.value["path"], dl.value["md5"])
 ```
 
-### 6. Calling All 105 Built-in Tools
+### 6. Authoring Multi-Task, Full-Lifecycle `.zip` Plugins & Calling All 99 Atomic Tools
 
-Reach workflows, Geetest captcha solvers, media extraction and more via `bp.api.*` or `bp.call(tool, args)`:
+The Node SDK exports `browserpilot-sdk/plugin` (`definePlugin`) for authoring multi-task (`tasks`), lifecycle-aware (`onInstall` / `onUpgrade` / `onUninstall` / `beforeTask` / `afterTask`) `.zip` plugins with persistent `ctx.storage` (see `examples/plugin-template/` in the repo); all three SDKs can also invoke installed plugin tasks or any of the 99 atomic tools via grouped clients or `bp.call(tool, args)`:
 
-```python
-result = bp.api.workflow.run("GitHub digest", inputs={"topic": "browser-automation"})
-solved = bp.call("captcha_solve", {"tabId": page.tab_id, "engine": "auto"})
+::: code-group
+
+```ts [TypeScript Multi-Task Plugin (src/index.ts)]
+import { definePlugin } from 'browserpilot-sdk/plugin'
+
+export default definePlugin({
+  async onInstall({ storage, manifest }) {
+    storage.set('installedVersion', manifest.version)
+  },
+  async onUninstall({ console, manifest }) {
+    console.log(`Uninstalling ${manifest.name}`)
+  },
+  tasks: {
+    async summary({ page, inputs, step, output }) {
+      await step('Open target URL', () => page.goto(String(inputs.url || 'https://example.com')))
+      const title = await page.title()
+      const csvPath = await output.csv('summary.csv', ['url', 'title'], [[await page.url(), title]])
+      return { title, csvPath }
+    }
+  }
+})
 ```
+
+```python [Python Calling Multi-Task Plugins & Atomic Tools]
+result = bp.plugins.run("page-title", inputs={"keyword": "docs"}, task="extract-links")
+media = bp.call("page_save_media", {"tabId": page.id})
+```
+
+:::
 
 ## Next Steps
 
-- Understand environments, tabs, workflows and control states in [Core Concepts](/en/guide/concepts)
+- Understand environments, tabs, `.zip` plugins and control states in [Core Concepts](/en/guide/concepts)
 - Try ready-to-run automation examples in [Copyable Recipes](/en/guide/recipes)

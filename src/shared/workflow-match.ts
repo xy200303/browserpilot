@@ -1,4 +1,4 @@
-import type { WorkflowTargetMode } from './types'
+import type { InstalledPluginTask, PluginTaskInfo, WorkflowTargetMode } from './types'
 
 /**
  * 校验并标准化一条 Chrome Extension 风格的网址匹配规则。
@@ -96,12 +96,16 @@ export type InferredWorkflowSpec = {
 export function inferPluginSpec(input: {
   declaredMatches?: string[]
   declaredTargetMode?: WorkflowTargetMode
+  declaredSite?: string
 }): InferredWorkflowSpec {
-  const { declaredMatches, declaredTargetMode } = input
+  const { declaredMatches, declaredTargetMode, declaredSite } = input
   const cleanDeclared = (declaredMatches ?? []).map(normalizeMatchPattern).filter(Boolean)
 
   let site = ''
-  if (cleanDeclared.length > 0 && !cleanDeclared.includes('<all_urls>')) {
+  if (declaredSite && declaredSite.trim()) {
+    const rawSite = declaredSite.trim()
+    site = /^https?:\/\//i.test(rawSite) ? rawSite : `https://${rawSite.replace(/^\/+/, '')}`
+  } else if (cleanDeclared.length > 0 && !cleanDeclared.includes('<all_urls>')) {
     const hostPart = cleanDeclared[0]
       .replace(/^[a-z*]+:\/\//i, '')
       .split('/')[0]
@@ -123,6 +127,54 @@ export function inferPluginSpec(input: {
 
   const isSiteSpecific = matches.length > 0 && !matches.includes('<all_urls>')
   return { targetMode, matches, site, isSiteSpecific }
+}
+
+export function inferPluginTasks(input: {
+  tasks: InstalledPluginTask[]
+  pluginMatches?: string[]
+  pluginTargetMode?: WorkflowTargetMode
+  pluginSite?: string
+}): {
+  tasks: PluginTaskInfo[]
+  aggregateMatches: string[]
+  primaryTargetMode: Exclude<WorkflowTargetMode, 'auto'>
+  site: string
+} {
+  const baseSpec = inferPluginSpec({
+    declaredMatches: input.pluginMatches,
+    declaredTargetMode: input.pluginTargetMode,
+    declaredSite: input.pluginSite
+  })
+  const resolvedTasks: PluginTaskInfo[] = input.tasks.map((task) => {
+    const inheritedMatches = task.matches && task.matches.length > 0 ? task.matches : input.pluginMatches
+    const inheritedMode = task.targetMode ?? input.pluginTargetMode
+    const spec = inferPluginSpec({
+      declaredMatches: inheritedMatches,
+      declaredTargetMode: inheritedMode,
+      declaredSite: input.pluginSite
+    })
+    return {
+      id: task.id,
+      name: task.name,
+      description: task.description,
+      params: task.params,
+      matches: spec.matches,
+      declaredMatches: task.matches ?? [],
+      targetMode: spec.targetMode,
+      declaredTargetMode: task.targetMode ?? 'auto',
+      site: spec.site || baseSpec.site
+    }
+  })
+
+  const seenMatches = new Set<string>()
+  for (const m of baseSpec.matches) seenMatches.add(m)
+  for (const t of resolvedTasks) {
+    for (const m of t.matches) seenMatches.add(m)
+  }
+  const aggregateMatches = [...seenMatches]
+  const primaryTargetMode = resolvedTasks[0]?.targetMode ?? baseSpec.targetMode
+  const site = baseSpec.site || resolvedTasks.find((t) => t.site)?.site || ''
+  return { tasks: resolvedTasks, aggregateMatches, primaryTargetMode, site }
 }
 
 export function formatMatchSummary(matches: readonly string[]): string {

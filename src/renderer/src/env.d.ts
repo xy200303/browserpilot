@@ -17,6 +17,8 @@ import type {
 type RunLog = {
   id: string
   workflowId: string
+  taskId?: string
+  taskName?: string
   at: number
   ok: boolean
   cancelled?: boolean
@@ -122,6 +124,7 @@ export type BrowserApi = {
   installMarket: (input: { file?: string; url?: string; slug?: string }) => Promise<{ workflow: string; name: string }>
   runWorkflow: (input: {
     workflow: string
+    task?: string
     inputs?: Record<string, string>
     target?: WorkflowRunTarget
   }) => Promise<WorkflowRunResult>
@@ -129,7 +132,7 @@ export type BrowserApi = {
   previewArtifact: (filePath: string) => Promise<ArtifactPreview>
   openArtifact: (filePath: string) => Promise<{ ok: boolean; error?: string }>
   showArtifact: (filePath: string) => Promise<{ ok: boolean }>
-  copyAgentPrompt: (id: string) => Promise<{ copied: boolean }>
+  copyAgentPrompt: (id: string | { id: string; task?: string }) => Promise<{ copied: boolean }>
   find: (text: string) => Promise<void>
   stopFind: () => Promise<void>
   onScreenStart: (callback: () => void) => () => void

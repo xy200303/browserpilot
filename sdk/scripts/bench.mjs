@@ -37,7 +37,7 @@ try {
     await page.title()
     await page.count('div')
     await page.textContent('#h')
-    await page.snapshot()
+    await page.tree()
     await page.screenshot()
   }
 

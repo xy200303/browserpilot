@@ -261,6 +261,18 @@ func (p Plugins) Run(ctx context.Context, plugin string, inputs map[string]any) 
 	return p.call(ctx, "plugin_run", map[string]any{"plugin": plugin, "inputs": inputs})
 }
 
+// RunTask 执行多任务插件中的指定子任务。
+func (p Plugins) RunTask(ctx context.Context, plugin, task string, inputs map[string]any) (map[string]any, error) {
+	if inputs == nil {
+		inputs = map[string]any{}
+	}
+	args := map[string]any{"plugin": plugin, "inputs": inputs}
+	if task != "" {
+		args["task"] = task
+	}
+	return p.call(ctx, "plugin_run", args)
+}
+
 func (p Plugins) Cancel(ctx context.Context, runID string) (map[string]any, error) {
 	args := map[string]any{}
 	if runID != "" {
@@ -273,12 +285,26 @@ func (p Plugins) RunBatch(ctx context.Context, plugin string, rows []map[string]
 	return p.call(ctx, "plugin_batch", map[string]any{"plugin": plugin, "rows": rows})
 }
 
+// RunBatchTask 批量并发执行多任务插件中的指定子任务。
+func (p Plugins) RunBatchTask(ctx context.Context, plugin, task string, rows []map[string]any) (map[string]any, error) {
+	args := map[string]any{"plugin": plugin, "rows": rows}
+	if task != "" {
+		args["task"] = task
+	}
+	return p.call(ctx, "plugin_batch", args)
+}
+
 func (p Plugins) Export(ctx context.Context, plugin string) (map[string]any, error) {
 	return p.call(ctx, "plugin_export", map[string]any{"plugin": plugin})
 }
 
 func (p Plugins) Delete(ctx context.Context, plugin string) (map[string]any, error) {
 	return p.call(ctx, "plugin_delete", map[string]any{"plugin": plugin})
+}
+
+// DeleteKeepData 卸载插件（触发 onUninstall）但保留持久化存储目录。
+func (p Plugins) DeleteKeepData(ctx context.Context, plugin string, keepData bool) (map[string]any, error) {
+	return p.call(ctx, "plugin_delete", map[string]any{"plugin": plugin, "keepData": keepData})
 }
 
 func (p Plugins) Record(ctx context.Context, action string, name string, outDir string) (map[string]any, error) {
@@ -292,28 +318,28 @@ func (p Plugins) Record(ctx context.Context, action string, name string, outDir 
 	return p.call(ctx, "plugin_record", args)
 }
 
-// Net 是按标签抓包，和 page.CDP 共用同一个 debugger 租约。
+// Net 是按标签抓包与近期请求观测，抓包和 page.CDP 共用同一个 debugger 租约。
 type Net struct{ api }
 
 func (bp *BrowserPilot) Net() Net { return Net{api{bp: bp}} }
 
-func (n Net) Start(ctx context.Context, tab any) (map[string]any, error) {
+func (n Net) CaptureStart(ctx context.Context, tab any) (map[string]any, error) {
 	id, err := tabString(tab)
 	if err != nil {
 		return nil, err
 	}
-	return n.call(ctx, "net_start", map[string]any{"tabId": id})
+	return n.call(ctx, "net_capture_start", map[string]any{"tabId": id})
 }
 
-func (n Net) Stop(ctx context.Context, tab any) (map[string]any, error) {
+func (n Net) CaptureStop(ctx context.Context, tab any) (map[string]any, error) {
 	id, err := tabString(tab)
 	if err != nil {
 		return nil, err
 	}
-	return n.call(ctx, "net_stop", map[string]any{"tabId": id})
+	return n.call(ctx, "net_capture_stop", map[string]any{"tabId": id})
 }
 
-func (n Net) List(ctx context.Context, tab any, urlContains string) ([]map[string]any, error) {
+func (n Net) CaptureList(ctx context.Context, tab any, urlContains string) ([]map[string]any, error) {
 	id, err := tabString(tab)
 	if err != nil {
 		return nil, err
@@ -322,15 +348,15 @@ func (n Net) List(ctx context.Context, tab any, urlContains string) ([]map[strin
 	if urlContains != "" {
 		args["urlContains"] = urlContains
 	}
-	data, err := n.call(ctx, "net_list", args)
+	data, err := n.call(ctx, "net_capture_list", args)
 	if err != nil {
 		return nil, err
 	}
 	return mapList(data["requests"]), nil
 }
 
-// Log 只读查看该标签最近的 XHR / Fetch 请求（自动脱敏 Cookie 与 Authorization 等鉴权头）。
-func (n Net) Log(ctx context.Context, tab any, options map[string]any) (map[string]any, error) {
+// Recent 只读查看该标签最近的 XHR / Fetch 请求（免开启抓包，自动脱敏 Cookie 与 Authorization 等鉴权头）。
+func (n Net) Recent(ctx context.Context, tab any, options map[string]any) (map[string]any, error) {
 	id, err := tabString(tab)
 	if err != nil {
 		return nil, err
@@ -339,7 +365,7 @@ func (n Net) Log(ctx context.Context, tab any, options map[string]any) (map[stri
 	for k, v := range options {
 		args[k] = v
 	}
-	return n.call(ctx, "net_log", args)
+	return n.call(ctx, "net_recent", args)
 }
 
 func (n Net) Get(ctx context.Context, reqID string) (map[string]any, error) {
@@ -451,7 +477,7 @@ func (d Downloads) List(ctx context.Context, wait float64) ([]map[string]any, er
 	if wait > 0 {
 		args["wait"] = wait
 	}
-	data, err := d.call(ctx, "download", args)
+	data, err := d.call(ctx, "download_manage", args)
 	if err != nil {
 		return nil, err
 	}
@@ -459,11 +485,11 @@ func (d Downloads) List(ctx context.Context, wait float64) ([]map[string]any, er
 }
 
 func (d Downloads) Directory(ctx context.Context) (map[string]any, error) {
-	return d.call(ctx, "download", map[string]any{"action": "dir"})
+	return d.call(ctx, "download_manage", map[string]any{"action": "dir"})
 }
 
 func (d Downloads) SetDirectory(ctx context.Context, path string) (map[string]any, error) {
-	return d.call(ctx, "download", map[string]any{"action": "dir", "path": path})
+	return d.call(ctx, "download_manage", map[string]any{"action": "dir", "path": path})
 }
 
 // Expect 将指定标签（或环境）的下一次下载绑定到 path，不修改全局下载目录。
@@ -472,7 +498,7 @@ func (d Downloads) Expect(ctx context.Context, path string, options map[string]a
 	for k, v := range options {
 		args[k] = v
 	}
-	return d.call(ctx, "download", args)
+	return d.call(ctx, "download_manage", args)
 }
 
 // Await 等待 expectId 或下载 id 完成并返回 path、bytes、md5 与 sha256。
@@ -480,7 +506,7 @@ func (d Downloads) Await(ctx context.Context, id string, waitSeconds float64) (m
 	if waitSeconds <= 0 {
 		waitSeconds = 60
 	}
-	return d.call(ctx, "download", map[string]any{"action": "await", "id": id, "wait": waitSeconds})
+	return d.call(ctx, "download_manage", map[string]any{"action": "await", "id": id, "wait": waitSeconds})
 }
 
 func (d Downloads) Act(ctx context.Context, action, id string) (map[string]any, error) {
@@ -488,7 +514,7 @@ func (d Downloads) Act(ctx context.Context, action, id string) (map[string]any, 
 	if id != "" {
 		args["id"] = id
 	}
-	return d.call(ctx, "download", args)
+	return d.call(ctx, "download_manage", args)
 }
 
 // Network 是每套环境自己的出口：代理、UA、语言、WebRTC 策略。

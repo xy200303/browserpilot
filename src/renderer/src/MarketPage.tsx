@@ -109,15 +109,21 @@ export function MarketPage({ state: external }: { state?: UiState }) {
   const state = external ?? local
   const saved = state?.workflows ?? []
   const savedNames = new Set(saved.map((item) => item.name))
-  const categories = [ALL_CATEGORY, ...items.map((item) => item.category).filter((name, index, list) => list.indexOf(name) === index)]
+  const categories = [
+    ALL_CATEGORY,
+    ...[...items.map((item) => item.category), ...saved.map((item) => item.category)]
+      .filter((c) => Boolean(c && c.trim()))
+      .filter((name, index, list) => list.indexOf(name) === index)
+  ]
   const inCategory = category === ALL_CATEGORY ? items : items.filter((item) => item.category === category)
   const savedVisible = (
     category === ALL_CATEGORY
       ? saved
-      : saved.filter((workflow) => items.some((item) => item.name === workflow.name && item.category === category))
+      : saved.filter((workflow) => workflow.category === category || items.some((item) => item.name === workflow.name && item.category === category))
   ).filter((workflow) => {
     const listed = items.find((item) => item.name === workflow.name)
-    return hit(query, workflow.name, savedDescription(workflow, listed))
+    const taskNames = (workflow.tasks ?? []).map((t) => `${t.name} ${t.description}`).join(' ')
+    return hit(query, workflow.name, `${savedDescription(workflow, listed)} ${taskNames}`)
   })
   const catalog = inCategory.filter((item) => !savedNames.has(item.name) && hit(query, item.name, item.description))
   const catalogItem = picked?.kind === 'catalog' ? items.find((item) => item.slug === picked.id) : undefined
@@ -344,6 +350,11 @@ export function MarketPage({ state: external }: { state?: UiState }) {
                         : matchLabel === '<all_urls>'
                           ? i18n.t('workflow.target.badgeAllPages')
                           : matchLabel || i18n.t('workflow.target.badgeActivePage')
+                  const taskCount = workflow.tasks?.length ?? 1
+                  const cardBadge =
+                    taskCount > 1
+                      ? `${i18n.t('market.tasksCount', { count: taskCount })} · v${workflow.version}`
+                      : `${scopeBadge} · v${workflow.version}`
                   return (
                     <FlowCard
                       key={workflow.id}
@@ -351,7 +362,8 @@ export function MarketPage({ state: external }: { state?: UiState }) {
                       description={savedDescription(workflow, listed)}
                       icon={workflow.icon || listed?.icon}
                       site={site || (matchLabel && matchLabel !== '<all_urls>' ? matchLabel : '')}
-                      badge={`${scopeBadge} · v${workflow.version}`}
+                      badge={cardBadge}
+                      taskLabels={taskCount > 1 ? workflow.tasks.map((t) => t.name) : undefined}
                       mark={<Workflow className="size-4" />}
                       installed
                       onOpen={() => {
@@ -452,6 +464,7 @@ function FlowCard({
   icon,
   site,
   badge,
+  taskLabels,
   mark,
   busy,
   installed,
@@ -464,6 +477,7 @@ function FlowCard({
   icon?: string
   site?: string
   badge?: string
+  taskLabels?: string[]
   mark: ReactNode
   busy?: boolean
   installed?: boolean
@@ -508,6 +522,23 @@ function FlowCard({
           >
             {description || i18n.t('marketPage.noDescription')}
           </button>
+          {taskLabels && taskLabels.length > 1 && (
+            <div className="mt-2 flex flex-wrap gap-1">
+              {taskLabels.slice(0, 3).map((label) => (
+                <span
+                  key={label}
+                  className="rounded-md bg-bp-canvas px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground"
+                >
+                  {label}
+                </span>
+              ))}
+              {taskLabels.length > 3 && (
+                <span className="rounded-md bg-bp-canvas px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums text-muted-foreground">
+                  +{taskLabels.length - 3}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

@@ -91,9 +91,37 @@ const saved = await page.cookies()
 await page.addCookies(saved)
 await page.clearCookies({ name: 'sid' })
 
-// 105 个工具里没被封装的，直接调
-await bp.call('net_start', { tabId: page.id })
-await bp.call('workflow_run', { name: '每日签到' })
+// 读取无障碍元素树（非截图）与单次往返批量动作
+const tree = await page.tree({ mode: 'interactive', diff: true })
+await page.batch([
+  { tool: 'page_type', args: { selector: '#kw', text: 'BrowserPilot', via: 'inject' } },
+  { tool: 'page_click', args: { selector: '#su' } }
+], { finalTree: 'interactive' })
+
+// 99 个原子工具里没被封装的，直接调
+await bp.call('net_capture_start', { tabId: page.id })
+await bp.plugins.run('page-title', { keyword: 'docs' }, { task: 'extract-links' })
+```
+
+需要把脚本编译为支持**多任务与完整生命周期**的 `.zip` 插件包时，从 `browserpilot-sdk/plugin` 导入 `definePlugin`（完整模板见仓库 `examples/plugin-template`）：
+
+```ts
+import { definePlugin } from 'browserpilot-sdk/plugin'
+
+export default definePlugin({
+  async onInstall({ storage, manifest }) {
+    storage.set('installedVersion', manifest.version)
+  },
+  async onUninstall({ console, manifest }) {
+    console.log(`Uninstalling ${manifest.name}`)
+  },
+  tasks: {
+    async open({ page, inputs, step }) {
+      await step('打开网页', () => page.goto(String(inputs.url || 'https://example.com')))
+      return { title: await page.title() }
+    }
+  }
+})
 ```
 
 ## 环境
@@ -128,7 +156,7 @@ SDK 启动的进程是 detached 的，脚本崩了不会把你的浏览器一起
 
 `page.on()` 支持 `response`、`request`、`navigation`、`console`、`loading`，返回取消函数。
 `on()` 是 async 的：`await` 返回时抓包已经挂好，紧接着导航不会漏掉首批请求。
-`response` / `request` 会在订阅时自动 `net_start`，最后一个订阅取消时 `net_stop`；取消会立刻
+`response` / `request` 会在订阅时自动 `net_capture_start`，最后一个订阅取消时 `net_capture_stop`；取消会立刻
 掐断在途的长轮询，不会留后台请求。
 
 ```ts

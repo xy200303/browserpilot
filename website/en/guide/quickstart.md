@@ -56,8 +56,8 @@ Manual Streamable HTTP configuration:
 }
 ```
 
-::: tip On-Demand Tool Mode Saves Context
-BrowserPilot ships **105 built-in tools**, but defaults to `search` mode: only 13 core tools are advertised upfront while the agent discovers any other tool and its schema on demand via `search_tools`. You can switch back to all tools anytime in **Settings → General → Tool list**.
+::: tip On-Demand Two-Tier Tool Mode Saves Context
+BrowserPilot ships **99 built-in atomic tools**, defaulting to `search` mode: only 14 core tools (including `page_tree` and `page_batch`) are advertised upfront while the agent discovers any of the remaining 85 tools via `search_tools` (compact parameter summaries on keyword search, full JSON schema when requested by `name`). You can switch back to all tools anytime in **Settings → General → Tool list**.
 :::
 
 ## 4. Run Your First Task
@@ -78,29 +78,30 @@ Behind the scenes, your agent calls `tab_open`, `page_wait`, `page_script` and f
 A cross-platform `browserpilot` binary ships inside `resources/cli/` under the application directory. Add that folder to `PATH` (or invoke its full path):
 
 ```bash
-browserpilot tools                         # list all 105 tools
-browserpilot search screenshot             # search tools by keyword
-browserpilot schema workflow_run           # inspect JSON schema
-browserpilot call workflow_list            # invoke a tool with no args
+browserpilot tools                         # list all 99 atomic tools
+browserpilot search extract                # compact keyword search
+browserpilot schema plugin_run             # inspect JSON schema
+browserpilot call plugin_list              # invoke a tool with no args
 ```
 
 Pass arguments (especially non-ASCII text) via a UTF-8 JSON file using `--json-file`. If BrowserPilot is closed, the CLI launches it automatically and waits until ready:
 
 ```json
 {
-  "name": "GitHub digest",
+  "plugin": "page-title",
+  "task": "extract-links",
   "inputs": {
-    "topic": "browser-automation"
+    "keyword": "docs"
   }
 }
 ```
 
 ```bash
-browserpilot call workflow_run --json-file task.json
+browserpilot call plugin_run --json-file task.json
 ```
 
 ## Next Steps
 
-- Automate in Python, TypeScript or Go: [Official SDK Guide](/en/guide/sdk)
-- Learn how environments, workflows and control states fit together: [Core Concepts](/en/guide/concepts)
-- Copy ready-made workflows and scripts: [Copyable Recipes](/en/guide/recipes)
+- Automate in Python, TypeScript or Go, or author `.zip` plugins: [Official SDK Guide](/en/guide/sdk)
+- Learn how environments, plugins and control states fit together: [Core Concepts](/en/guide/concepts)
+- Copy ready-made automation scripts: [Copyable Recipes](/en/guide/recipes)

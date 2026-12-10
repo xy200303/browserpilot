@@ -205,7 +205,7 @@ export const zhMain = {
       indexMissing: '只匹配到 {{total}} 个，没有第 {{index}} 个（index 从 0 开始）',
       targetBlocked: '目标被 {{blocked}} 挡住，先关掉弹层再点',
       labelMissing: '找不到标签或占位符包含「{{label}}」的输入框',
-      refStale: '快照编号 {{ref}} 已失效，重新 page_snapshot',
+      refStale: '元素树编号 {{ref}} 已失效，请重新调用 page_tree',
       noLabelBox: '没有 {{label}}',
       modeExact: '文字等于',
       modeContains: '文字包含',
@@ -240,8 +240,12 @@ export const zhMain = {
       urlNotMatched: '目标网页不符合该插件的适用网址规则（{{patterns}}）',
       noMatchingTab: '当前没有匹配规则（{{patterns}}）的已打开网页标签，请先打开目标网页或输入目标网址运行',
       syntaxError: '插件入口文件语法错误：{{error}}',
-      runFnRequired: '插件入口文件需要默认导出执行函数（export default async function run(ctx)）',
-      maxSubflowDepth: '子插件嵌套调用超过最大层数（6 层）'
+      runFnRequired: '插件入口文件需导出 definePlugin({ tasks: { ... } }) 或默认执行函数',
+      maxSubflowDepth: '子插件嵌套调用超过最大层数（6 层）',
+      taskRequired: '插件「{{name}}」包含多个任务，请通过 task 参数指定其中之一：{{list}}',
+      noTask: '插件「{{name}}」没有任务「{{task}}」，可选任务：{{list}}',
+      taskHandlerMissing: '插件「{{name}}」入口代码缺少任务「{{task}}」的处理函数',
+      lifecycleFailed: '插件「{{name}}」生命周期 {{hook}} 执行失败：{{error}}'
     },
     tc: {
       needXY: '画布坐标要同时写 x 和 y',
@@ -277,7 +281,7 @@ export const zhMain = {
       needTargetPoint: '需要 xpath 或 selector，或坐标 x 和 y',
       absPath: '需要绝对路径，比如 D:\\下载：{{path}}',
       mkdirFail: '建不了这个目录：{{path}}',
-      downloadId: '需要下载编号 id，从 download 的 action=list 取',
+      downloadId: '需要下载编号 id，从 download_manage 的 action=list 取',
       noDownload: '没有这条下载记录：{{id}}',
       downloadBusy: '下载还没结束，先 cancel 再移除',
       retryState: '只有失败的下载能重试，这条是 {{state}}',
@@ -340,9 +344,11 @@ export const zhMain = {
     },
     agent: {
       runInstalled: '让 BrowserPilot 执行已安装的插件：{{name}}。',
+      runInstalledTask: '让 BrowserPilot 执行已安装的插件「{{name}}」中的任务「{{taskName}}」（task: "{{task}}"）。',
       runHint: '调用 plugin_run，plugin 为「{{name}}」。',
+      runHintTask: '调用 plugin_run，plugin 为「{{name}}」，task 为「{{task}}」。',
       inputs: 'inputs 使用下面这些值（按参数名对应，不要自己编）：\n{{list}}',
-      noParams: '这个插件没有入参。',
+      noParams: '这个任务没有入参。',
       unlock: '做完后调用 page_unlock。'
     },
     net: {

@@ -191,7 +191,9 @@ page.Count(ctx, "#item")
 page.IsVisible(ctx, "#item")
 page.TextContent(ctx, "#item")
 page.Content(ctx)
-page.Snapshot(ctx)             // 无障碍树，Agent 看页面主要靠它
+page.Tree(ctx)                 // 无障碍元素树（非截图），支持 mode / diff / viewportOnly 过滤
+page.Batch(ctx, steps, nil)    // 单次往返顺序批量执行原子工具
+page.NetRecent(ctx, nil)       // 免开启抓包查看最近脱敏 XHR/Fetch 请求
 page.Evaluate(ctx, "document.title")
 page.ConsoleLogs(ctx)          // 轮询快照；要被动接收用 page.On
 page.On(ctx, browserpilot.EventResponse, func(event browserpilot.EventRecord) {
@@ -307,7 +309,7 @@ App 会自动存一份，重开时恢复。`RestoreSession` 会按 URL 去重、
 ## 事件
 
 页面级：`On` 返回取消函数，回调跑在独立 goroutine。`response` / `request` 订阅时自动
-`net_start`，最后一个订阅取消时 `net_stop`；取消会立刻结束在途的长轮询。
+`net_capture_start`，最后一个订阅取消时 `net_capture_stop`；取消会立刻结束在途的长轮询。
 
 ```go
 stop := page.On(ctx, browserpilot.EventResponse, func(event browserpilot.EventRecord) {

@@ -1,19 +1,19 @@
 ---
 title: 核心概念
-description: 环境、标签、控制权状态、节点工作流与事件流之间的关系：为什么 BrowserPilot 把登录放进环境、把重复操作录成工作流。
+description: 环境、标签、控制权状态、TypeScript .zip 插件与事件流之间的关系：为什么 BrowserPilot 把登录放进环境、把可复用流程编译成插件。
 ---
 
 # 核心概念
 
-BrowserPilot 的设计围绕五个明确分离的对象展开：
+BrowserPilot 的设计围绕五个职责清晰的对象展开：
 
 | 对象 | 是什么 | 保存在哪 | 生命周期 |
 | --- | --- | --- | --- |
 | **环境（`env-...`）** | 一套独立登录态 + 独立网络配置 + 一扇窗口 | `envs.json` 与 `profiles/<env-id>/` | 关窗不删；调 `env_delete` 才彻底清除 |
 | **标签（`tab-...`）** | 环境窗口里的一张网页或内置面板 | 窗口内存（关窗时快照进 `sessions.json`） | 全局唯一编号，关闭后绝不复用 |
-| **步骤（Tool Call）** | 一次 MCP / SDK / CLI 工具调用 | 不逐条落盘；失败自动附 `errorShot` | 单次同步往返 |
-| **工作流（Workflow）** | 由 22 种节点组成的可复用有向图 | `workflows/` 目录下的 JSON 文件 | 可录制、编辑、导入导出与发布市场 |
-| **运行（Run）** | 一次 `workflow_run` 的完整执行记录 | `runs.json`（上限 200 条）与 `runs/` | 记录状态、停止节点、输出、CSV 与现场截图 |
+| **原子步骤（Tool Call）** | 一次 MCP / SDK / CLI 工具调用 | 不逐条落盘；失败自动附 `errorShot` | 单次同步往返 |
+| **插件（Plugin `.zip`）** | 支持多任务（`tasks[]`）与完整生命周期的 TS `.zip` 包 | 代码在 `plugins/<slug>/`，数据在 `plugin-data/<slug>/` | 支持事务级安装/升级回滚、卸载清理、子任务级 `matches` 绑定与实时中断 |
+| **运行记录（Run）** | 一次 `plugin_run` 子任务的完整执行档案 | `runs.db`（上限 200 条）与 `runs/` | 记录插件与子任务名、耗时、结构化输出、文件产物、打印日志与失败截图 |
 
 ## 1. 环境：登录态与网络隔离容器
 
@@ -29,27 +29,26 @@ BrowserPilot 的设计围绕五个明确分离的对象展开：
 
 | 控制状态 | 窗口表现 | 行为规则 |
 | --- | --- | --- |
-| `agent` | 覆盖半透明遮罩 + 中央「**接管**」按钮 | Agent 或脚本正在操作，防止人工误点打乱焦点；人点「接管」立即切为 `shared` |
-| `handoff` | 遮罩收起，顶部常驻交接提示条 | 由 `page_handoff` 或工作流「交接」节点触发，等待真人完成扫码、短信或支付核验；下一节点目标出现后自动恢复锁定（最长等 10 分钟） |
+| `agent` | 电光蓝边框 + 底部悬浮舱（「**接管**」/「**停止**」） | Agent 或插件正在操作，防止人工误点打乱焦点；点「接管」切回 `shared`，点「停止」直接终止运行 |
+| `handoff` | 遮罩收起，顶部常驻交接提示条 | 由 `page_handoff` 触发，等待真人完成扫码、短信或支付核验，完成后自动恢复后续步骤 |
 | `shared` | 无遮罩 | 人和自动化可同时操作，任务不中断；任务收尾时应调用 `page_unlock` 回到该状态 |
 
-## 3. 步骤与实时事件流
+## 3. 原子工具与实时事件流
 
-单次工具调用（如 `page_click`、`page_type`、`page_wait`）都是确定性的：
+BrowserPilot 将内核保持在 **99 个职责零歧义的原子工具**（14 个核心工具 + 85 个按需检索工具），不做站点硬编码封装：
 
 - **严格唯一匹配**：点击、输入、下拉选择默认要求定位器**恰好命中 1 个元素**；命中 0 个或多个都会明确报错并返回数量提示，绝不盲点第一条。
 - **序号续传事件流（`events_wait`）**：每次工具返回都携带递增事件序号 `seq`。把 `seq` 传给 `events_wait`（或使用 SDK 的 `page.on` / `waitForResponse`），就能零遗漏捕获点击触发的网络请求、页面跳转、控制台报错与下载进度。
 
-## 4. 工作流：探索一次，零 Token 重跑
+## 4. 插件（Plugin）：探索一次，编译为 `.zip` 零 Token 复用
 
-第一次面对陌生站点时，让大模型逐步调工具探路；跑通后有两种方式沉淀下来：
+我们把谷歌 Chrome 的 `.crx` 称为「扩展（Extension）」，把 BrowserPilot 自身的自动化包称为「**插件（Plugin）**」。第一次面对陌生站点时由大模型调用原子工具逐步探路，跑通后即可沉淀为标准 TypeScript 插件工程：
 
-1. **自动录制（`workflow_record`）**：开始前调 `action: "start"`，操作完调 `action: "stop"` 并指定名称，自动将刚才的工具调用序列转为工作流图。
-2. **画布编排与 `workflow_write`**：组合 22 种节点（开始、结束、条件判断、循环、打开、点击、填写、选择、按键、滚动、滑动、画笔轨迹、上传、等待、提取、导出 CSV、页面脚本、沙箱代码、原生 CDP、HTTP 请求、下载、人工交接、极验验证码）。
-
-定型后的工作流通过 `workflow_run` 或 `workflow_batch` 在主进程内直接沿边执行，**不再每一步请求大模型**，速度快且每次执行都会写入可追溯的运行记录。
+1. **现场录制直出多任务工程（`plugin_record`）**：开始前调 `action: "start"`，操作完调 `action: "stop"` 并指定 `outDir`，直接生成包含 `package.json`、`tsconfig.json`、`manifest.json`（含 `tasks[]`）与 `src/index.ts`（`definePlugin`）的可编译 TS 项目。
+2. **多任务套件与完整生命周期**：基于仓库 `examples/plugin-template` 或 `browserpilot-sdk/plugin` 的 `definePlugin` 编写逻辑，同一个 `.zip` 插件可声明多项子任务（`tasks`）与 `onInstall`、`onUpgrade`、`onUninstall`、`beforeTask`、`afterTask` 钩子；独立数据目录 `plugin-data/<slug>`（`ctx.storage`）保证热升级插件包时不丢配置与统计数据。
+3. **子任务级 `matches` 绑定与四通道输出**：每个子任务可独立声明 `matches` 网址规则、`targetMode`（`active-page` / `new-tab` / `pure`）与 `params` 表单；执行后自动在四通道工作台汇聚结构化返回值、导出文件内联预览、`console` 打印轨迹与原始 JSON。
 
 ## 下一步
 
 - 浏览桌面端各个内置面板的布局：[界面一览](/guide/interface)
-- 查看三语言代码驱动方式：[Python / TypeScript / Go SDK](/guide/sdk)
+- 查看三语言代码驱动与插件编写方式：[Python / TypeScript / Go SDK](/guide/sdk)

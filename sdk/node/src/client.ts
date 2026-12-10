@@ -104,6 +104,7 @@ export class BrowserPilot {
   readonly groups: Groups
   readonly settings: Settings
   readonly plugin: Plugins
+  readonly plugins: Plugins
   readonly net: Net
   readonly history: History
   readonly bookmarks: Bookmarks
@@ -123,6 +124,7 @@ export class BrowserPilot {
     this.groups = new Groups(this)
     this.settings = new Settings(this)
     this.plugin = new Plugins(this)
+    this.plugins = this.plugin
     this.net = new Net(this)
     this.history = new History(this)
     this.bookmarks = new Bookmarks(this)

@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import { sessionForEnv } from '../services/env-path'
 import { DEFAULT_ENV, type UiState } from '@shared/types'
-import { inferPluginSpec } from '@shared/workflow-match'
+import { inferPluginTasks } from '@shared/workflow-match'
 import { workflowPage } from '@shared/market'
 import type { StoredEnv } from '../services/StorageService'
 import { storage } from '../services/store'
@@ -107,9 +107,11 @@ export async function buildState(runtime: WindowRuntime, full = true): Promise<U
       })),
     envs: await Promise.all(storage.envs.map((item) => envView(item))),
     workflows: workflows.map((item) => {
-      const spec = inferPluginSpec({
-        declaredMatches: item.manifest.matches,
-        declaredTargetMode: item.manifest.targetMode
+      const resolved = inferPluginTasks({
+        tasks: item.manifest.tasks,
+        pluginMatches: item.manifest.matches,
+        pluginTargetMode: item.manifest.targetMode,
+        pluginSite: item.manifest.site
       })
       return {
         id: item.id,
@@ -121,12 +123,14 @@ export async function buildState(runtime: WindowRuntime, full = true): Promise<U
         remark: item.manifest.description,
         icon: item.manifest.icon || '',
         params: workflowParams(item),
-        matches: spec.matches,
+        matches: resolved.aggregateMatches,
         declaredMatches: item.manifest.matches ?? [],
-        targetMode: spec.targetMode,
+        targetMode: resolved.primaryTargetMode,
         declaredTargetMode: item.manifest.targetMode ?? 'auto',
-        site: spec.site,
-        assetCount: item.assetCount
+        site: resolved.site,
+        assetCount: item.assetCount,
+        ...(item.manifest.defaultTask ? { defaultTask: item.manifest.defaultTask } : {}),
+        tasks: resolved.tasks
       }
     }),
     captures: heavy && active ? netList(active.id) : [],

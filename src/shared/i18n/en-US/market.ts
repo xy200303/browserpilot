@@ -14,7 +14,9 @@ export const enMarket: MessageShape<typeof zhMarket> = {
     runs: 'Runs',
     timeFrom: 'Start',
     timeTo: 'End',
-    timeSeparator: 'to'
+    timeSeparator: 'to',
+    selectTask: 'Select Task',
+    tasksCount: '{{count}} tasks'
   },
   marketPage: {
     all: 'All',

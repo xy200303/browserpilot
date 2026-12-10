@@ -4,7 +4,11 @@ import { mt } from '../i18n'
 import {
   cancelPluginRun,
   executePlugin,
-  listActivePluginRuns
+  installPluginZipBufferWithLifecycle,
+  installPluginZipFileWithLifecycle,
+  listActivePluginRuns,
+  uninstallPluginWithLifecycle,
+  type PluginInstallReceipt
 } from './plugin-runtime'
 import {
   exportPluginZip,
@@ -12,20 +16,32 @@ import {
   installPluginZipBuffer,
   installPluginZipFile,
   listPlugins,
-  removePlugin
+  resolvePluginTask,
+  splitPluginTaskRef
 } from './plugin-store'
 
 export {
   cancelPluginRun as cancelWorkflowRun,
   cancelPluginRun,
   installPluginZipBuffer,
+  installPluginZipBufferWithLifecycle,
   installPluginZipFile,
+  installPluginZipFileWithLifecycle,
   listActivePluginRuns as listActiveWorkflowRuns,
   listActivePluginRuns,
-  listPlugins
+  listPlugins,
+  resolvePluginTask,
+  splitPluginTaskRef,
+  uninstallPluginWithLifecycle,
+  type PluginInstallReceipt
 }
 
-export function workflowParams(doc: InstalledPlugin): WorkflowParam[] {
+export function workflowParams(doc: InstalledPlugin, taskId?: string): WorkflowParam[] {
+  if (taskId) {
+    const found = doc.manifest.tasks.find((t) => t.id === taskId || t.name === taskId)
+    if (found) return found.params
+  }
+  if (doc.manifest.tasks.length === 1) return doc.manifest.tasks[0].params
   return doc.manifest.params
 }
 
@@ -37,9 +53,11 @@ export function findWorkflow(nameOrId: string): InstalledPlugin {
 
 export const findPlugin = findWorkflow
 
-export function deleteWorkflow(nameOrId: string): { id: string; slug: string; name: string } {
-  const doc = removePlugin(nameOrId)
-  return { id: doc.id, slug: doc.slug, name: doc.manifest.name }
+export async function deleteWorkflow(
+  nameOrId: string,
+  options: { keepData?: boolean } = {}
+) {
+  return uninstallPluginWithLifecycle(nameOrId, options)
 }
 
 export const deletePlugin = deleteWorkflow
@@ -50,8 +68,8 @@ export function exportWorkflow(nameOrId: string, dest?: string): string {
 
 export const exportPlugin = exportWorkflow
 
-export function importWorkflow(filePath: string, slug?: string): InstalledPlugin {
-  return installPluginZipFile(filePath, { slug, onConflict: 'overwrite' })
+export async function importWorkflow(filePath: string, slug?: string): Promise<PluginInstallReceipt> {
+  return installPluginZipFileWithLifecycle(filePath, { slug, onConflict: 'overwrite' })
 }
 
 export const installPluginFile = importWorkflow
@@ -60,7 +78,7 @@ export async function runWorkflow(
   tab: TabRuntime,
   doc: InstalledPlugin,
   inputs: Record<string, unknown>,
-  options: { pure?: boolean } = {}
+  options: { task?: string; pure?: boolean } = {}
 ): Promise<Record<string, unknown>> {
   return executePlugin(tab, doc, inputs, options)
 }
