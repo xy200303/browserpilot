@@ -1,0 +1,202 @@
+---
+icon: Package
+title: 多任务与生命周期插件
+description: 使用标准 TypeScript 工程与 browserpilot-sdk/plugin 编写支持多子任务、完整生命周期钩子与跨升级持久化存储的 .zip 插件包。
+---
+
+在 BrowserPilot 中，可复用的站点自动化流程统一打包为标准 **TypeScript 编译的 `.zip` 插件包**。同一个站点插件（例如公众号运营套件、跨境店铺助手）可以在一个包内声明多项子任务，并通过生命周期钩子管理安装初始化、版本迁移与卸载清理，日常重跑**零大模型 Token 消耗**。
+
+## 1. 标准 `.zip` 插件工程结构
+
+可以直接复制仓库内的 `examples/plugin-template/` 作为起点，也可以通过 `plugin_record` 将现场跑通的工具序列直接导出为完整工程：
+
+```text
+my-site-plugin/
+├── manifest.json       # 插件元信息、defaultTask 与 tasks[] 子任务清单
+├── package.json        # 依赖 browserpilot-sdk 与 esbuild
+├── tsconfig.json
+├── src/
+│   └── index.ts        # definePlugin({ onInstall, onUpgrade, onUninstall, tasks })
+├── assets/             # 可选静态资源（由 bp.asset('...') 解析绝对路径）
+└── scripts/
+    └── build.mjs       # 单文件打包为 dist/index.js 并封装 dist/<slug>.zip
+```
+
+编译生成的 `.zip` 包内只需包含根目录的 `manifest.json`、单文件 `dist/index.js`（CommonJS，`esbuild` 打包进所有第三方纯 JS 依赖）以及可选的 `assets/` 目录。
+
+## 2. `manifest.json` 多任务声明
+
+每个子任务都可以独立配置名称、参数表单 `params`、适用网址规则 `matches` 与运行目标模式 `targetMode`（`active-page` 原地操作当前标签、`new-tab` 新开标签、`pure` 纯后台逻辑）：
+
+```json
+{
+  "slug": "wechat-suite",
+  "name": "公众号工作台",
+  "version": "1.2.0",
+  "description": "微信公众号登录巡检、草稿创建与文章数据导出套件。",
+  "author": "BrowserPilot",
+  "category": "办公协同",
+  "main": "dist/index.js",
+  "matches": ["*://mp.weixin.qq.com/*"],
+  "defaultTask": "check-login",
+  "tasks": [
+    {
+      "id": "check-login",
+      "name": "检查登录状态",
+      "description": "在当前公众号后台页检查会话有效性与账号昵称。",
+      "matches": ["*://mp.weixin.qq.com/*"],
+      "targetMode": "active-page",
+      "params": []
+    },
+    {
+      "id": "export-stats",
+      "name": "导出近期阅读报表",
+      "description": "按天数采集图文阅读与分享数据并导出 CSV。",
+      "matches": ["*://mp.weixin.qq.com/*"],
+      "targetMode": "active-page",
+      "params": [
+        {
+          "name": "days",
+          "label": "统计天数",
+          "type": "number",
+          "defaultValue": "7",
+          "required": true
+        }
+      ]
+    }
+  ]
+}
+```
+
+当用户在浏览器中打开 `mp.weixin.qq.com` 时，地址栏右侧「**插件**」面板会自动列出这两个匹配的子任务。
+
+## 3. 使用 `definePlugin` 编写生命周期与任务代码
+
+从 `browserpilot-sdk/plugin` 导入 `definePlugin`，即可获得完整的 TypeScript 类型推导：
+
+```ts
+import { definePlugin } from 'browserpilot-sdk/plugin'
+
+export default definePlugin({
+  // 首次安装时触发；若抛错则自动回滚安装
+  async onInstall({ storage, version, console }) {
+    storage.set('installedVersion', version)
+    storage.set('runCount', 0)
+    console.log('Installed version:', version)
+  },
+
+  // 覆盖安装新版本 .zip 时触发；若抛错自动回退至旧版本包与旧文件
+  async onUpgrade({ storage, previousVersion, version, console }) {
+    storage.set('previousVersion', previousVersion)
+    storage.set('installedVersion', version)
+    console.log(`Upgraded ${previousVersion} -> ${version}`)
+  },
+
+  // 卸载插件时触发（限时 10 秒尽力执行，随后自动清理插件代码与存储目录）
+  async onUninstall({ console, manifest }) {
+    console.log(`Uninstalling ${manifest.slug}`)
+  },
+
+  // 任意子任务执行前 / 执行后钩子
+  async beforeTask({ taskId, storage }) {
+    const count = storage.get<number>('runCount', 0) ?? 0
+    storage.set('runCount', count + 1)
+    storage.set('lastTask', taskId)
+  },
+
+  tasks: {
+    'check-login': async ({ page, step, storage }) => {
+      const title = await step('读取后台标题', () => page.title())
+      return {
+        title,
+        url: await page.url(),
+        totalRuns: storage.get('runCount', 1),
+      }
+    },
+
+    'export-stats': async ({ page, inputs, step, output }) => {
+      const days = Number(inputs.days || 7)
+      await step(`等待数据表格就绪（最近 ${days} 天）`, () =>
+        page.locator('table').waitFor({ timeout: 15 }),
+      )
+      const csvPath = await output.csv(
+        'wechat-stats.csv',
+        ['天数范围', '页面地址'],
+        [[String(days), await page.url()]],
+      )
+      return { days, csvPath }
+    },
+  },
+})
+```
+
+## 4. 持久化存储与事务回滚规则
+
+- **代码与数据物理分离**：插件代码解压在 `userData/plugins/<slug>/`，而持久化数据独立存放在 `userData/plugin-data/<slug>/`（可通过 `ctx.dataDir` 读写任意文件，或直接用同步键值接口 `ctx.storage.get / set / delete / clear / all`）。
+- **热升级不丢数据**：拖入新版 `.zip` 或调用 `plugin_install` 覆盖同 `slug` 插件时，`plugins/<slug>` 会原子替换并执行 `onUpgrade`，`plugin-data/<slug>` 全程保留。
+- **失败自动回滚**：`onInstall` 失败会自动清理已落盘目录；`onUpgrade` 失败会将旧版本备份无损还原，不会留下半损坏状态。
+- **卸载自动清盘**：调用 `plugin_delete` 或在界面点击卸载时，先运行 `onUninstall`，再一并删除 `plugins/<slug>` 与 `plugin-data/<slug>`。
+
+## 5. 调用与批量执行子任务
+
+在桌面界面之外，可通过 MCP、三语言 SDK 或 CLI 按子任务调用（支持显式 `task` 参数或 `"slug/taskId"` 简写）：
+
+<Tabs items={["CLI", "Python SDK", "TypeScript SDK", "MCP 工具"]} groupId="plugin-invoke" persist>
+<Tab value="CLI">
+
+```bash
+# 直接用 --plugin 与 --task 执行指定子任务
+browserpilot call plugin_run --plugin wechat-suite --task check-login
+
+# 带参数执行时传 UTF-8 JSON 文件
+browserpilot call plugin_run --json-file run-stats.json
+```
+
+</Tab>
+<Tab value="Python SDK">
+
+```python
+from browserpilot import launch
+
+with launch() as bp:
+    res = bp.plugins.run("wechat-suite", inputs={"days": 14}, task="export-stats")
+    print(res["outputs"], res["files"])
+```
+
+</Tab>
+<Tab value="TypeScript SDK">
+
+```ts
+import { launch } from 'browserpilot-sdk'
+
+const bp = await launch()
+const res = await bp.plugins.run('wechat-suite/check-login')
+console.log(res.outputs)
+await bp.close()
+```
+
+</Tab>
+<Tab value="MCP 工具">
+
+```json
+{
+  "plugin": "wechat-suite",
+  "task": "export-stats",
+  "inputs": { "days": 7 }
+}
+```
+
+</Tab>
+</Tabs>
+
+### 现场录制直出 TS 插件工程（`plugin_record`）
+
+如果先由 Agent 逐步跑通了一次流程，前后包裹 `plugin_record` 即可直接生成完整可编译的 TS 插件目录：
+
+```text
+plugin_record { "action": "start" }
+... 执行网页导航、输入、点击等工具 ...
+plugin_record { "action": "stop", "name": "话题采集", "taskId": "collect", "outDir": "D:/plugins/topic-collect" }
+```
+
+随后在生成的目录执行 `npm install && npm run build`，就会在 `dist/` 下产出可直接拖入 BrowserPilot 安装的 `.zip` 插件包。

@@ -1,0 +1,15 @@
+{
+  "pages": [
+    "---开始使用---",
+    "guide/quickstart",
+    "guide/concepts",
+    "guide/interface",
+    "---开发与插件---",
+    "guide/sdk",
+    "guide/plugins",
+    "guide/recipes",
+    "---安装与运维---",
+    "download",
+    "guide/troubleshooting"
+  ]
+}

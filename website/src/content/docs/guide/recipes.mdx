@@ -1,0 +1,124 @@
+---
+icon: Terminal
+title: 可复制用例
+description: 五个开箱即用的自动化用例：采集 GitHub 话题导出 CSV、page_batch 单次填表、APCA 坐标网格直点、单环境代理隔离与 CLI 零 Token 定时巡检。
+---
+
+以下五个用例全部针对公开网页，打开 BrowserPilot 后可直接用 MCP、CLI 或 [三语言 SDK](/guide/sdk) 运行验证。
+
+## 1. 抓 GitHub 话题榜单并导出 CSV
+
+采集 `browser-automation` 话题前 5 个仓库的名称与简介：
+
+<Tabs items={["Python SDK", "MCP 工具序列"]} groupId="recipe-github" persist>
+<Tab value="Python SDK">
+
+```python
+import csv
+from browserpilot import launch
+
+with launch() as bp:
+    page = bp.new_page()
+    page.goto("https://github.com/topics/browser-automation")
+    page.locator("article").wait_for(timeout=20)
+
+    rows = page.evaluate("""(() =>
+      [...document.querySelectorAll('article')].slice(0, 5).map(card => {
+        const repo = (card.querySelector('h3')?.innerText || '').replace(/\\s+/g, ' ').trim();
+        const desc = (card.querySelector('p')?.innerText || '').trim();
+        return [repo, desc];
+      })
+    )()""")
+
+    with open("github-topics.csv", "w", newline="", encoding="utf-8-sig") as f:
+        writer = csv.writer(f)
+        writer.writerow(["仓库", "简介"])
+        writer.writerows(rows)
+    page.unlock()
+```
+
+</Tab>
+<Tab value="MCP 工具序列">
+
+```text
+tab_open    { "url": "https://github.com/topics/browser-automation" }
+page_wait   { "selector": "article", "timeout": 20 }
+page_script { "source": "(() => [...document.querySelectorAll('article')].slice(0, 5).map(c => [(c.querySelector('h3')?.innerText || '').replace(/\\s+/g, ' ').trim(), (c.querySelector('p')?.innerText || '').trim()]))()" }
+page_unlock {}
+```
+
+</Tab>
+</Tabs>
+
+## 2. `page_batch` 单次往返填表并等待结果
+
+使用 `httpbin.org/forms/post` 验证单次 `page_batch` 完成多字段输入、单选勾选与提交等待，省掉多轮往返延迟：
+
+```text
+tab_open    { "url": "https://httpbin.org/forms/post" }
+page_wait   { "selector": "input[name=custname]", "timeout": 15 }
+page_batch  {
+  "steps": [
+    { "tool": "page_type", "args": { "label": "Customer name", "text": "BrowserPilot Demo" } },
+    { "tool": "page_type", "args": { "selector": "input[name=custemail]", "text": "demo@browserpilot.dev" } },
+    { "tool": "page_click", "args": { "selector": "input[name=size][value=large]" } },
+    { "tool": "page_click", "args": { "selector": "input[name=topping][value=cheese]" } },
+    { "tool": "page_click", "args": { "selector": "button", "untilSelector": "pre" } }
+  ]
+}
+page_script { "source": "JSON.parse(document.querySelector('pre').innerText).form" }
+page_unlock {}
+```
+
+## 3. 按截图网格坐标精准点击
+
+遇到 Canvas 画板、地图或缺少稳定选择器的控件时，把 `page_screenshot` 返回的 `shotId` 传回 `page_click`，直接按图上网格读数点击，底层自动处理裁剪起点与 DPR 缩放：
+
+```text
+page_screenshot { "grid": 50 }
+page_click      { "shotId": "shot-返回的编号", "x": 520, "y": 340 }
+```
+
+若要连同标签栏、地址栏、控屏护栏与浮层一起截下整扇窗口：
+
+```text
+window_screenshot { "grid": 100 }
+```
+
+## 4. 新建隔离环境并绑定独立代理与时区
+
+多账号运营时新建独立环境并即时下发代理、纽约时区与语言，不影响默认环境：
+
+```text
+env_create  { "name": "美区店铺", "remark": "独立代理与纽约时区" }
+network_set {
+  "env": "env-刚刚返回的编号",
+  "proxy": { "mode": "fixed", "rules": "http://127.0.0.1:7890" },
+  "timezone": "America/New_York",
+  "acceptLanguages": "en-US,en",
+  "webrtcPolicy": "disable_non_proxied_udp"
+}
+tab_open    { "env": "env-刚刚返回的编号", "url": "https://browserleaks.com/ip" }
+```
+
+## 5. 系统计划任务 + CLI 零 Token 定时巡检
+
+把编译好的 `.zip` 插件安装进 BrowserPilot 后，准备参数文件 `C:\tasks\watch.json`：
+
+```json
+{
+  "plugin": "open-page",
+  "task": "open",
+  "inputs": {
+    "url": "https://github.com/topics/browser-automation"
+  }
+}
+```
+
+用 Windows 计划任务（macOS / Linux 用 `crontab` 或 `launchd`）直接调用 CLI：
+
+```bat
+"%LOCALAPPDATA%\Programs\BrowserPilot\resources\cli\browserpilot.exe" call plugin_run --json-file C:\tasks\watch.json
+```
+
+> **运行前提**：定时巡检运行在图形桌面会话中（若应用未打开，CLI 会自动拉起并等待就绪）；机器注销或无图形界面时无法渲染有头窗口。

@@ -12,10 +12,16 @@ export function AboutCard({ version, close }: { version: string; close: () => vo
       >
         <div className="flex items-center gap-3">
           <svg viewBox="0 0 64 64" className="size-11 shrink-0" aria-hidden="true">
-            <rect width="64" height="64" rx="16" fill="#1e293b" />
-            <circle cx="32" cy="32" r="14" fill="none" stroke="#e2e8f0" strokeWidth="2.4" />
-            <ellipse cx="32" cy="32" rx="6.4" ry="14" fill="none" stroke="#e2e8f0" strokeWidth="2.2" />
-            <path d="M18 32h28" fill="none" stroke="#3b82f6" strokeWidth="2.6" strokeLinecap="round" />
+            <defs>
+              <linearGradient id="bp-about-bg" x1="4" y1="2" x2="60" y2="62" gradientUnits="userSpaceOnUse">
+                <stop stopColor="#3170FF" />
+                <stop offset="1" stopColor="#1846C6" />
+              </linearGradient>
+            </defs>
+            <rect width="64" height="64" rx="15.5" fill="url(#bp-about-bg)" />
+            <circle cx="32" cy="32" r="16" fill="none" stroke="#FFFFFF" strokeWidth="2.9" />
+            <ellipse cx="32" cy="32" rx="7.2" ry="16" fill="none" stroke="#D4E6FF" strokeWidth="2.6" />
+            <path d="M16 32h32" fill="none" stroke="#FFFFFF" strokeWidth="3" strokeLinecap="round" />
           </svg>
           <div>
             <div className="text-base font-semibold text-foreground">BrowserPilot</div>

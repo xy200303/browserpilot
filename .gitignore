@@ -22,9 +22,10 @@ cli/tmp-*
 /*.ogg
 /*.m4s
 
-# VitePress 构建缓存与产物
-website/.vitepress/cache
-website/.vitepress/dist
+# Fumapress 官网构建缓存与产物
+website/dist
+website/.source
+website/.waku
 
 # SDK：Python 字节码、虚拟环境、pip 临时目录、Go 构建缓存
 __pycache__/
