@@ -10,15 +10,16 @@
   <p>
     <a href="https://browser.xyun.dev/"><img src="https://img.shields.io/badge/Website-browser.xyun.dev-2563eb?style=flat-square" alt="Website" /></a>
     <a href="https://github.com/xy200303/browserpilot/releases/latest"><img src="https://img.shields.io/github/v/release/xy200303/browserpilot?style=flat-square&color=0f172a" alt="Release" /></a>
-    <a href="https://browser.xyun.dev/guide/quickstart.html"><img src="https://img.shields.io/badge/MCP-99_Atomic_Tools-2563eb?style=flat-square" alt="99 MCP Tools" /></a>
-    <a href="https://browser.xyun.dev/guide/sdk.html"><img src="https://img.shields.io/badge/SDK-Python_%7C_TS_%7C_Go-0f172a?style=flat-square" alt="Python | TS | Go SDK" /></a>
+    <a href="https://browser.xyun.dev/guide/quickstart"><img src="https://img.shields.io/badge/MCP-99_Atomic_Tools-2563eb?style=flat-square" alt="99 MCP Tools" /></a>
+    <a href="https://browser.xyun.dev/guide/sdk"><img src="https://img.shields.io/badge/SDK-Python_%7C_TS_%7C_Go-0f172a?style=flat-square" alt="Python | TS | Go SDK" /></a>
     <img src="https://img.shields.io/badge/Platform-Win_%7C_macOS_%7C_Linux-475569?style=flat-square" alt="Windows | macOS | Linux" />
   </p>
 
   <p>
     <a href="https://browser.xyun.dev/">官网</a> ·
-    <a href="https://browser.xyun.dev/guide/quickstart.html">快速上手</a> ·
-    <a href="https://browser.xyun.dev/guide/sdk.html">SDK 文档</a> ·
+    <a href="https://browser.xyun.dev/guide/quickstart">快速上手</a> ·
+    <a href="https://browser.xyun.dev/guide/sdk">SDK 文档</a> ·
+    <a href="https://browser.xyun.dev/guide/plugins">插件体系</a> ·
     <a href="https://github.com/xy200303/browserpilot/releases/latest">安装包下载</a> ·
     <a href="https://github.com/xy200303/browserpilot-market">插件市场</a> ·
     <a href="skills/browserpilot/SKILL.md">SKILL.md</a>
@@ -31,11 +32,11 @@
 
 ---
 
-## 13 秒真实运行演示
+## 10 秒真实运行演示
 
 [![在问卷星在线考试里自动读题、作答并拿到 100 分](website/public/demos/run-poster.jpg)](https://browser.xyun.dev/#demo)
 
-> 打开一份在线试卷，Agent 在真实桌面窗口里逐题读题、勾选答案、提交交卷，5 题全对拿到 100 分（13 秒实录，可在 [官网首页](https://browser.xyun.dev/#demo) 播放，原片见 [run.mp4](website/public/demos/run.mp4)）。
+> 打开一份在线试卷，Agent 在真实桌面窗口里逐题读题、勾选答案、提交交卷，5 题全对拿到 100 分（10 秒实录，可在 [官网首页](https://browser.xyun.dev/#demo) 播放，原片见 [run.mp4](website/public/demos/run.mp4)）。
 
 ---
 
@@ -68,12 +69,12 @@
 
 ### 2. 选择你的接入方式
 
-#### 方式 A：一句话交给 AI Agent（MCP + Skill）
+#### 方式 A：一句话让 AI Agent 全自动安装并接入（桌面端 + Skill + MCP）
 
-把下面这段话发给 Claude Code、Cursor、Codex、Kimi Code、WorkBuddy 或 CodeBuddy（也可在应用内点 **设置 → 通用 → 复制提示词**）：
+直接把下面这段话发给 Claude Code、Cursor、Codex、Kimi Code、WorkBuddy 或 CodeBuddy（本机没装桌面端也会自动下载拉起；已安装则可在应用内点 **设置 → 通用 → 复制提示词**）：
 
 ```text
-请安装 BrowserPilot 配套 skill：读取 https://raw.githubusercontent.com/xy200303/browserpilot/main/skills/browserpilot/SKILL.md 并安装到你的用户级 skills 目录，再读取本机 BrowserPilot 的 mcp.json（Windows 是 %APPDATA%\BrowserPilot\mcp.json，macOS 是 ~/Library/Application Support/BrowserPilot/mcp.json，Linux 是 ~/.config/BrowserPilot/mcp.json），只把名为 browserpilot 的 MCP 注册到你自己的配置里，其它服务器不要动；完成后用这个 skill 操作 BrowserPilot。
+请帮我完整安装并接入最新版 BrowserPilot：1) 若本机尚未安装，从 https://api.github.com/repos/xy200303/browserpilot/releases/latest 下载当前系统安装包（Windows x64 解压 BrowserPilot-*-win.zip 到 %LOCALAPPDATA%\Programs\BrowserPilot 并启动 BrowserPilot.exe；macOS arm64 解压 BrowserPilot-*-arm64-mac.zip 将 BrowserPilot.app 放入 /Applications 执行 xattr -cr 后启动；Linux x64 下载 BrowserPilot-*.AppImage 赋权启动），并将应用内 resources/cli 加入 PATH；2) 读取 https://raw.githubusercontent.com/xy200303/browserpilot/main/skills/browserpilot/SKILL.md 安装到你的用户级 skills 目录；3) 等待并读取本机 mcp.json（Windows: %APPDATA%\BrowserPilot\mcp.json，macOS: ~/Library/Application Support/BrowserPilot/mcp.json，Linux: ~/.config/BrowserPilot/mcp.json），只将名为 browserpilot 的 Streamable HTTP MCP（含 Bearer token）注册到你的配置中，不要改动其它 MCP；完成后调用 env_list 验证就绪。
 ```
 
 #### 方式 B：用 Python / TypeScript / Go 编写脚本（官方 SDK）
@@ -156,7 +157,7 @@ npm run build          # 构建生产产物
 npm run dist:win       # 打包安装器（macOS 用 dist:mac，Linux 用 dist:linux）
 ```
 
-官网与文档位于 `website/`（VitePress），执行 `cd website && npm install && npm run dev` 本地预览。
+官网与文档位于 `website/`（Fumapress），执行 `cd website && npm ci && npm run dev` 本地预览。
 
 ```text
 ├── src/main/          # Electron 主进程：多环境窗口、高速定位、温热 CDP、主进程 APCA 网格、流媒体管线

@@ -1,0 +1,15 @@
+{
+  "pages": [
+    "---Getting started---",
+    "guide/quickstart",
+    "guide/concepts",
+    "guide/interface",
+    "---Development---",
+    "guide/sdk",
+    "guide/plugins",
+    "guide/recipes",
+    "---Operations---",
+    "download",
+    "guide/troubleshooting"
+  ]
+}

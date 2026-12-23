@@ -1,0 +1,199 @@
+---
+icon: Package
+title: Multi-Task & Lifecycle Plugins
+description: Author TypeScript .zip plugins with multiple site tasks, transactional install/upgrade/uninstall hooks and upgrade-safe persistent storage using browserpilot-sdk/plugin.
+---
+
+Reusable site automation in BrowserPilot is packaged as standard **TypeScript-compiled `.zip` plugins**. A single site plugin (for example, an official-account suite or storefront assistant) can declare multiple tasks inside one bundle, run lifecycle hooks on install, upgrade and uninstall, and persist data across upgrades — replaying locally with **zero LLM token cost**.
+
+## 1. Standard `.zip` Project Layout
+
+Start from `examples/plugin-template/` in the repository, or generate a ready-to-build project directly from a live session via `plugin_record`:
+
+```text
+my-site-plugin/
+├── manifest.json       # Metadata, defaultTask and tasks[] declarations
+├── package.json        # Depends on browserpilot-sdk and esbuild
+├── tsconfig.json
+├── src/
+│   └── index.ts        # definePlugin({ onInstall, onUpgrade, onUninstall, tasks })
+├── assets/             # Optional static files (resolved via bp.asset('...'))
+└── scripts/
+    └── build.mjs       # Bundles single-file dist/index.js and packs dist/<slug>.zip
+```
+
+A compiled `.zip` bundle contains `manifest.json` at the archive root, a single bundled CommonJS `dist/index.js`, and optional `assets/`.
+
+## 2. Declaring Multiple Tasks in `manifest.json`
+
+Each task can specify its own display name, `params` form schema, URL `matches` patterns and `targetMode` (`active-page`, `new-tab` or `pure`):
+
+```json
+{
+  "slug": "wechat-suite",
+  "name": "Account Suite",
+  "version": "1.2.0",
+  "description": "Session health check, draft creation and analytics export for mp.weixin.qq.com.",
+  "author": "BrowserPilot",
+  "category": "Productivity",
+  "main": "dist/index.js",
+  "matches": ["*://mp.weixin.qq.com/*"],
+  "defaultTask": "check-login",
+  "tasks": [
+    {
+      "id": "check-login",
+      "name": "Check Login Session",
+      "description": "Verify active session state and account name on the current dashboard tab.",
+      "matches": ["*://mp.weixin.qq.com/*"],
+      "targetMode": "active-page",
+      "params": []
+    },
+    {
+      "id": "export-stats",
+      "name": "Export Readership CSV",
+      "description": "Collect recent article views and export a UTF-8 CSV report.",
+      "matches": ["*://mp.weixin.qq.com/*"],
+      "targetMode": "active-page",
+      "params": [
+        {
+          "name": "days",
+          "label": "Lookback Days",
+          "type": "number",
+          "defaultValue": "7",
+          "required": true
+        }
+      ]
+    }
+  ]
+}
+```
+
+Whenever a tab visits `mp.weixin.qq.com`, both tasks surface automatically in the address-bar **Plugins** popover.
+
+## 3. Lifecycle Hooks & Task Handlers with `definePlugin`
+
+Import `definePlugin` from `browserpilot-sdk/plugin` for full TypeScript inference:
+
+```ts
+import { definePlugin } from 'browserpilot-sdk/plugin'
+
+export default definePlugin({
+  // Runs on initial install; throwing rolls back the installation automatically
+  async onInstall({ storage, version, console }) {
+    storage.set('installedVersion', version)
+    storage.set('runCount', 0)
+    console.log('Installed version:', version)
+  },
+
+  // Runs when upgrading an existing slug; throwing restores the previous version seamlessly
+  async onUpgrade({ storage, previousVersion, version, console }) {
+    storage.set('previousVersion', previousVersion)
+    storage.set('installedVersion', version)
+    console.log(`Upgraded ${previousVersion} -> ${version}`)
+  },
+
+  // Runs before removal (10s best-effort timeout before cleaning code and data directories)
+  async onUninstall({ console, manifest }) {
+    console.log(`Uninstalling ${manifest.slug}`)
+  },
+
+  // Per-execution hooks around every task
+  async beforeTask({ taskId, storage }) {
+    const count = storage.get<number>('runCount', 0) ?? 0
+    storage.set('runCount', count + 1)
+    storage.set('lastTask', taskId)
+  },
+
+  tasks: {
+    'check-login': async ({ page, step, storage }) => {
+      const title = await step('Read dashboard title', () => page.title())
+      return {
+        title,
+        url: await page.url(),
+        totalRuns: storage.get('runCount', 1),
+      }
+    },
+
+    'export-stats': async ({ page, inputs, step, output }) => {
+      const days = Number(inputs.days || 7)
+      await step(`Wait for analytics table (${days}d)`, () =>
+        page.locator('table').waitFor({ timeout: 15 }),
+      )
+      const csvPath = await output.csv(
+        'wechat-stats.csv',
+        ['Days', 'PageURL'],
+        [[String(days), await page.url()]],
+      )
+      return { days, csvPath }
+    },
+  },
+})
+```
+
+## 4. Persistent Storage & Transactional Rollback
+
+- **Separated code and state**: plugin bundles unpack into `userData/plugins/<slug>/`, while persistent state lives independently under `userData/plugin-data/<slug>/` (`ctx.dataDir` plus synchronous key-value helpers `ctx.storage.get / set / delete / clear / all`).
+- **Upgrade-safe persistence**: dropping a newer `.zip` for the same `slug` swaps `plugins/<slug>/` atomically and runs `onUpgrade` while preserving `plugin-data/<slug>/`.
+- **Automatic rollback on failure**: if `onInstall` throws, staged files are removed; if `onUpgrade` throws, the previous bundle is restored cleanly.
+- **Clean uninstall**: `plugin_delete` (or clicking Uninstall in the UI) runs `onUninstall` and then deletes both `plugins/<slug>/` and `plugin-data/<slug>/`.
+
+## 5. Invoking Tasks from CLI, SDKs & MCP
+
+Pass an explicit `task` option or use the `"slug/taskId"` shorthand:
+
+<Tabs items={["CLI", "Python SDK", "TypeScript SDK", "MCP Tool"]} groupId="plugin-invoke" persist>
+<Tab value="CLI">
+
+```bash
+browserpilot call plugin_run --plugin wechat-suite --task check-login
+browserpilot call plugin_run --json-file run-stats.json
+```
+
+</Tab>
+<Tab value="Python SDK">
+
+```python
+from browserpilot import launch
+
+with launch() as bp:
+    res = bp.plugins.run("wechat-suite", inputs={"days": 14}, task="export-stats")
+    print(res["outputs"], res["files"])
+```
+
+</Tab>
+<Tab value="TypeScript SDK">
+
+```ts
+import { launch } from 'browserpilot-sdk'
+
+const bp = await launch()
+const res = await bp.plugins.run('wechat-suite/check-login')
+console.log(res.outputs)
+await bp.close()
+```
+
+</Tab>
+<Tab value="MCP Tool">
+
+```json
+{
+  "plugin": "wechat-suite",
+  "task": "export-stats",
+  "inputs": { "days": 7 }
+}
+```
+
+</Tab>
+</Tabs>
+
+### Recording Live Steps into a Plugin Project (`plugin_record`)
+
+Wrap a working tool sequence with `plugin_record` to scaffold a complete TypeScript plugin directory automatically:
+
+```text
+plugin_record { "action": "start" }
+... run navigation, typing and click tools ...
+plugin_record { "action": "stop", "name": "Topic Collector", "taskId": "collect", "outDir": "/tmp/topic-collect" }
+```
+
+Run `npm install && npm run build` inside the generated folder to produce `dist/<slug>.zip`.

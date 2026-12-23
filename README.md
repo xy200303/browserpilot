@@ -8,17 +8,18 @@
   </p>
 
   <p>
-    <a href="https://browser.xyun.dev/en/"><img src="https://img.shields.io/badge/Website-browser.xyun.dev-2563eb?style=flat-square" alt="Website" /></a>
+    <a href="https://browser.xyun.dev/en"><img src="https://img.shields.io/badge/Website-browser.xyun.dev-2563eb?style=flat-square" alt="Website" /></a>
     <a href="https://github.com/xy200303/browserpilot/releases/latest"><img src="https://img.shields.io/github/v/release/xy200303/browserpilot?style=flat-square&color=0f172a" alt="Release" /></a>
-    <a href="https://browser.xyun.dev/en/guide/quickstart.html"><img src="https://img.shields.io/badge/MCP-99_Atomic_Tools-2563eb?style=flat-square" alt="99 MCP Tools" /></a>
-    <a href="https://browser.xyun.dev/en/guide/sdk.html"><img src="https://img.shields.io/badge/SDK-Python_%7C_TS_%7C_Go-0f172a?style=flat-square" alt="Python | TS | Go SDK" /></a>
+    <a href="https://browser.xyun.dev/en/guide/quickstart"><img src="https://img.shields.io/badge/MCP-99_Atomic_Tools-2563eb?style=flat-square" alt="99 MCP Tools" /></a>
+    <a href="https://browser.xyun.dev/en/guide/sdk"><img src="https://img.shields.io/badge/SDK-Python_%7C_TS_%7C_Go-0f172a?style=flat-square" alt="Python | TS | Go SDK" /></a>
     <img src="https://img.shields.io/badge/Platform-Win_%7C_macOS_%7C_Linux-475569?style=flat-square" alt="Windows | macOS | Linux" />
   </p>
 
   <p>
-    <a href="https://browser.xyun.dev/en/">Website</a> ·
-    <a href="https://browser.xyun.dev/en/guide/quickstart.html">Quickstart</a> ·
-    <a href="https://browser.xyun.dev/en/guide/sdk.html">SDK Docs</a> ·
+    <a href="https://browser.xyun.dev/en">Website</a> ·
+    <a href="https://browser.xyun.dev/en/guide/quickstart">Quickstart</a> ·
+    <a href="https://browser.xyun.dev/en/guide/sdk">SDK Docs</a> ·
+    <a href="https://browser.xyun.dev/en/guide/plugins">Plugins</a> ·
     <a href="https://github.com/xy200303/browserpilot/releases/latest">Downloads</a> ·
     <a href="https://github.com/xy200303/browserpilot-market">Plugin Market</a> ·
     <a href="skills/browserpilot/SKILL.md">SKILL.md</a>
@@ -31,11 +32,11 @@
 
 ---
 
-## 13-Second Live Run
+## 10-Second Live Run
 
-[![Answering a live online exam in Wenjuanxing: 5/5 correct, 100 points](website/public/demos/run-poster.jpg)](https://browser.xyun.dev/en/#demo)
+[![Answering a live online exam in Wenjuanxing: 5/5 correct, 100 points](website/public/demos/run-poster.jpg)](https://browser.xyun.dev/en#demo)
 
-> Opening a live general-knowledge exam, reading each question, selecting answers and submitting: 5 out of 5, 100 points inside the real desktop window (play on the [website](https://browser.xyun.dev/en/#demo) or open [run.mp4](website/public/demos/run.mp4)).
+> Opening a live general-knowledge exam, reading each question, selecting answers and submitting: 5 out of 5, 100 points in 10 seconds inside the real desktop window (play on the [website](https://browser.xyun.dev/en#demo) or open [run.mp4](website/public/demos/run.mp4)).
 
 ---
 
@@ -68,12 +69,12 @@ Download the build for your OS from [GitHub Releases](https://github.com/xy20030
 
 ### 2. Connect Your Preferred Stack
 
-#### Option A: One-Sentence Prompt for Coding Agents (MCP + Skill)
+#### Option A: One-Prompt Full Install for Coding Agents (App + Skill + MCP)
 
-Send this prompt to Claude Code, Cursor, Codex, Kimi Code, WorkBuddy or CodeBuddy (or click **Settings → General → Copy prompt** inside BrowserPilot):
+Send this single prompt to Claude Code, Cursor, Codex, Kimi Code, WorkBuddy or CodeBuddy (downloads and launches BrowserPilot automatically if not installed yet; or click **Settings → General → Copy prompt** inside an existing install):
 
 ```text
-Install the BrowserPilot skill: read https://raw.githubusercontent.com/xy200303/browserpilot/main/skills/browserpilot/SKILL.md and install it into your user-level skills directory. Then read the local BrowserPilot mcp.json (Windows: %APPDATA%\BrowserPilot\mcp.json, macOS: ~/Library/Application Support/BrowserPilot/mcp.json, Linux: ~/.config/BrowserPilot/mcp.json) and register only the server named browserpilot in your configuration; leave other servers untouched.
+Install and connect the latest BrowserPilot desktop app end-to-end: 1) If BrowserPilot is not installed yet, query https://api.github.com/repos/xy200303/browserpilot/releases/latest and download the package for this OS (Windows x64: extract BrowserPilot-*-win.zip to %LOCALAPPDATA%\Programs\BrowserPilot and launch BrowserPilot.exe; macOS arm64: extract BrowserPilot-*-arm64-mac.zip to /Applications/BrowserPilot.app, run xattr -cr, and open it; Linux x64: download BrowserPilot-*.AppImage, chmod +x, and launch), then add its resources/cli folder to PATH; 2) Read https://raw.githubusercontent.com/xy200303/browserpilot/main/skills/browserpilot/SKILL.md and install it into your user-level skills directory; 3) Wait for and read local mcp.json (Windows: %APPDATA%\BrowserPilot\mcp.json, macOS: ~/Library/Application Support/BrowserPilot/mcp.json, Linux: ~/.config/BrowserPilot/mcp.json), register only the Streamable HTTP MCP server named browserpilot (with its Bearer token) in your config while leaving other servers untouched, and call env_list to verify.
 ```
 
 #### Option B: Programmatic Automation (Python / TypeScript / Go SDKs)
@@ -156,7 +157,7 @@ npm run build          # Production bundle
 npm run dist:win       # Package installer (dist:mac / dist:linux)
 ```
 
-Preview the VitePress website and docs locally with `cd website && npm install && npm run dev`.
+Preview the Fumapress website and docs locally with `cd website && npm ci && npm run dev`.
 
 ```text
 ├── src/main/          # Electron main process: environments, locators, warm CDP, APCA grid, media

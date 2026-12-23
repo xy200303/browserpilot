@@ -1,0 +1,82 @@
+@import 'tailwindcss';
+@import 'fumadocs-ui/css/generated/spacious.css';
+@import 'fumadocs-ui/css/neutral.css';
+@import 'fumadocs-ui/css/preset.css';
+@import 'fumapress/css/preset.css';
+@import '@fontsource-variable/space-grotesk';
+@import '@fontsource/ibm-plex-mono/400.css';
+
+@theme {
+  --font-sans: system-ui, -apple-system, 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+}
+
+:root {
+  --display: 'Space Grotesk Variable', var(--font-sans);
+  --color-fd-foreground: #172133;
+  --color-fd-background: #ffffff;
+  --color-fd-card: #f8fafd;
+  --color-fd-muted: #f3f6fb;
+  --color-fd-secondary: #eef3fa;
+  --color-fd-muted-foreground: #526076;
+  --color-fd-border: #e1e8f1;
+  --color-fd-primary: #1e5af0;
+  --color-fd-primary-foreground: #ffffff;
+  --color-fd-ring: #387aff;
+  --bp-ink: #0f1828;
+  --bp-muted: #516075;
+  --bp-line: #e1e8f1;
+  --bp-blue: #1e5af0;
+  --bp-pilot: #0891b2;
+  --bp-soft: #f6f9fe;
+}
+
+.dark {
+  --color-fd-foreground: #e6ecf6;
+  --color-fd-background: #0d1118;
+  --color-fd-card: #131924;
+  --color-fd-muted: #181f2c;
+  --color-fd-secondary: #1c2432;
+  --color-fd-muted-foreground: #a5b2c7;
+  --color-fd-border: #263142;
+  --color-fd-primary: #84b2ff;
+  --color-fd-primary-foreground: #071329;
+  --bp-ink: #eef4ff;
+  --bp-muted: #a3b2c8;
+  --bp-line: #263143;
+  --bp-blue: #7eb0ff;
+  --bp-pilot: #5eead4;
+  --bp-soft: #131a26;
+}
+
+.bp-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: .56rem;
+  color: var(--bp-ink);
+  font: 700 1.38rem/1 var(--display);
+  letter-spacing: -.052em;
+}
+
+.bp-brand img {
+  width: 1.92rem;
+  height: 1.92rem;
+}
+
+#fd-spacious-layout {
+  background: var(--bp-soft);
+}
+
+.prose {
+  line-height: 1.84;
+  overflow-wrap: anywhere;
+}
+
+.prose :is(h1, h2, h3) {
+  color: var(--bp-ink);
+  letter-spacing: -.025em;
+}
+
+.prose :where(td, th) {
+  min-width: 5.5rem;
+}

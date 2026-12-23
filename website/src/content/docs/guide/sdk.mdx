@@ -1,0 +1,212 @@
+---
+icon: Code
+title: Python / TypeScript / Go SDK
+description: 用类 Playwright 风格的官方 Python、TypeScript (Node.js) 与 Go SDK 驱动已登录的 BrowserPilot 桌面窗口。
+---
+
+官方三语言 SDK 保持与 Playwright 一致的调用习惯（`launch` → `newPage` → `locator` / `getByRole`），底层连接的却是**本机那扇已经登录好的 BrowserPilot 桌面窗口**：Cookie、密码填充与多套隔离环境直接复用。
+
+## 安装与 30 秒示例
+
+<Tabs items={["Python", "TypeScript", "Go"]} groupId="browserpilot-sdk" persist>
+<Tab value="Python">
+
+```bash
+pip install browserpilot-sdk
+```
+
+```python
+from browserpilot import launch
+
+with launch() as bp:
+    page = bp.new_page(env="env-default")
+    page.goto("https://github.com/topics/browser-automation")
+
+    page.locator("article").wait_for(timeout=15)
+    print("可交互元素树:\n", page.tree(mode="interactive", max_lines=20))
+
+    # 默认返回带 100px APCA 自适应坐标网格的 1x JPEG 字节
+    shot_bytes = page.screenshot()
+    page.unlock()
+```
+
+</Tab>
+<Tab value="TypeScript">
+
+```bash
+npm install browserpilot-sdk
+```
+
+```ts
+import { launch } from 'browserpilot-sdk'
+
+const bp = await launch()
+try {
+  const page = await bp.newPage({ env: 'env-default' })
+  await page.goto('https://github.com/topics/browser-automation')
+
+  await page.locator('article').waitFor({ timeout: 15 })
+  console.log('仓库卡片数:', await page.count('article'))
+
+  const shotBytes = await page.screenshot()
+  await page.unlock()
+} finally {
+  await bp.close()
+}
+```
+
+</Tab>
+<Tab value="Go">
+
+```bash
+go get github.com/xy200303/browserpilot/sdk/go@latest
+```
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/xy200303/browserpilot/sdk/go"
+)
+
+func main() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	bp, err := browserpilot.Launch(ctx)
+	if err != nil {
+		panic(err)
+	}
+	defer bp.Close()
+
+	page, err := bp.NewPage(ctx)
+	if err != nil {
+		panic(err)
+	}
+	_ = page.Goto(ctx, "https://github.com/topics/browser-automation")
+	count, _ := page.Count(ctx, "article")
+	fmt.Println("仓库卡片数:", count)
+	_ = page.Unlock(ctx)
+}
+```
+
+</Tab>
+</Tabs>
+
+## 本机与远程双模式（统一走 `/api/*`）
+
+`/mcp` 端点专供 MCP 协议客户端；三套 SDK 与 CLI 统一走 `/api/*` 程序面：
+
+1. **本机自动发现（默认）**：不传连接参数时，`launch()` / `connect()` 读取本机 `mcp.json` 直连 `127.0.0.1` 的 `/api/*`（自动绕过系统代理；窗口没开时 `launch()` 会自动拉起桌面端）。
+2. **远程 HTTP 模式**：传入 `api` 与 `token`（或设环境变量 `BROWSERPILOT_API` + `BROWSERPILOT_TOKEN`），直接通过 HTTP/HTTPS `/api/*` + Bearer Token 调用远端实例，不在本机拉起浏览器进程。
+
+<Tabs items={["Python", "TypeScript", "Go"]} groupId="browserpilot-sdk" persist>
+<Tab value="Python">
+
+```python
+from browserpilot import launch
+
+with launch(api="https://bp.example.com/api", token="YOUR_TOKEN") as bp:
+    page = bp.new_page()
+    page.goto("https://example.com")
+```
+
+</Tab>
+<Tab value="TypeScript">
+
+```ts
+import { launch } from 'browserpilot-sdk'
+
+const bp = await launch({
+  api: 'https://bp.example.com/api',
+  token: process.env.BROWSERPILOT_TOKEN,
+})
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+bp, err := browserpilot.Launch(
+	ctx,
+	browserpilot.WithRemote("https://bp.example.com/api", os.Getenv("BROWSERPILOT_TOKEN")),
+)
+```
+
+</Tab>
+</Tabs>
+
+## 本机自动探活优先级
+
+在默认本地模式下，`launch()` 按以下顺序查找浏览器：
+
+1. **`BROWSERPILOT_EXE` 环境变量**：显式指定可执行文件路径。
+2. **已运行的本机实例**：读取 `mcp.json` 探活 `/api/tools`，在线则毫秒级附着，不拉起第二个进程。
+3. **标准安装目录**：Windows `%LOCALAPPDATA%\Programs\BrowserPilot\`、macOS `/Applications/BrowserPilot.app`、Linux `/opt/BrowserPilot/`。
+4. **按需缓存包**：前三步均未命中时，下载同版本官方免安装压缩包至 `~/.browserpilot/sdk/<version>/` 并校验 SHA-256（设 `BROWSERPILOT_OFFLINE=1` 可禁止联网下载）。
+
+> **安全退出语义**：SDK 拉起桌面端时采用拆离（detached）进程模式，脚本结束不会关掉你的浏览器；`bp.close()` 只关闭本次会话新开的环境，不会误关原有标签页。
+
+## 与 Playwright 概念对照
+
+Python 与 TypeScript 的超时参数以**秒**为单位，Go 使用 `time.Duration`：
+
+| Playwright 写法 | BrowserPilot SDK 对应能力 |
+| --- | --- |
+| `browser.newContext()` | `bp.environment(id)` / `bp.envs.create(...)`（独立持久分区 + 独立窗口） |
+| `context.newPage()` | `bp.newPage({ env })` / `env.newPage()`（返回全局唯一的 `tab-...`） |
+| `page.goto(url)` | `page.goto(url)`（默认 `domcontentloaded` 快速就绪，可切换 `load`） |
+| `page.getByRole / getByText / getByLabel` | 同名方法，严格要求**唯一匹配**，命中多个直接报错 |
+| `locator.fill(text)` | 聚焦、全选并单次写入覆盖（传 `""` 清空已有内容） |
+| `page.frameLocator(sel)` | `page.frameLocator(sel)`（支持跨域 OOPIF 点击、输入与等待） |
+| `page.waitForResponse(url)` | `page.waitForResponse(urlOrRegex)`（自动引用计数启停抓包，不漏首包） |
+
+## 高频实战接口
+
+### 在线文档采集、同源上传、近期请求与并发安全下载
+
+```python
+# 1) 滚屏去重提取腾讯文档 / 飞书文档 / 在线表格全文 Markdown 与表格数组
+doc = page.extract_doc(save_path=r"D:\workspace\spec.md")
+
+# 2) 在真实浏览器登录态下把本机大文件塞入页面 FormData 上传（零明文 Cookie 暴露）
+resp = page.fetch(
+    "https://developer.example.com/api/submit",
+    multipart_files=[{"field": "file", "local_path": r"D:\workspace\submit.zip"}],
+    form={"taskId": "1001"},
+)
+
+# 3) 免开启抓包直接查看脱敏后的最近 XHR / Fetch 请求
+logs = page.net_recent(filter="submit", status="error")
+
+# 4) 把该标签下一次点击触发的下载绑定到指定路径并校验 MD5 / SHA-256
+with page.expect_download(r"D:\workspace\report.xlsx") as dl:
+    page.get_by_role("button", name="导出").click()
+print(dl.value["path"], dl.value["md5"])
+```
+
+### 单环境独立代理与批量步骤
+
+```ts
+await bp.network.set('env-store-us', {
+  proxy: { mode: 'fixed', rules: 'http://127.0.0.1:7890' },
+  timezone: 'America/New_York',
+  acceptLanguages: 'en-US,en',
+  webrtcPolicy: 'disable_non_proxied_udp',
+})
+
+// 单次往返顺序执行多步确定性操作并捎带增量无障碍元素树
+await page.batch(
+  [
+    { tool: 'page_type', args: { label: '用户名', text: 'demo' } },
+    { tool: 'page_click', args: { role: 'button', name: '查询' } },
+  ],
+  { finalTree: 'diff' },
+)
+```
+
+要将脚本封装成可安装、支持多任务与生命周期钩子的 `.zip` 插件包，请接着阅读 [多任务与生命周期插件](/guide/plugins)。

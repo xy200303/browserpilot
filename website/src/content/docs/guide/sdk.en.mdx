@@ -1,0 +1,212 @@
+---
+icon: Code
+title: Python / TypeScript / Go SDK
+description: Drive your signed-in BrowserPilot desktop browser programmatically with Playwright-style Python, TypeScript (Node.js) and Go SDKs.
+---
+
+The official BrowserPilot SDKs mirror Playwright's ergonomics (`launch` → `newPage` → `locator` / `getByRole`), while driving **the desktop BrowserPilot window you are already signed in to**. Cookies, saved credentials and isolated environments stay intact.
+
+## Install & 30-Second Quickstart
+
+<Tabs items={["Python", "TypeScript", "Go"]} groupId="browserpilot-sdk" persist>
+<Tab value="Python">
+
+```bash
+pip install browserpilot-sdk
+```
+
+```python
+from browserpilot import launch
+
+with launch() as bp:
+    page = bp.new_page(env="env-default")
+    page.goto("https://github.com/topics/browser-automation")
+
+    page.locator("article").wait_for(timeout=15)
+    print(page.tree(mode="interactive", max_lines=20))
+
+    # 1x CSS JPEG bytes with an APCA-adaptive 100px coordinate grid
+    shot_bytes = page.screenshot()
+    page.unlock()
+```
+
+</Tab>
+<Tab value="TypeScript">
+
+```bash
+npm install browserpilot-sdk
+```
+
+```ts
+import { launch } from 'browserpilot-sdk'
+
+const bp = await launch()
+try {
+  const page = await bp.newPage({ env: 'env-default' })
+  await page.goto('https://github.com/topics/browser-automation')
+
+  await page.locator('article').waitFor({ timeout: 15 })
+  console.log('Cards matched:', await page.count('article'))
+
+  const shotBytes = await page.screenshot()
+  await page.unlock()
+} finally {
+  await bp.close()
+}
+```
+
+</Tab>
+<Tab value="Go">
+
+```bash
+go get github.com/xy200303/browserpilot/sdk/go@latest
+```
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/xy200303/browserpilot/sdk/go"
+)
+
+func main() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	bp, err := browserpilot.Launch(ctx)
+	if err != nil {
+		panic(err)
+	}
+	defer bp.Close()
+
+	page, err := bp.NewPage(ctx)
+	if err != nil {
+		panic(err)
+	}
+	_ = page.Goto(ctx, "https://github.com/topics/browser-automation")
+	count, _ := page.Count(ctx, "article")
+	fmt.Println("Cards matched:", count)
+	_ = page.Unlock(ctx)
+}
+```
+
+</Tab>
+</Tabs>
+
+## Local & Remote Modes over `/api/*`
+
+`/mcp` stays dedicated to MCP protocol clients; all three SDKs and the CLI communicate uniformly over `/api/*`:
+
+1. **Local Auto-Discovery (Default)**: With no connection arguments, `launch()` and `connect()` read your local `mcp.json` and call `/api/*` on `127.0.0.1` (bypassing system proxies automatically and launching BrowserPilot on `launch()` if closed).
+2. **Remote HTTP Mode**: Pass `api` and `token` (or set `BROWSERPILOT_API` + `BROWSERPILOT_TOKEN`) to drive a remote BrowserPilot instance over HTTP/HTTPS `/api/*` + Bearer Token without spawning a local process.
+
+<Tabs items={["Python", "TypeScript", "Go"]} groupId="browserpilot-sdk" persist>
+<Tab value="Python">
+
+```python
+from browserpilot import launch
+
+with launch(api="https://bp.example.com/api", token="YOUR_TOKEN") as bp:
+    page = bp.new_page()
+    page.goto("https://example.com")
+```
+
+</Tab>
+<Tab value="TypeScript">
+
+```ts
+import { launch } from 'browserpilot-sdk'
+
+const bp = await launch({
+  api: 'https://bp.example.com/api',
+  token: process.env.BROWSERPILOT_TOKEN,
+})
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+bp, err := browserpilot.Launch(
+	ctx,
+	browserpilot.WithRemote("https://bp.example.com/api", os.Getenv("BROWSERPILOT_TOKEN")),
+)
+```
+
+</Tab>
+</Tabs>
+
+## Local Discovery Order
+
+In local mode, `launch()` looks for BrowserPilot in the following order:
+
+1. **`BROWSERPILOT_EXE` environment variable**: explicit executable path.
+2. **Running local instance**: reads `mcp.json` and probes `/api/tools`, attaching immediately if online.
+3. **Standard desktop install paths**: `%LOCALAPPDATA%\Programs\BrowserPilot\` on Windows, `/Applications/BrowserPilot.app` on macOS, `/opt/BrowserPilot/` on Linux.
+4. **SDK cache & on-demand archive**: on clean machines, downloads the matching `v<version>` release archive into `~/.browserpilot/sdk/<version>/` and verifies SHA-256 (`BROWSERPILOT_OFFLINE=1` disables network downloads).
+
+> **Safe Cleanup Semantics**: Desktop processes started by the SDK run detached so a script exit never closes your browser. Calling `bp.close()` only closes environments newly opened during that SDK session.
+
+## Playwright Concept Mapping
+
+Timeouts use **seconds** in Python and TypeScript, and `time.Duration` in Go:
+
+| Playwright | BrowserPilot SDK |
+| --- | --- |
+| `browser.newContext()` | `bp.environment(id)` / `bp.envs.create(...)` (isolated partition + window) |
+| `context.newPage()` | `bp.newPage({ env })` / `env.newPage()` (globally unique `tab-...` id) |
+| `page.goto(url)` | `page.goto(url)` (defaults to `domcontentloaded`, configurable to `load`) |
+| `page.getByRole / getByText / getByLabel` | Same methods; enforces **strict single-element match** |
+| `locator.fill(text)` | Focus, select all and single-shot insert replacement (`""` clears input) |
+| `page.frameLocator(sel)` | `page.frameLocator(sel)` (supports cross-origin OOPIFs) |
+| `page.waitForResponse(url)` | `page.waitForResponse(urlOrRegex)` (reference-counted CDP capture) |
+
+## High-Value Helpers
+
+### Online Doc Extraction, In-Session Multipart Upload, Recent XHR & Scoped Downloads
+
+```python
+# 1) Harvest full Markdown & tables from virtual-scroll or Canvas online docs
+doc = page.extract_doc(save_path="/tmp/spec.md")
+
+# 2) Upload a local archive inside the browser's authenticated session (zero cookie exposure)
+resp = page.fetch(
+    "https://developer.example.com/api/submit",
+    multipart_files=[{"field": "file", "local_path": "/tmp/submit.zip"}],
+    form={"taskId": "1001"},
+)
+
+# 3) Inspect recent XHR/Fetch traffic anytime with auth headers automatically redacted
+logs = page.net_recent(filter="submit", status="error")
+
+# 4) Bind the next download on this tab to an exact path with MD5/SHA-256 verification
+with page.expect_download("/tmp/report.xlsx") as dl:
+    page.get_by_role("button", name="Export").click()
+print(dl.value["path"], dl.value["md5"])
+```
+
+### Per-Environment Proxy & Batched Steps
+
+```ts
+await bp.network.set('env-store-us', {
+  proxy: { mode: 'fixed', rules: 'http://127.0.0.1:7890' },
+  timezone: 'America/New_York',
+  acceptLanguages: 'en-US,en',
+  webrtcPolicy: 'disable_non_proxied_udp',
+})
+
+// Execute deterministic steps in one round-trip and piggyback an incremental AX tree diff
+await page.batch(
+  [
+    { tool: 'page_type', args: { label: 'Username', text: 'demo' } },
+    { tool: 'page_click', args: { role: 'button', name: 'Search' } },
+  ],
+  { finalTree: 'diff' },
+)
+```
+
+To package scripts into installable multi-task `.zip` bundles with lifecycle hooks, see [Multi-Task & Lifecycle Plugins](/en/guide/plugins).
